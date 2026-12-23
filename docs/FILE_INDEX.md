@@ -795,7 +795,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `hud.py` 1525 - HUD overlays: minimap, safe keypad, notebook inspection, desk notes.
 - `kit.py` 277 - KRAPNET terminal style kit shared by the main menu and its sub-screens.
 - `main.py` 1234 - Split part. Public: `draw_menu_background`, `draw_menu`, `draw_menu_cursor`, `slot_panel_clicked`, `handle_menu_keydown`, `consume_keyboard_trigger`, `reset_keyboard_selection`
-- `match_screen.py` 7344 - The in-game arena match: entry panel plus the live match runtime.
+- `match_screen.py` 7370 - The in-game arena match: entry panel plus the live match runtime.
 - `menu3d.py` 1736 - Live 3D KRAPNET Relay 7 safehouse backdrop for the Main Menu & Slot Select. (auto)
 - `menu_egg.py` 811 - Main Menu clickable safehouse props and diegetic rotary phone lore calls. (auto)
 - `mission_complete.py` 606 - Physical KRAP Intelligence case dossier: manila folder, taped field photo, transcript slip, FORM KR-47.

@@ -227,6 +227,8 @@ JOIN_TOKEN_BYTES = 4  # token_hex -> 8 chars
 # frozen arena forever, because a dead TCP peer that never sends RST simply
 # looks like an idle one. Long enough to ride out a hitch or an alt-tab.
 HOST_SILENCE_TIMEOUT = 8.0
+# After TCP closes, ignore UDP this fresh: it may predate the close.
+UDP_CLOSE_DRAIN_SECONDS = 0.25
 
 # Host network choice on the entry panel.
 NET_UDP = "udp"
@@ -880,6 +882,7 @@ class MatchScreen(object):
         self._client_rudp_inbox = deque(maxlen=128)
         self._client_rudp_lock = threading.Lock()
         self._udp_only_client = False
+        self._udp_unproven_since = None
         self._udp_join_queue = deque(maxlen=16)
         self._udp_join_seen = {}
         self._udp_relay = None
@@ -4129,6 +4132,7 @@ class MatchScreen(object):
             sock, self.sock = self.sock, None
             self.wire = None
             self._udp_only_client = True
+            self._udp_unproven_since = time.monotonic()
             if sock is not None:
                 try:
                     sock.close()
@@ -4136,6 +4140,23 @@ class MatchScreen(object):
                     pass
             return True
         return False
+
+    def _udp_died_with_tcp(self):
+        """True when UDP stayed silent after the bootstrap TCP link closed.
+
+        The host closes TCP and forgets the UDP token together when it drops a
+        peer, so datagrams heard before the close prove nothing.
+        """
+        since = self._udp_unproven_since
+        if since is None:
+            return False
+        # Datagrams already in flight at the close arrive just after it.
+        if self._udp_last_rx > since + UDP_CLOSE_DRAIN_SECONDS:
+            self._udp_unproven_since = None
+            return False
+        limit = (UDP.UDP_STALE_SECONDS if self.session_phase() == "playing"
+                 else UDP.UDP_LOBBY_STALE_SECONDS)
+        return time.monotonic() - since > limit
 
     def _update_client(self, keys, mouse, dt):
         """Receive host state, submit gated input, and render-predict locally."""
@@ -4157,6 +4178,10 @@ class MatchScreen(object):
                 > HOST_SILENCE_TIMEOUT:
             self._end_session_remotely(
                 "Host stopped responding", reconnect=True)
+            return
+        if self._udp_died_with_tcp():
+            self._end_session_remotely(
+                "Connection closed unexpectedly", reconnect=True)
             return
         chunk = None
         if sock is not None:
@@ -7226,6 +7251,7 @@ class MatchScreen(object):
         with self._client_rudp_lock:
             self._client_rudp_inbox.clear()
         self._udp_only_client = False
+        self._udp_unproven_since = None
         with self._udp_lock:
             self._udp_join_queue.clear()
         self._udp_join_seen = {}

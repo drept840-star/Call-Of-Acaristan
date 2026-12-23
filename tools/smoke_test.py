@@ -623,7 +623,15 @@ def check_client_auto_reconnects_after_socket_drop():
             "dropped player state was not held aside for rejoin"
         assert host.sim.scoreboard()[0] == (1, 7, 2), \
             "scoreboard forgot a temporarily disconnected player"
-        client.update(keys, idle, 1.0 / 60.0)
+        # With live UDP the client first gives that path a moment to prove it
+        # outlived TCP, but must not sit out the full host-silence timeout.
+        from net import udp_transport as _UDP
+        dropped_at = _time.monotonic()
+        while client.mode == "playing" and _time.monotonic() - dropped_at \
+                < _UDP.UDP_LOBBY_STALE_SECONDS + 1.0:
+            host.update(keys, idle, 1.0 / 60.0)
+            client.update(keys, idle, 1.0 / 60.0)
+            _time.sleep(0.005)
         assert client.mode == "reconnecting", \
             "unexpected disconnect did not show rejoin screen"
         client.draw(pygame.Surface((1000, 700)))
@@ -665,6 +673,47 @@ def check_client_auto_reconnects_after_socket_drop():
             "intentional leave incorrectly kept a reconnect reservation"
         assert 1 not in host.sim.rules.kills, \
             "intentional leave kept the player's score"
+    finally:
+        client.close()
+        host.close()
+
+
+def check_live_udp_survives_tcp_close():
+    """Losing only the bootstrap TCP link must not interrupt a UDP player."""
+    import time as _time
+    from ui.match_screen import MatchScreen
+
+    host = MatchScreen()
+    client = MatchScreen()
+    keys = pygame.key.get_pressed()
+    idle = (500, 350, False)
+
+    def pump_until(done, seconds):
+        deadline = _time.monotonic() + seconds
+        while not done() and _time.monotonic() < deadline:
+            host.update(keys, idle, 1.0 / 60.0)
+            client.update(keys, idle, 1.0 / 60.0)
+            _time.sleep(0.005)
+        return done()
+
+    try:
+        host.open_panel()
+        host.players = 2
+        host.request_host(0)
+        host.update(keys, idle, 1.0 / 60.0)
+        client.open_panel()
+        client.request_join(host.share_code())
+        assert pump_until(lambda: client._udp_active and host.peers
+                          and host.peers[0].udp_ready, 5.0), \
+            "client never reached live UDP"
+        if client.sock is not None:
+            host.peers[0].close_tcp()
+            assert pump_until(lambda: client._udp_unproven_since is not None,
+                              2.0), "client did not notice the TCP close"
+        assert pump_until(lambda: client._udp_unproven_since is None, 6.0), \
+            "healthy UDP was never confirmed after the TCP close"
+        assert client.mode == "playing" and client._udp_active \
+            and len(host.peers) == 1, "healthy UDP player was disconnected"
     finally:
         client.close()
         host.close()
@@ -901,8 +950,15 @@ def check_host_left_ends_session():
         # (1) A host that goes quiet. No packet, no RST, just nothing.
         assert client._last_recv is not None, \
             "client never armed its host-silence watchdog"
-        client._last_recv = _time.monotonic() - (HOST_SILENCE_TIMEOUT + 1.0)
-        client.update(keys, idle, 1.0 / 60.0)
+        # UDP packets queued before the silence still count as hearing the
+        # host, so drain those first.
+        for _ in range(20):
+            client._last_recv = (_time.monotonic()
+                                 - (HOST_SILENCE_TIMEOUT + 1.0))
+            client.update(keys, idle, 1.0 / 60.0)
+            if client.mode != "playing":
+                break
+            _time.sleep(0.005)
         assert client.mode != "playing", \
             "a silent host left the client sitting in a dead match"
         assert "host" in client.status.lower(), \
@@ -12845,6 +12901,7 @@ def main():
         ("join_rejects_version_skew", check_join_rejects_version_skew),
         ("client_auto_reconnects_after_socket_drop",
          check_client_auto_reconnects_after_socket_drop),
+        ("live_udp_survives_tcp_close", check_live_udp_survives_tcp_close),
         ("host_left_ends_session", check_host_left_ends_session),
         ("weapon_switching_in_match", check_weapon_switching_in_match),
         ("switch_survives_batched_inputs", check_switch_survives_batched_inputs),
