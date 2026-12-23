@@ -1,0 +1,19 @@
+Meanwhile in Acaristan | 08 | This NPC Can't Stay Quiet for 20 Seconds
+
+Record one take per file in this folder. Read only the quoted words.
+Use your usual mic settings. Leave a short natural pause at both ends.
+Finished Short is about 40 seconds. Half of it is a real countdown, so 04 to 07 should stay short.
+
+01.m4a  "Alex has never shut up."                                 (Narrator. Tired of him. Start instantly.)
+02.m4a  "So he gets one job. Get past George, without a sound."   (Narrator. Simple instructions. Slow down on the last part.)
+03.m4a  "Twenty seconds. Go."                                     (Narrator. Like starting a race.)
+04.m4a  "No, no, no, no..."                                       (Narrator. Panicked whisper, about one second.)
+05.m4a  "Oh no. He thought of a joke."                            (Narrator. Quiet dread. Pause after Oh no.)
+06.m4a  "Alex... Don't."                                          (Narrator. Whispered warning.)
+07.m4a  "It's not even a good joke."                              (Narrator. Whispered, disappointed. Under two seconds.)
+08.m4a  "HE DID IT!"                                              (Narrator. Full volume, first loud line since 03.)
+09.m4a  "WHAT DO YOU CALL A SLEEPING GUARD?!"                     (Alex. Screaming, he has held it in for 20 seconds.)
+10.m4a  "George."                                                 (George. Flat, wide awake, no effort.)
+11.m4a  "...That's better than mine."                             (Alex. Small, honestly impressed.)
+
+No outro line. The last shot loops back to line 01.
