@@ -301,6 +301,11 @@ def _resolve_choice(chosen):
     if not isinstance(getattr(STATE, "m4_tone", None), list):
         STATE.m4_tone = []
     STATE.m4_tone.append(chosen)
+    try:
+        from core.save_system import record_campaign_choice
+        record_campaign_choice("m4_tone", int(chosen))
+    except Exception:
+        pass
     # Insert Maru's reply right after the choice beat (m3 follow-up idiom;
     # the option labels are Biribel's answers, the follow text is Maru
     # answering them - VO_076/VO_077 are "MARU (reply)" takes).
@@ -366,9 +371,23 @@ def _dlg_press(key):
 
 
 def handle_dialogue_event(event):
-    """Keyboard router for the liaison beat (called from app.py while it is up)."""
+    """Keyboard & touch/click router for the liaison beat (called from app.py while it is up)."""
     if event.type == pygame.KEYDOWN:
         _dlg_press(event.key)
+    elif event.type == pygame.MOUSEBUTTONDOWN and getattr(event, "button", 0) == 1:
+        if not _m4_dlg["active"]:
+            return
+        beat = _current_beat()
+        if beat is not None and beat.get("type") == "choice" and _line_fully_typed():
+            rects = _m4_dlg.get("choice_rects") or ()
+            if rects:
+                from core.config import get_scaled_mouse
+                mx, my = get_scaled_mouse()
+                for idx, r in enumerate(rects):
+                    if r.collidepoint(mx, my):
+                        _m4_dlg["choice"] = idx
+                        break
+        _dlg_press(pygame.K_RETURN)
 
 
 # ─────────────────────────────────────────────

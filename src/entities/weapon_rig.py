@@ -270,43 +270,46 @@ def draw_k9(pen, ctx, g):
     pen.line( g["grip"], (grip_base_x, grip_base_y), (grip_end_x, grip_end_y), 4)
     pen.line( g["grip_shine"], (grip_base_x, grip_base_y), (grip_end_x, grip_end_y), 1)
 
-    # Straight stick magazine. Shorter than before so it doesn't read
-    # as an LMG box/drum dangling under a long gun.
-    mag_visible = True
-    mag_drop = 0.0
-    mag_along = 0.0
-    slap_offset = 0.0
-    if reload_active:
-        rp = reload_progress
-        if rp < 0.22:
-            t = rp / 0.22
-            mag_drop = t * 12.0
-            mag_along = -t * 1.5
-        elif rp < 0.58:
-            mag_visible = False
-        elif rp < 0.78:
-            t = (rp - 0.58) / 0.20
-            mag_drop = (1.0 - t) * 11.0
-            mag_along = (1.0 - t) * 3.0
-            slap_offset = math.sin(t * math.pi) * 2.0
-        else:
-            t = (rp - 0.78) / 0.22
-            mag_drop = (1.0 - t) * 2.5
-    if mag_visible:
-        mag_attach_x = gun_start_x + arm_dx * 6 + arm_dx * mag_along
-        mag_attach_y = gun_start_y + arm_dy * 6 + arm_dy * mag_along
-        mag_tip_x = mag_attach_x + perp_dx * (10 + mag_drop + slap_offset)
-        mag_tip_y = mag_attach_y + perp_dy * (10 + mag_drop + slap_offset)
-        mag_poly = [
-            (mag_attach_x - perp_dx * 1.7, mag_attach_y - perp_dy * 1.7),
-            (mag_attach_x + perp_dx * 1.7, mag_attach_y + perp_dy * 1.7),
-            (mag_tip_x + perp_dx * 2.1, mag_tip_y + perp_dy * 2.1),
-            (mag_tip_x - perp_dx * 2.1, mag_tip_y - perp_dy * 2.1),
+    # Straight stick magazine: drops spent mag out, brings fresh mag in from
+    # the pouch side with brass top-round glint, seats it, and racks bolt.
+    def _draw_stick(along, drop, fresh=False):
+        ax = gun_start_x + arm_dx * (6.0 + along) + perp_dx * drop
+        ay = gun_start_y + arm_dy * (6.0 + along) + perp_dy * drop
+        tx = ax + perp_dx * 10.0
+        ty = ay + perp_dy * 10.0
+        poly = [
+            (ax - perp_dx * 1.7, ay - perp_dy * 1.7),
+            (ax + perp_dx * 1.7, ay + perp_dy * 1.7),
+            (tx + perp_dx * 2.1, ty + perp_dy * 2.1),
+            (tx - perp_dx * 2.1, ty - perp_dy * 2.1),
         ]
-        pen.polygon( g["mag"], mag_poly)
-        pen.polygon( g["mag_edge"], mag_poly, 1)
-        pen.line( g["mag_line"],
-                         (mag_attach_x, mag_attach_y), (mag_tip_x, mag_tip_y), 1)
+        pen.polygon(g["mag"], poly)
+        pen.polygon(g["mag_edge"], poly, 1)
+        pen.line(g["mag_line"], (ax, ay), (tx, ty), 1)
+        if fresh and drop > 1.0:
+            pen.circle((216, 178, 76), (int(ax), int(ay)), 1)
+
+    if reload_active:
+        rp = max(0.0, min(1.0, float(reload_progress)))
+        if rp < 0.16:
+            _draw_stick(0.0, 0.0)
+        elif rp < 0.36:
+            t = (rp - 0.16) / 0.20
+            _draw_stick(-3.5 * t, 14.0 * t * t + 2.0 * t)
+        if 0.38 <= rp < 0.62:
+            t = (rp - 0.38) / 0.24
+            ease = t * t * (3.0 - 2.0 * t)
+            _draw_stick(-5.0 * (1.0 - ease), 13.0 * (1.0 - ease), fresh=True)
+        elif rp >= 0.62:
+            slap = math.sin(min(1.0, (rp - 0.62) / 0.10) * math.pi) * 1.6 if rp < 0.72 else 0.0
+            _draw_stick(0.0, slap)
+        if 0.72 <= rp < 0.88:
+            pull = math.sin(((rp - 0.72) / 0.16) * math.pi) * 4.0
+            ch_x = gun_start_x + arm_dx * (9.0 - pull) - perp_dx * 3.4
+            ch_y = gun_start_y + arm_dy * (9.0 - pull) - perp_dy * 3.4
+            pen.circle((80, 175, 232), (int(ch_x), int(ch_y)), 2)
+    else:
+        _draw_stick(0.0, 0.0)
 
 
 def draw_shotgun(pen, ctx, g):

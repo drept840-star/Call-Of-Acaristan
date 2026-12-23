@@ -102,14 +102,19 @@ def studio(chair=True):
     for i in range(5):
         a = 90 + i * 72
         m.add(box(0.06, 0.22, 0.03, GOLD, center=(0.0, 0.11, 0.0)), rot_z(a - 90), (sx, cy, sz + 3.14))
-    # side monitors: brought in to dx=+-1.55, y=1.74 so both appear on camera
-    for dx in (-1.55, 1.55):
-        m.add(box(1.15, 0.68, 0.06, (10, 12, 16), center=(sx + dx, 1.74, sz + 3.18)))
-        m.add(box(1.03, 0.56, 0.02, (34, 62, 128), center=(sx + dx, 1.74, sz + 3.14), emissive=True))
-        for j in range(4):
-            h = 0.10 + 0.08 * j
-            m.add(box(0.13, h, 0.01, (190, 204, 236),
-                      center=(sx + dx - 0.30 + j * 0.20, 1.50 + h / 2, sz + 3.12), emissive=True))
+    # side broadcast monitors: moody Eastern-bloc state-network screens (no white bar charts)
+    for dx in (-1.62, 1.62):
+        m.add(box(1.18, 0.70, 0.06, (10, 12, 16), center=(sx + dx, 1.76, sz + 3.18)))
+        m.add(box(1.06, 0.58, 0.02, (16, 26, 52), center=(sx + dx, 1.76, sz + 3.14), emissive=True))
+        # crimson state-broadcast header strip + subtle gold emblem line + muted tactical grid
+        m.add(box(1.04, 0.065, 0.012, (132, 32, 34), center=(sx + dx, 1.98, sz + 3.12), emissive=True))
+        m.add(box(0.86, 0.020, 0.012, (148, 122, 62), center=(sx + dx, 1.88, sz + 3.12), emissive=True))
+        for ry in (1.58, 1.68, 1.78):
+            m.add(box(0.92, 0.010, 0.010, (36, 56, 98), center=(sx + dx, ry, sz + 3.12), emissive=True))
+        for rx in (-0.30, 0.0, 0.30):
+            m.add(box(0.010, 0.28, 0.010, (36, 56, 98), center=(sx + dx + rx, 1.68, sz + 3.12), emissive=True))
+        m.add(box(0.24, 0.14, 0.012, (62, 86, 132), center=(sx + dx - 0.18, 1.69, sz + 3.11), emissive=True))
+        m.add(box(0.18, 0.09, 0.012, (52, 74, 118), center=(sx + dx + 0.20, 1.64, sz + 3.11), emissive=True))
     _flag(m, sx - 3.10, sz + 2.85, h=2.55, w=0.62)
     _flag(m, sx + 2.48, sz + 2.85, h=2.55, w=0.62)
     # anchor desk (0.88 m tall so seated/standing torso reads cleanly) + wings + chair
@@ -452,19 +457,19 @@ def funeral():
 
 
 def casket_lights():
-    """estate_lights plus a warm key over Maru's face in the open casket."""
+    """estate_lights plus a warm intimate candle key over Maru's face in the open casket."""
     fx, fz = FUNERAL
-    return estate_lights() + [{"pos": (fx - 0.5, 2.6, fz - 1.6), "color": (255, 214, 170),
-                               "intensity": 0.45, "range": 3.0}]
+    return estate_lights() + [{"pos": (fx - 0.55, 2.35, fz - 1.35), "color": (255, 202, 146),
+                               "intensity": 0.68, "range": 3.8}]
 
 
 def estate_lights():
     """The local lights the estate shots share: candles, the porch, two drive lamps."""
     fx, fz = FUNERAL
-    out = [{"pos": (x, 1.9, z), "color": (255, 196, 120), "intensity": 0.55, "range": 5.0}
+    out = [{"pos": (x, 1.92, z), "color": (255, 184, 102), "intensity": 0.68, "range": 5.5}
            for x, z in CANDLES]
-    out.append({"pos": (fx, 4.6, fz + 10.0), "color": (255, 214, 150), "intensity": 0.9, "range": 14.0})
-    out += [{"pos": (x, LAMP_H + 0.3, z), "color": (255, 214, 150), "intensity": 0.7, "range": 9.0}
+    out.append({"pos": (fx, 4.6, fz + 10.0), "color": (255, 210, 146), "intensity": 0.72, "range": 14.0})
+    out += [{"pos": (x, LAMP_H + 0.3, z), "color": (255, 206, 138), "intensity": 0.62, "range": 9.0}
             for x, z in ESTATE_LAMPS[-2:]]
     return out
 

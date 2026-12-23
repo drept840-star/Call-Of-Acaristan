@@ -243,15 +243,16 @@ def courthouse_square():
 def courthouse_lights():
     fx, fz = CH[0], CH[2]
     return [
-        {"pos": (fx, 5.2, fz - 3.0), "color": (255, 224, 182), "intensity": 0.95, "range": 18.0},
-        {"pos": (fx - 13.5, 4.6, fz - 10.0), "color": (255, 214, 164), "intensity": 0.65, "range": 14.0},
-        {"pos": (fx + 13.5, 4.6, fz - 10.0), "color": (255, 214, 164), "intensity": 0.65, "range": 14.0},
-        {"pos": (fx, 4.2, fz + 1.5), "color": (255, 216, 168), "intensity": 0.70, "range": 12.0},
+        {"pos": (fx, 5.0, fz - 3.0), "color": (255, 214, 168), "intensity": 0.42, "range": 16.0},
+        {"pos": (fx - 13.5, 4.6, fz - 10.0), "color": (255, 206, 156), "intensity": 0.36, "range": 14.0},
+        {"pos": (fx + 13.5, 4.6, fz - 10.0), "color": (255, 206, 156), "intensity": 0.36, "range": 14.0},
+        {"pos": (fx, 4.2, fz + 1.5), "color": (255, 210, 162), "intensity": 0.28, "range": 11.0},
     ]
 
 
 def crash_forest(center=(0.0, 0.0, 0.0)):
-    """Dense Carpathian spruce clearing around ``center`` with torn earth, mossy log bank, and pinned girder."""
+    """Snow-blanketed Carpathian spruce clearing around ``center`` with torn crash
+    trench, frost-dusted log bank, sheared steel girder, and moonlit perimeter."""
     key = ("crash_forest", int(center[0]), int(center[2]))
     m = _CACHE.get(key)
     if m is not None:
@@ -259,30 +260,37 @@ def crash_forest(center=(0.0, 0.0, 0.0)):
     m = _CACHE[key] = Mesh()
     cx, _, cz = center
     rng = random.Random(8402)
-    dirt = W7._t("dirt", (32, 26, 21))
-    scorch = tex("scorch", like=(18, 16, 16))
-    moss = tex("m7_grass", like=(13, 21, 15), tint=True)
-    outer_ground = tex("m7_grass", like=(9, 14, 12), tint=True)
-    bark = tex("m7_bark", like=(30, 23, 18), tint=True)
-    bark_hi = tex("m7_bark", like=(38, 30, 22), tint=True)
-    steel = (48, 52, 58)
-    steel_dark = (30, 32, 36)
-    char = (24, 25, 28)
+    snow_outer = tex("snow", like=(78, 92, 118), tint=True)
+    snow_clear = tex("snow_trod", like=(92, 106, 130), tint=True)
+    snow_berm = tex("snow", like=(118, 132, 158), tint=True)
+    dirt = W7._t("dirt", (42, 34, 28))
+    scorch = tex("scorch", like=(20, 18, 20))
+    bark = tex("m7_bark", like=(46, 36, 28), tint=True)
+    bark_hi = tex("m7_bark", like=(62, 50, 38), tint=True)
+    steel = (64, 70, 78)
+    steel_dark = (36, 40, 46)
+    char = (28, 30, 34)
 
-    # Wide forest floor + clearing dirt + scorch trenches under wreck (-2.2, 4.8) & tail debris (-4.8, -2.6)
-    m.add(quad_xz(cx - 88.0, cz - 88.0, cx + 88.0, cz + 88.0, 0.0, outer_ground, layer=0, seg=22.0))
-    m.add(quad_xz(cx - 26.0, cz - 26.0, cx + 26.0, cz + 26.0, 0.025, moss, layer=1, seg=13.0))
-    m.add(quad_xz(cx - 7.5, cz - 6.0, cx + 6.0, cz + 9.0, 0.04, dirt, layer=1, seg=5.0))
-    m.add(quad_xz(cx - 6.2, cz + 1.2, cx + 2.2, cz + 9.2, 0.052, scorch, layer=1, seg=4.0))
-    m.add(quad_xz(cx - 6.8, cz - 4.4, cx - 2.6, cz - 0.8, 0.052, scorch, layer=1, seg=3.0))
+    # Moonlit snow forest floor + churned muddy impact clearing + scorch under wreck (-3.15, 5.45) & tail debris
+    m.add(quad_xz(cx - 88.0, cz - 88.0, cx + 88.0, cz + 88.0, 0.0, snow_outer, layer=0, seg=22.0))
+    m.add(disc_xz(cx - 0.4, cz + 1.2, 16.5, 0.022, snow_clear, n=14, layer=1))
+    m.add(disc_xz(cx - 0.6, cz + 1.4, 5.8, 0.036, dirt, n=10, layer=1))
+    m.add(disc_xz(cx - 3.15, cz + 5.45, 4.4, 0.048, scorch, n=10, layer=1))
+    m.add(disc_xz(cx - 4.8, cz - 2.6, 2.3, 0.048, scorch, n=8, layer=1))
+    # Low wind-blown snowdrifts & impact snow berms giving depth and catching warm firelight
+    for bx, bz, br, bh in (
+        (2.4, 2.2, 2.1, 0.42), (-1.4, 2.6, 1.8, 0.36), (3.4, -2.2, 2.4, 0.48),
+        (-3.2, -0.4, 1.9, 0.34), (0.6, -4.2, 2.6, 0.44), (-5.8, 2.8, 2.8, 0.55),
+    ):
+        m.add(W7._bipyr(cx + bx, 0.0, cz + bz, br, bh, 0.06, snow_berm, n=6))
 
-    # Substantial fallen mossy spruce log + earth bank directly supporting Maru's reclined back
+    # Fallen frost-dusted spruce log + snow bank directly supporting Maru's reclined back
     # Maru sits at (cx + 0.55, 0, cz + 0.15) facing SW (225 deg); back leans NE (+0.707, +0.707)
     log_m = Mesh()
     log_m.add(box(0.68, 0.54, 2.8, bark, center=(0.0, 0.27, 0.0)))
     log_m.add(box(0.52, 0.22, 2.6, bark_hi, center=(0.04, 0.62, 0.0)))
-    log_m.add(box(0.38, 0.10, 2.2, moss, center=(0.06, 0.74, -0.1)))
-    log_m.add(box(0.92, 0.34, 2.9, dirt, center=(0.30, 0.16, 0.0)))
+    log_m.add(box(0.42, 0.11, 2.3, snow_berm, center=(0.06, 0.74, -0.1)))
+    log_m.add(box(0.96, 0.34, 2.9, snow_clear, center=(0.32, 0.16, 0.0)))
     m.add(log_m, rot_y(135.0), (cx + 1.06, 0.0, cz + 0.66))
 
     # Heavy sheared aircraft fuselage girder pinning Maru's right leg cleanly to the earth
@@ -297,10 +305,10 @@ def crash_forest(center=(0.0, 0.0, 0.0)):
     m.add(girder, rot_y(132.0), (cx + 0.14, 0.0, cz - 0.18))
 
     # Wreckage scatter: snapped rotor blades, cowling panels & charred tail-boom chunk at (-4.8, -2.6)
-    m.add(box(0.24, 0.05, 3.6, (26, 28, 32)), rot_y(28.0), (cx - 0.2, 0.06, cz + 2.9))
-    m.add(box(0.24, 0.05, 2.9, (26, 28, 32)), rot_y(-46.0), (cx - 4.4, 0.06, cz + 3.4))
-    m.add(box(0.75, 0.26, 1.45, char), rot_y(18.0), (cx + 1.8, 0.12, cz + 3.6))
-    # Secondary burning tail-boom/rotor debris pile in W-SW clearing (visible behind Biribel in crash_promise)
+    m.add(box(0.24, 0.05, 3.6, (34, 38, 44)), rot_y(28.0), (cx - 0.4, 0.06, cz + 3.1))
+    m.add(box(0.24, 0.05, 2.9, (34, 38, 44)), rot_y(-46.0), (cx - 4.6, 0.06, cz + 3.8))
+    m.add(box(0.75, 0.26, 1.45, char), rot_y(18.0), (cx + 1.9, 0.12, cz + 3.8))
+    # Secondary burning tail-boom/rotor debris pile in W-SW clearing
     m.add(box(0.95, 0.52, 2.1, char), rot_y(58.0), (cx - 4.8, 0.26, cz - 2.6))
     m.add(box(0.22, 0.06, 2.5, steel_dark), rot_y(-22.0), (cx - 4.3, 0.10, cz - 2.1))
     m.add(box(0.45, 0.36, 0.65, steel), rot_y(14.0), (cx - 5.2, 0.18, cz - 3.1))
@@ -310,9 +318,9 @@ def crash_forest(center=(0.0, 0.0, 0.0)):
         m.add(box(0.42, 0.85, 0.42, bark, center=(sx, 0.42, sz)))
         m.add(box(0.38, 0.05, 0.38, (132, 112, 82), center=(sx, 0.86, sz)))
 
-    # Two dense spruce rings closing all sightlines while keeping camera wedges & wreck open
+    # Two dense snow-dusted spruce rings closing all sightlines while keeping camera wedges & wreck open
     idx = 0
-    for n_ring, r0, r1 in ((24, 9.2, 14.8), (40, 15.2, 28.0)):
+    for n_ring, r0, r1 in ((26, 9.0, 14.8), (42, 15.2, 28.5)):
         for i in range(n_ring):
             ang = math.tau * i / float(n_ring) + rng.uniform(-0.07, 0.07)
             rad = rng.uniform(r0, r1)
@@ -321,7 +329,7 @@ def crash_forest(center=(0.0, 0.0, 0.0)):
             if math.hypot(px - cx, pz - cz) < 8.4:
                 continue
             # Keep burning gunship wreck & secondary debris fire footprints clear
-            if math.hypot(px - (cx - 2.2), pz - (cz + 4.8)) < 5.6:
+            if math.hypot(px - (cx - 3.15), pz - (cz + 5.45)) < 5.8:
                 continue
             if math.hypot(px - (cx - 4.8), pz - (cz - 2.6)) < 3.6:
                 continue
@@ -329,11 +337,11 @@ def crash_forest(center=(0.0, 0.0, 0.0)):
             if -9.5 < (px - cx) < 6.0 and -21.0 < (pz - cz) < -2.0:
                 continue
             h = rng.uniform(11.5, 19.5)
-            m.add(_crash_pine(900 + idx, h), rot_y(rng.uniform(0.0, 360.0)), (px, 0.0, pz))
+            m.add(_snow_pine(900 + idx, h), rot_y(rng.uniform(0.0, 360.0)), (px, 0.0, pz))
             idx += 1
 
     # Dark Carpathian mountain ridge wall + low brush skirt sealing 360-deg horizon
-    ridge_col = (10, 15, 22)
+    ridge_col = (14, 20, 32)
     n_seg = 24
     r_ridge = 52.0
     for i in range(n_seg):
@@ -350,12 +358,25 @@ def crash_forest(center=(0.0, 0.0, 0.0)):
         ang = math.tau * i / 22.0 + 0.14
         rad = rng.uniform(9.5, 16.5)
         sx, sz = cx + math.cos(ang) * rad, cz + math.sin(ang) * rad
-        if math.hypot(sx - (cx - 2.2), sz - (cz + 4.8)) < 5.0:
+        if math.hypot(sx - (cx - 3.15), sz - (cz + 5.45)) < 5.2:
             continue
         if -9.5 < (sx - cx) < 6.0 and -21.0 < (sz - cz) < -2.0:
             continue
         m.add(W7._bipyr(sx, 0.0, sz, rng.uniform(1.4, 2.2), rng.uniform(1.5, 2.5), 0.12, shrub_col, n=5))
     return m
+
+
+def _crash_sky(r, t):
+    """Cold Carpathian winter storm sky with silver moon break & low fire glow."""
+    if getattr(r, "backend", "") == "gl" and r.surface is not None:
+        r.set_sky({
+            "top": (4, 7, 16), "bot": (12, 18, 32),
+            "sodium": (54, 28, 16), "mist": (18, 24, 38),
+            "moon": (16.0, 22.0), "clouds": 6, "stars": 16,
+            "star_cut": 0.72, "seed": 840, "t": float(t),
+        })
+        return
+    W7.sky(r, r.surface, t, "raid")
 
 
 def crash_renderer(size=(640, 286)):
@@ -364,30 +385,46 @@ def crash_renderer(size=(640, 286)):
     if r is not None:
         return r
     from engine3d import Renderer
-    r = Renderer(size[0], size[1], fog=(9, 13, 22), fog_start=18.0, fog_end=78.0)
-    r.light = Light(direction=(0.45, 0.68, -0.52), ambient=0.16, diffuse=0.34,
-                    sky=0.12, tint=(0.62, 0.74, 1.0))
+    r = Renderer(size[0], size[1], fog=(10, 15, 26), fog_start=16.0, fog_end=78.0)
+    r.light = Light(direction=(0.45, 0.68, -0.52), ambient=0.22, diffuse=0.46,
+                    sky=0.16, tint=(0.68, 0.80, 1.0))
     r.bake(crash_forest((0.0, 0.0, 0.0)))
     _CACHE["crash_r"] = r
     return r
 
 
-def crash_frame(eye, tgt, fov, t=0, size=(640, 286), lights=(), pools=(), roll=0.0):
-    """Set camera, Carpathian night sky, fog, and lights on the cached crash renderer."""
+def crash_frame(eye, tgt, fov, t=0, size=(640, 286), lights=(), pools=(), roll=0.0,
+                ambient=0.23, dof=0.0, dof_focus=3.2):
+    """Set camera, Carpathian night sky, fog, cast moonlight shadows, and lights on the cached crash renderer."""
     r = crash_renderer(size)
     r.resize(size[0], size[1])
-    r.hdr = False
+    if getattr(r, "backend", "") == "gl":
+        r.hdr = True
     r.set_camera(eye, tgt, fov, roll)
-    r.fog, r.fog_start, r.fog_end = (9, 13, 22), 18.0, 78.0
-    r.light = Light(direction=(0.45, 0.68, -0.52), ambient=0.16, diffuse=0.34,
-                    sky=0.12, tint=(0.62, 0.74, 1.0))
+    r.fog, r.fog_start, r.fog_end = (10, 15, 26), 16.0, 80.0
+    r.light = Light(direction=(0.45, 0.68, -0.52), ambient=ambient, diffuse=0.46,
+                    sky=0.16, tint=(0.70, 0.82, 1.0))
     try:
         r.set_lights(list(lights))
         r.set_pools(list(pools))
     except Exception:
         pass
-    W7.sky(r, r.surface, t, "raid")
+    _crash_sky(r, t)
     r.begin()
+    ld = r.light.dir
+    r.set_sun_shadow((-ld[0], -ld[1], -ld[2]), (tgt[0], 0.0, tgt[2]), 24.0,
+                     k=0.54, col=(0.10, 0.14, 0.24), depth_span=52.0)
+    r.volumetrics = 0.60
+    r.char_pop = 0.24
+    r.wetness = 0.20
+    r.height_fog = (0.015, 0.0, 5.5, (10, 15, 26))
+    r.ground_bounce = (0.24, 0.20, 0.24)
+    r.fog_scatter = ((-ld[0], max(0.18, ld[1]), -ld[2]), (30, 38, 60))
+    if dof > 0.01:
+        r.dof_strength = float(dof)
+        r.dof_focus = float(dof_focus)
+    else:
+        r.dof_strength = 0.0
     r.add_static()
     return r
 
@@ -492,10 +529,10 @@ def _ridge_terrain_mesh(pad, eye):
     """Smoothly sampled Carpathian gorge heightfield with nocturnal snow/granite shading."""
     px, _, pz = pad
     m = Mesh()
-    snow = tex("snow", like=(82, 96, 122), tint=True)
-    snow_slope = tex("snow", like=(54, 66, 90), tint=True)
+    snow = tex("snow", like=(104, 120, 148), tint=True)
+    snow_slope = tex("snow", like=(68, 82, 108), tint=True)
     rock = tex("ashlar", like=(26, 32, 44), tint=True)
-    snow_clear = tex("snow_trod", like=(74, 86, 108), tint=True)
+    snow_clear = tex("snow_trod", like=(92, 106, 132), tint=True)
 
     # Smooth uniform 10 m grid across the active valley & ridge slopes (zero origami spikes)
     xs = [px + float(v) for v in range(-180, 181, 12)]
@@ -574,9 +611,9 @@ def ridge_forest(pad, eye):
     fx, fz = -vx, -vz
     rx_u, rz_u = fz, -fx
     rng = random.Random(8490)
-    snow = tex("snow", like=(88, 102, 128), tint=True)
-    snow_hi = tex("snow", like=(122, 138, 166), tint=True)
-    asphalt = tex("pavement", like=(34, 38, 46), tint=True)
+    snow = tex("snow", like=(104, 120, 148), tint=True)
+    snow_hi = tex("snow", like=(138, 154, 182), tint=True)
+    asphalt = tex("pavement", like=(26, 30, 38), tint=True)
     gravel = tex("m7_gravel", like=(48, 52, 60), tint=True)
     dirt = W7._t("dirt", (34, 28, 24))
     scorch = tex("scorch", like=(16, 15, 18))
@@ -594,14 +631,19 @@ def ridge_forest(pad, eye):
     # Contoured gorge terrain (flat y=0 at PAD, steep spur at EYE, rising walls around)
     m.add(_ridge_terrain_mesh(pad, eye))
 
-    # Organic snow-cleared evacuation apron (octagonal frozen gravel + weathered asphalt center)
-    m.add(disc_xz(px, pz + 1.0, 13.8, 0.018, gravel, n=12, layer=1))
-    m.add(disc_xz(px, pz + 1.5, 9.6, 0.024, asphalt, n=10, layer=1))
-    pad_col = (112, 110, 96)
-    for sx in (-4.8, 4.8):
-        m.add(box(0.20, 0.012, 8.2, pad_col, center=(px + sx, 0.030, pz + 1.8)))
-    for sz in (-2.4, 6.0):
-        m.add(box(8.4, 0.012, 0.20, pad_col, center=(px, 0.030, pz + sz)))
+    # Weather-worn snow-encroached evacuation clearing (broken edges, wheel ruts, wind drifts)
+    m.add(disc_xz(px, pz + 1.0, 13.6, 0.018, gravel, n=12, layer=1))
+    m.add(disc_xz(px, pz + 1.4, 9.4, 0.024, asphalt, n=10, layer=1))
+    for dx_s, dz_s, dr_s, dh_s in (
+        (-8.6, -4.6, 3.6, 0.36), (8.8, 5.2, 3.8, 0.42),
+        (-6.2, 9.8, 4.0, 0.45), (1.8, -8.8, 4.2, 0.38),
+    ):
+        m.add(W7._bipyr(px + dx_s, 0.0, pz + dz_s, dr_s, dh_s, 0.06, snow_hi, n=6))
+    pad_col = (94, 92, 82)
+    for sx in (-4.6, 4.6):
+        m.add(box(0.18, 0.012, 6.8, pad_col, center=(px + sx, 0.030, pz + 1.8)))
+    for sz in (-2.0, 5.6):
+        m.add(box(7.2, 0.012, 0.18, pad_col, center=(px, 0.030, pz + sz)))
 
     # Subtle flat scorch skid mark trailing into the downed VIP helicopter at (+9.4, -3.6)
     # (strictly clear of PRES_AT=(+2.6,-1.0) and UCILEV_AT=(+1.67,-1.59) - zero white curb walls)
@@ -620,8 +662,8 @@ def ridge_forest(pad, eye):
     for i in range(3):
         m.add(box(1.6, 0.34, 0.48, sandbag, center=(0.0, 0.17 + i * 0.28, 0.0)),
               rot_y(32.0), (px - 5.4, 0.0, pz + 0.6 + i * 0.05))
-    m.add(box(0.58, 0.44, 0.44, olive, center=(px + 3.8, 0.22, pz + 0.2)))
-    m.add(box(0.32, 0.26, 0.22, steel, center=(px + 3.8, 0.57, pz + 0.2)))
+    m.add(box(0.58, 0.44, 0.44, olive, center=(px + 5.6, 0.22, pz - 3.6)))
+    m.add(box(0.32, 0.26, 0.22, steel, center=(px + 5.6, 0.57, pz - 3.6)))
 
     # 4 physical tripod floodlight stands (placed wide of Ucilev's silhouette)
     for lx, lz in ((-7.8, -2.0), (10.4, -9.2), (-8.0, 9.6), (9.8, 9.2)):
@@ -788,6 +830,19 @@ def _yaw_to_2d(ax, az, bx, bz):
     return math.degrees(math.atan2(bx - ax, bz - az)) % 360.0
 
 
+def _ridge_sky(r, t):
+    """Cold Carpathian winter storm sky with silver-rimmed clouds and distant gorge glow."""
+    if getattr(r, "backend", "") == "gl" and r.surface is not None:
+        r.set_sky({
+            "top": (4, 7, 16), "bot": (11, 17, 30),
+            "sodium": (36, 24, 18), "mist": (18, 25, 40),
+            "moon": (28.0, 22.0), "clouds": 6, "stars": 18,
+            "star_cut": 0.68, "seed": 849, "t": float(t),
+        })
+        return
+    W7.sky(r, r.surface, t, "raid")
+
+
 def ridge_renderer(pad, eye, size=(640, 448)):
     """Dedicated cached Renderer with the snowy Carpathian ridge baked statically once."""
     key = ("ridge_r", int(pad[0]), int(pad[2]))
@@ -795,29 +850,60 @@ def ridge_renderer(pad, eye, size=(640, 448)):
     if r is not None:
         return r
     from engine3d import Renderer
-    r = Renderer(size[0], size[1], fog=(10, 14, 24), fog_start=52.0, fog_end=250.0)
-    r.light = Light(direction=(-0.38, 0.56, -0.68), ambient=0.17, diffuse=0.42,
-                    sky=0.11, tint=(0.68, 0.80, 1.0))
+    r = Renderer(size[0], size[1], fog=(10, 15, 26), fog_start=58.0, fog_end=275.0)
+    r.light = Light(direction=(-0.38, 0.56, -0.68), ambient=0.21, diffuse=0.48,
+                    sky=0.14, tint=(0.72, 0.84, 1.0))
     r.bake(ridge_forest(pad, eye))
     _CACHE[key] = r
     return r
 
 
 def ridge_frame(pad, eye, tgt, fov, t=0, size=(640, 448), lights=(), pools=(), roll=0.0):
-    """Set sniper scope camera, cold Carpathian sky, fog, and pad lights."""
+    """Set sniper scope camera, HDR cold Carpathian sky, fog, shadows, and pad lights."""
     r = ridge_renderer(pad, eye, size)
     r.resize(size[0], size[1])
-    r.hdr = False
+    if getattr(r, "backend", "") == "gl":
+        r.hdr = True
     r.set_camera(eye, tgt, fov, roll)
-    r.fog, r.fog_start, r.fog_end = (10, 14, 24), 52.0, 250.0
-    r.light = Light(direction=(-0.38, 0.56, -0.68), ambient=0.17, diffuse=0.42,
-                    sky=0.11, tint=(0.68, 0.80, 1.0))
+    r.fog, r.fog_start, r.fog_end = (10, 15, 26), 58.0, 275.0
+    r.light = Light(direction=(-0.38, 0.56, -0.68), ambient=0.21, diffuse=0.48,
+                    sky=0.14, tint=(0.72, 0.84, 1.0))
     try:
         r.set_lights(list(lights))
         r.set_pools(list(pools))
     except Exception:
         pass
-    W7.sky(r, r.surface, t, "raid")
+    _ridge_sky(r, t)
     r.begin()
+    ld = r.light.dir
+    r.set_sun_shadow((-ld[0], -ld[1], -ld[2]), (pad[0], 0.0, pad[2]), 34.0,
+                     k=0.50, col=(0.10, 0.14, 0.24), depth_span=72.0)
+    r.volumetrics = 0.85
+    r.char_pop = 0.28
+    r.wetness = 0.26
+    r.height_fog = (0.0062, 0.0, 12.5, (10, 15, 26))
+    r.ground_bounce = (0.18, 0.21, 0.28)
+    r.fog_scatter = ((-ld[0], max(0.18, ld[1]), -ld[2]), (28, 38, 60))
     r.add_static()
     return r
+
+
+def ridge_present(r, surface, bloom=0.36, bloom_knee=0.80):
+    """Present the Ridge pass with GPU HDR bloom + winter_noir 3D LUT (software fallback)."""
+    from cutscenes import m6fx3d as _fx
+    if getattr(r, "backend", "") == "gl":
+        from game import grade3d_luts as _luts
+        r.hdr = True
+        r.flush_to(surface, post={
+            "bloom": bloom, "bloom_knee": bloom_knee,
+            "lut": _fx.cine_curve(), "lut3d": _luts.preset("winter_noir"),
+            "dither_step": _fx.DITHER_STEP,
+        })
+        return
+    surf = r.surface
+    r.flush(surf)
+    try:
+        _fx.grade_cine(surf)
+    except Exception:
+        pass
+    _fx.present_crisp(surf, surface)

@@ -31,11 +31,11 @@ LOOPS = {1: (36, 8), 2: (24, 8), 3: (32, 8), 4: (48, 12), 5: (32, 8), 6: (40, 12
 
 
 class Frame:
-    def __init__(self, t, loop_s, spb, a):
-        self.t, self.L, self.spb, self.a = t, loop_s, spb, a
+    def __init__(self, t, loop_s, spb, a, beats=4.0):
+        self.t, self.L, self.spb, self.a, self.beats = t, loop_s, spb, a, float(beats)
         self.k = t / loop_s                 # loop progress 0..1
         self.beat = t / spb
-        self.bar = self.beat / 4.0
+        self.bar = self.beat / self.beats
         self.ms = int(t * 1000)
 
 
@@ -1295,3 +1295,8 @@ class IChoseTheMany(Scene):
 
 SCENES = {1: CallOfAcaristan, 2: BlackNotebook, 3: QuietOnRoute12, 4: TheVostral, 5: CurfewDawn, 6: NotTonight,
           7: Whiteout, 8: IChoseTheMany}
+
+from .mv_vol2 import LOOPS_VOL2, SCENES_VOL2  # noqa: E402
+
+LOOPS.update(LOOPS_VOL2)
+SCENES.update(SCENES_VOL2)

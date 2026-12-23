@@ -1,9 +1,10 @@
 """Public raw-TCP tunnels for arena matches.
 
-Bundled bore is preferred: no account and no joiner-side adapter. It relays
-unencrypted traffic through bore.pub; availability and latency are not guaranteed.
-Configured ngrok on PATH is an optional fallback. Cloudflare quick tunnels are
-not used: their public HTTP hostname is not a directly connectable TCP endpoint.
+Bundled bore is tried first, then anonymous Pinggy over built-in SSH port 443
+(no account, no card, no extra binary), and finally configured ngrok on PATH.
+Cloudflare quick tunnels are not used: their public HTTP hostname is not a
+directly connectable TCP endpoint. Once TCP connects through any relay,
+net/udp_punch upgrades gameplay to direct P2P UDP whenever NAT allows.
 """
 import atexit
 import hashlib
@@ -41,19 +42,52 @@ def parse_endpoint(line):
     return None
 
 
+def is_android_runtime():
+    """True when running inside a real Android runtime (p4a / SDL2)."""
+    try:
+        from mobile import is_android as _is_android
+        return bool(_is_android())
+    except Exception:
+        return False
+
+
+def tunnels_supported():
+    """True when desktop CLI WAN tunnels (bore/Pinggy/ngrok) can run here."""
+    return not is_android_runtime()
+
+
 def explain_error(error):
     """Translate provider failures without recommending an HTTP-only tunnel."""
     text = str(error or "")
     low = text.lower()
+    if "desktop-only" in low:
+        return text
+    bore_down = any(tok in low for tok in (
+        "bore could not open", "bore timed out", "bore exited",
+        "could not start bore"))
+    pinggy_down = any(tok in low for tok in (
+        "pinggy could not open", "pinggy timed out", "pinggy exited",
+        "could not start pinggy", "ssh is not installed"))
+    if bore_down:
+        if "err_ngrok_8013" in low or "add a credit or debit card" in low:
+            return ("bore.pub relay is unreachable; ngrok needs card "
+                    "verification (8013) - try PLAYIT.GG")
+        if pinggy_down:
+            return ("free relays (bore.pub / pinggy) are unreachable - "
+                    "try PLAYIT.GG")
+        return ("bore.pub relay is unreachable (port 7835 timed out or "
+                "offline) - try PLAYIT.GG")
+    if "bore is not installed" in low:
+        return ("bore was not found and could not be downloaded; check the "
+                "connection or antivirus, or run tools/download_bore.py")
+    if pinggy_down:
+        return "pinggy relay is unreachable - try PLAYIT.GG"
     if "err_ngrok_8013" in low or "add a credit or debit card" in low:
         return "ngrok TCP needs card verification (8013); use bundled bore instead"
     if "err_ngrok_9009" in low or "pay-as-you-go feature" in low:
         return "ngrok proxy_url requires a paid plan; remove it or use bundled bore"
     if "err_ngrok_4018" in low or "authtoken" in low:
         return "ngrok account is not configured; use bundled bore instead"
-    if "bore is not installed" in low:
-        return ("bore was not found and could not be downloaded; check the "
-                "connection or antivirus, or run tools/download_bore.py")
     return text
 
 
@@ -196,7 +230,7 @@ def find_bundled(name):
     for base in bases:
         if base:
             for sub in ("assets/bin", "_internal/assets/bin", "bin", "."):
-                candidate = os.path.join(base, sub, name)
+                candidate = os.path.normpath(os.path.join(base, sub, name))
                 if os.path.isfile(candidate) and (os.name == "nt" or os.access(candidate, os.X_OK)):
                     return candidate
     return None
@@ -221,6 +255,8 @@ def download_bore(dest, timeout=30.0):
 
     Returns "" on success or a short reason. Never raises.
     """
+    if is_android_runtime():
+        return "bore.exe download is desktop-only"
     try:
         with urllib.request.urlopen(BORE_URL, timeout=timeout) as response:
             data = response.read()
@@ -248,6 +284,8 @@ def download_bore(dest, timeout=30.0):
 
 def start_bore_tunnel(local_port, timeout=40.0, cancelled=None):
     """Expose localhost through bore.pub. Caller must stop the returned process."""
+    if is_android_runtime():
+        return None, None, "bore.exe is desktop-only; use LAN or direct IP on Android"
     exe = find_bore()
     if not exe and os.name == "nt":
         # Source copies do not carry the gitignored binary; fetch it once.
@@ -263,11 +301,17 @@ def start_bore_tunnel(local_port, timeout=40.0, cancelled=None):
     env = os.environ.copy()
     env["RUST_LOG"] = "info"
     env["NO_COLOR"] = "1"
-    # Avoid accidental inherited configuration on the public, no-secret relay.
+    # Avoid accidental inherited configuration on the public, no-secret relay;
+    # explicit ACA_BORE_SERVER / ACA_BORE_SECRET let a host use a private relay.
     for key in ("BORE_SECRET", "BORE_PORT", "BORE_SERVER", "BORE_LOCAL_HOST"):
         env.pop(key, None)
-    proc = _popen([exe, "local", str(int(local_port)), "--to", "bore.pub",
-                   "--local-host", "127.0.0.1"], env=env)
+    server = (os.environ.get("ACA_BORE_SERVER") or "bore.pub").strip() or "bore.pub"
+    secret = (os.environ.get("ACA_BORE_SECRET") or "").strip()
+    argv = [exe, "local", str(int(local_port)), "--to", server,
+            "--local-host", "127.0.0.1"]
+    if secret:
+        argv.extend(["--secret", secret])
+    proc = _popen(argv, env=env)
     if proc is None:
         return None, None, "could not start bore"
     endpoint, tail, closed = _await_endpoint(proc, timeout, fill_port=None,
@@ -295,6 +339,8 @@ def start_ngrok_tunnel(local_port, timeout=30.0, cancelled=None):
     Kept as the FALLBACK rather than the default because free TCP is
     card-gated; see the module docstring.
     """
+    if is_android_runtime():
+        return None, None, "ngrok tunnel is desktop-only; use LAN or direct IP on Android"
     exe = shutil.which("ngrok")
     if not exe:
         return None, None, (
@@ -326,8 +372,99 @@ def start_ngrok_tunnel(local_port, timeout=30.0, cancelled=None):
     return None, None, "ngrok timed out before providing a TCP address"
 
 
+def find_ssh():
+    """Find the OS OpenSSH client (built into Windows 10/11, macOS, Linux)."""
+    return shutil.which("ssh")
+
+
+def pinggy_key_path():
+    """Per-user passwordless ed25519 key dedicated to anonymous Pinggy SSH."""
+    return os.path.join(bore_cache_dir(), "pinggy_ed25519")
+
+
+def _ensure_pinggy_key():
+    """Generate a dedicated ed25519 key once so BatchMode SSH never prompts."""
+    key_path = pinggy_key_path()
+    if os.path.isfile(key_path):
+        return key_path, ""
+    keygen = shutil.which("ssh-keygen")
+    if not keygen:
+        return None, "ssh-keygen is not installed"
+    try:
+        os.makedirs(os.path.dirname(key_path), exist_ok=True)
+        kwargs = {
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+            "stdin": subprocess.DEVNULL,
+            "timeout": 10.0,
+        }
+        no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        if no_window:
+            kwargs["creationflags"] = no_window
+        subprocess.check_call(
+            [keygen, "-q", "-t", "ed25519", "-N", "", "-f", key_path],
+            **kwargs)
+        if os.name != "nt":
+            os.chmod(key_path, 0o600)
+    except Exception as exc:
+        return None, "could not generate ssh key: %s" % (exc,)
+    if not os.path.isfile(key_path):
+        return None, "ssh key was not created"
+    return key_path, ""
+
+
+def start_pinggy_tunnel(local_port, timeout=15.0, cancelled=None):
+    """Expose localhost through anonymous Pinggy raw-TCP SSH on port 443.
+
+    Zero signup, zero credit card, zero bundled binary (uses built-in OpenSSH).
+    Free sessions last 60 minutes; MatchScreen._check_tunnel_alive detects drop.
+    """
+    if is_android_runtime():
+        return None, None, "pinggy ssh tunnel is desktop-only; use LAN or direct IP on Android"
+    ssh = find_ssh()
+    if not ssh:
+        return None, None, "ssh is not installed"
+    key_path, key_err = _ensure_pinggy_key()
+    if not key_path:
+        return None, None, "pinggy could not prepare ssh key: %s" % key_err
+    if cancelled is not None and cancelled():
+        return None, None, "tunnel start cancelled"
+    server = (os.environ.get("ACA_PINGGY_SERVER") or "free.pinggy.io").strip() or "free.pinggy.io"
+    known_hosts = "NUL" if os.name == "nt" else "/dev/null"
+    argv = [
+        ssh, "-p", "443",
+        "-i", key_path,
+        "-o", "IdentitiesOnly=yes",
+        "-o", "StrictHostKeyChecking=no",
+        "-o", "UserKnownHostsFile=%s" % known_hosts,
+        "-o", "BatchMode=yes",
+        "-o", "ConnectTimeout=8",
+        "-o", "ServerAliveInterval=20",
+        "-o", "ServerAliveCountMax=3",
+        "-T",
+        "-R", "0:127.0.0.1:%d" % int(local_port),
+        "tcp@%s" % server,
+    ]
+    proc = _popen(argv)
+    if proc is None:
+        return None, None, "could not start pinggy"
+    endpoint, tail, closed = _await_endpoint(proc, timeout, fill_port=None,
+                                            cancelled=cancelled)
+    if endpoint and proc.poll() is None:
+        return endpoint, proc, ""
+    stop_process(proc)
+    if cancelled is not None and cancelled():
+        return None, None, "tunnel start cancelled"
+    detail = " | ".join(x for x in tail if x)
+    if detail:
+        return None, None, "pinggy could not open a TCP tunnel: %s" % detail[-220:]
+    if closed or proc.poll() is not None:
+        return None, None, "pinggy exited before publishing a TCP address"
+    return None, None, "pinggy timed out before publishing a TCP address"
+
+
 def start_tunnel(local_port, timeout=40.0, cancelled=None):
-    """Try bore first, configured ngrok second; report both failures honestly.
+    """Try bore, then anonymous Pinggy (SSH/443), then configured ngrok.
 
     *cancelled* is an optional zero-argument callable polled while waiting; when
     it returns true the pending provider is stopped promptly and no fallback runs.
@@ -335,12 +472,22 @@ def start_tunnel(local_port, timeout=40.0, cancelled=None):
     port = int(local_port)
     if not 1 <= port <= 65535:
         return None, None, "local TCP port must be between 1 and 65535"
-    endpoint, proc, err_bore = start_bore_tunnel(port, timeout, cancelled)
+    if is_android_runtime():
+        return None, None, (
+            "WAN tunnels are desktop-only on Android; "
+            "use LAN, hotspot, or router UPnP"
+        )
+    endpoint, proc, err_bore = start_bore_tunnel(port, min(12.0, timeout), cancelled)
     if endpoint:
         return endpoint, proc, "bore"
     if cancelled is not None and cancelled():
         return None, None, "tunnel start cancelled"
-    endpoint, proc, err_ngrok = start_ngrok_tunnel(port, timeout, cancelled)
+    endpoint, proc, err_pinggy = start_pinggy_tunnel(port, min(15.0, timeout), cancelled)
+    if endpoint:
+        return endpoint, proc, "pinggy"
+    if cancelled is not None and cancelled():
+        return None, None, "tunnel start cancelled"
+    endpoint, proc, err_ngrok = start_ngrok_tunnel(port, min(15.0, timeout), cancelled)
     if endpoint:
         return endpoint, proc, "ngrok"
-    return None, None, "; ".join(p for p in (err_bore, err_ngrok) if p)
+    return None, None, "; ".join(p for p in (err_bore, err_pinggy, err_ngrok) if p)

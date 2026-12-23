@@ -52,6 +52,7 @@ def _films_of(shots):
 GROUPS = {
     "insertion": _films_of(meta.mission6_intro_shots),
     "boxcar": _films_of(meta.M6_MID_CUTSCENES["boxcar"]),
+    "the_call": _films_of(meta.M6_MID_CUTSCENES["the_call"]),
     "ending": _films_of(meta.mission6_ending_shots),
 }
 SET_OF = {"m6_boxcar": "boxcar", "m6_customs": "terminal", "m6_radio": "terminal"}
@@ -59,9 +60,10 @@ FRACS = (0.08, 0.42, 0.72, 0.94)
 TW, TH = 320, 180
 COLS = 4
 
-# Canon: scope hit, recoil, contact, lower, settle, held breath, doors, pull.
-TRAIN_AT = (2.0, 12.0, 20.0, 22.9, 23.7, 25.7, 25.95, 26.2, 26.55,
-            27.0, 27.45, 28.75, 29.5, 30.6, 31.6, 32.6, 34.8, 36.6, 38.2)
+# Canon: Shot 1 (step/impact), Shot 2 (catch/vigil/breaths/cig),
+# Shot 3 (doors shut/depart), Shot 4 (The Turn), Shot 5 (Tower), Shot 6 (Rise/Yard3D).
+TRAIN_AT = (2.0, 12.0, 22.9, 23.8, 24.45, 25.0, 26.1, 27.5, 29.8,
+            32.0, 33.2, 34.4, 36.8, 38.8, 40.5, 42.0, 43.2)
 # Overrun: the failure branch freezes t at SHOT_AT; these are fail-clock times.
 TRAIN_FAIL_AT = (22.9, 23.05, 23.25, 23.55, 23.95, 24.35, 24.7)
 

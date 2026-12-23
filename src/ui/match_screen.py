@@ -29,13 +29,16 @@ Modes
 Esc always steps back out; it never quits the game.
 """
 
+import hashlib
 import hmac
+import ipaddress
 import math
 import os
 from engine.core import LEGACY_RNG as _rng_legacy  # RPE6 R6: named 'legacy' rng stream
 import secrets
 import select
 import socket
+import sys
 import threading
 import time
 from collections import deque
@@ -47,17 +50,24 @@ from core.config import WIDTH, HEIGHT, get_scaled_mouse
 from core import profile_store
 from core import settings_store
 from net import protocol as P
+from net import discovery as _disc
 from net import roomcode
 from net import playit_agent
 from net import portmap
+from net import rudp as RUDP
 from net import tcp_tunnel
+from net import udp_punch
+from net import udp_relay
 from net import udp_transport as UDP
 from net.match import Fanout, MatchSession, TICK_RATE
 from net.telemetry import NetworkTelemetry
 from missions import arena as AR
+from missions import defusal as DF
 from ui.arena_view3d import make_view
 from ui.widgets import clipboard_text
 from ui import multiplayer_style as _mp_style
+from ui import defusal_ui as _dfui
+from ui import mp_postmatch as _postmatch
 from engine.core import now_ms as _now_ms  # RPE6 B-001 timebase
 from engine.text import T as _T  # RPE6 Phase 4 text table
 
@@ -92,6 +102,79 @@ def _mp_local_build():
 
 
 _MP_LOCAL_BUILD = None
+
+_MACHINE_TAG = None
+
+
+def _allow_self_join():
+    """Only source runs may host+join on the same PC (never shipped EXEs)."""
+    return not getattr(sys, "frozen", False)
+
+
+def _machine_tag():
+    """Stable anonymized tag for this PC so frozen hosts reject self-joins."""
+    global _MACHINE_TAG
+    if _MACHINE_TAG is not None:
+        return _MACHINE_TAG
+    raw_id = ""
+    if sys.platform == "win32":
+        try:
+            import winreg
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\Microsoft\Cryptography",
+            ) as key:
+                val, _ = winreg.QueryValueEx(key, "MachineGuid")
+                if isinstance(val, str) and val.strip():
+                    raw_id = "w:" + val.strip()
+        except OSError:
+            pass
+    if not raw_id:
+        try:
+            for p in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+                if os.path.isfile(p):
+                    txt = open(p, "r", encoding="utf-8").read().strip()
+                    if txt:
+                        raw_id = "l:" + txt
+                        break
+        except OSError:
+            pass
+    if not raw_id:
+        import uuid
+        raw_id = "n:%s:%s" % (uuid.getnode(), socket.gethostname())
+    _MACHINE_TAG = hashlib.sha256(
+        ("aca-mp-host-v1:" + raw_id).encode("utf-8", "replace")
+    ).hexdigest()[:16].upper()
+    return _MACHINE_TAG
+
+
+def _local_host_ips():
+    ips = {"127.0.0.1", "::1"}
+    try:
+        lip = portmap.local_ip()
+        if lip:
+            ips.add(lip)
+    except Exception:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            addr = info[4][0]
+            if addr:
+                ips.add(addr)
+    except Exception:
+        pass
+    return ips
+
+
+def _is_own_host_target(host):
+    h = (host or "").strip().strip("[]").lower()
+    if h in ("localhost", "localhost.localdomain", "0.0.0.0", "::", "::1", "127.0.0.1"):
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_unspecified or str(ip) in _local_host_ips()
 
 STEP = 1.0 / TICK_RATE
 SCORE_LIMIT = 15
@@ -154,34 +237,60 @@ NET_PLAYIT = "playit"
 PLAYIT_PREAMBLE = b"\x0f\x00\x01\x0bTerraria279\n"
 NET_MODES = ((NET_UDP, "UDP ONLINE"), (NET_LAN, "LAN ONLY"),
              (NET_PLAYIT, "PLAYIT.GG"))
+ANDROID_NET_MODES = ((NET_UDP, "UDP ONLINE"), (NET_LAN, "LAN ONLY"),
+                     (NET_PLAYIT, "PLAYIT (EXT)"))
 # One-line trade-off under the host choice: (text, good?).
 NET_NOTES = {
-    NET_UDP: ("FAST IF YOUR INTERNET BOX LETS IT - ELSE SLOW", False),
-    NET_LAN: ("BEST PERFORMANCE - SAME NETWORK ONLY", True),
-    NET_PLAYIT: ("RELAYED - A BIT MORE PING, FREE ACCOUNT", False),
+    NET_UDP: ("DIRECT P2P - LOWEST LATENCY (AUTO-RELAY FALLBACK)", True),
+    NET_LAN: ("LOCAL NETWORK - DIRECT UDP (SAME ROUTER)", True),
+    NET_PLAYIT: ("PLAYIT.GG TUNNEL - DEDICATED EXTERNAL ENDPOINT", False),
+}
+ANDROID_NET_NOTES = {
+    NET_UDP: ("DIRECT P2P / UPnP (WAN RELAYS ARE PC-ONLY)", True),
+    NET_LAN: ("LOCAL WI-FI / HOTSPOT - DIRECT UDP", True),
+    NET_PLAYIT: ("EXTERNAL PC PLAYIT ADDRESS ONLY (NO ANDROID DAEMON)", False),
 }
 # The HOW TO overlay: numbered steps per host choice (\n wraps), then joining.
 NET_GUIDES = {
     NET_UDP: ("UDP ONLINE", (
-        "Press HOST MATCH. The game tries to open a door in your internet\n"
-        "box (the router) by itself. Nothing for you to set up.",
-        "Green status: it worked. Friends connect straight to you.",
-        "Yellow status: your internet box said no, so the game goes through a\n"
-        "slow free relay. Fix: pick PLAYIT.GG instead - no router settings.",
-        "Send the code to your friends.")),
+        "Press LAUNCH OPERATION. KRAPNET checks UPnP and verifies your port\n"
+        "from outside; if blocked, it opens a free relay and punches P2P UDP.",
+        "Green link: direct P2P UDP established for lowest latency.",
+        "Amber link: strict NAT/Double NAT detected; traffic starts on relay\n"
+        "and upgrades to direct UDP on join. Pick PLAYIT.GG for dedicated relay.",
+        "Share the full ROOMCODE@TOKEN invite with your squad.")),
     NET_LAN: ("LAN ONLY", (
-        "Everyone joins the same router or Wi-Fi (or one Hamachi, Radmin\n"
-        "or ZeroTier network).",
-        "Press HOST MATCH and send the code.",
+        "Connect on the same local network, Wi-Fi, or virtual LAN (Hamachi,\n"
+        "Radmin, Tailscale, ZeroTier).",
+        "Press LAUNCH OPERATION. Your room also broadcasts automatically to LAN.",
         "Friends cannot connect? Allow the game in Windows Firewall.")),
     NET_PLAYIT: ("PLAYIT.GG", (
-        "Leave the address empty and press HOST MATCH.",
+        "Leave the address empty and press LAUNCH OPERATION.",
         "Your browser opens playit.gg: sign in or make a free account,\n"
         "then approve the game.",
         "The game makes a TCP and a UDP tunnel and hosts. Next time the\n"
         "saved address hosts at once.",
         "Asked to add tunnels? Add a Terraria tunnel and a UDP tunnel to\n"
         "127.0.0.1:27017, then paste both as TCP+UDP in the field.")),
+}
+ANDROID_NET_GUIDES = {
+    NET_UDP: ("UDP ONLINE (ANDROID)", (
+        "Press LAUNCH OPERATION. KRAPNET checks router UPnP and direct\n"
+        "P2P reachability. bore, Pinggy SSH, and ngrok are desktop-only.",
+        "On mobile data (CGNAT) or blocked Wi-Fi, use LAN ONLY on the\n"
+        "same Wi-Fi/hotspot or have a PC host open a relay room.",
+        "Share the full ROOMCODE@TOKEN invite with your squad.")),
+    NET_LAN: ("LAN ONLY (ANDROID)", (
+        "Connect phones and PCs to the same Wi-Fi router, phone hotspot,\n"
+        "or mesh VPN (Tailscale, ZeroTier).",
+        "Press LAUNCH OPERATION. Your lobby broadcasts on LAN automatically.",
+        "Public guest Wi-Fi with client isolation blocks peer discovery.")),
+    NET_PLAYIT: ("PLAYIT.GG (EXTERNAL)", (
+        "The playit.gg daemon (playitd.exe) is desktop-only and cannot\n"
+        "run directly on Android.",
+        "To use playit.gg from Android, run playit on a PC/router pointing\n"
+        "to this device's LAN IP and paste the TCP+UDP address here.",
+        "For phone-to-phone matches, use LAN ONLY or a phone hotspot.")),
 }
 JOIN_GUIDE = (
     "Paste the whole code, including @TOKEN, and press JOIN MATCH.",
@@ -198,6 +307,10 @@ PEER_SILENCE_TIMEOUT = 16.0
 # still being settled. Showing the half-minted code here meant hosts read a
 # code out loud that was about to be replaced by a better one.
 ROOM_CODE_PENDING_TEXT = "(establishing connection...)"
+# Cap on pasted/typed invite codes (must fit Pinggy host:port@TOKEN and
+# playit.gg TCP+UDP@TOKEN addresses without truncating @TOKEN).
+ADDR_MAX_CHARS = 128
+
 # How long a refused weapon-switch note stays on screen.
 TOAST_SECONDS = 1.8
 
@@ -238,6 +351,7 @@ CHAT_MIN_GAP = 0.5
 INTRO_SECONDS = 3.2
 INTRO_STEP = INTRO_SECONDS / 4.0
 ROOM_STATE_INTERVAL = 0.15
+PLAY_ROOM_STATE_INTERVAL = 0.35
 
 # Presentation geometry: fits the logical 1000x700 canvas with safe gutters.
 PANEL_W, PANEL_H = 940, 644
@@ -306,23 +420,28 @@ class Wire(object):
 
     MAX_QUEUED_BYTES = 256 * 1024
     RULES_KEY = "ms-rules"
-    # Keep the kernel's share of the backlog small. Windows auto-tunes the
-    # send buffer far past what a slow relay drains, and bytes handed to the
-    # kernel can no longer be coalesced, so a congested bore hop used to
-    # build seconds of stale snapshots there.
-    KERNEL_SNDBUF = 8 * 1024
+    # Keep the kernel's share of the backlog bounded without choking TCP's
+    # bandwidth-delay product on 300-450 ms relayed routes (8 KB capped
+    # throughput to ~15 KB/s and stalled pongs/events behind partial writes).
+    KERNEL_SNDBUF = 32 * 1024
     # Nominal gaps between latest-state messages. When the measured round
     # trip climbs above its baseline the link is queueing (a slow relay
     # holds the backlog where nothing can drop it), so these stretch by
     # ``slow`` until the link drains faster than we fill it.
-    PACE_GAP = {P.T_SNAPSHOT: 1.0 / 20, P.T_MATCH_STATE: 0.15,
+    PACE_GAP = {P.T_SNAPSHOT: 1.0 / 20, P.T_MATCH_STATE: 0.35,
                 RULES_KEY: 0.5, P.T_INPUT: 1.0 / 30}
     # Unpaced floor. The host keeps the newest input per tick, so 30 Hz of
     # held state is plenty over TCP and halves the upstream a relay carries.
     MIN_GAP = {P.T_INPUT: 1.0 / 30}
-    MAX_SLOW = 8
+    # Keep paced input interval (4/30 = 133 ms) well below INPUT_STALE_SECONDS.
+    MAX_SLOW = 4
     BACKLOG_MS = 250.0
     CALM_MS = 120.0
+    # Latency-sensitive control/event frames jump ahead of unstarted bulk state.
+    PRIORITY_TYPES = frozenset((
+        P.T_PING, P.T_PONG, P.T_EVENTS, P.T_ACTION,
+        P.T_UDP_CAND, P.T_UDP_FALLBACK, P.T_KICK, P.T_HOST_LEFT,
+    ))
 
     def __init__(self, sock):
         self.sock = sock
@@ -359,6 +478,7 @@ class Wire(object):
             # and a button change is an edge: a quick click must not be
             # replaced by the release that follows it.
             if ("w" not in obj and "c" not in obj
+                    and "dr" not in obj and "pu" not in obj
                     and obj.get("b") == self._buttons_sent):
                 return kind
         return None
@@ -376,9 +496,9 @@ class Wire(object):
                 self._mins.append([second, rtt_ms])
             while self._mins[0][0] < second - 10:
                 self._mins.popleft()
-            # Cap the baseline: a "normal" over 300 ms is a backlog that was
-            # already there when measuring began, not the route.
-            excess = rtt_ms - min(300.0, min(m[1] for m in self._mins))
+            # Cap the baseline: steady intercontinental relays can sit near
+            # 350-420 ms empty; anything past 450 ms is treated as backlog.
+            excess = rtt_ms - min(450.0, min(m[1] for m in self._mins))
             if excess > self.BACKLOG_MS:
                 self._calm_since = None
                 if self._over_since is None:
@@ -402,7 +522,7 @@ class Wire(object):
                 self._over_since = None
                 self._calm_since = None
 
-    def _enqueue_locked(self, data, key):
+    def _enqueue_locked(self, data, key, priority=False):
         # A newer state replaces every unsent older copy instead of queueing
         # behind it.
         if key is not None and self.out:
@@ -417,7 +537,18 @@ class Wire(object):
             # Never evict reliable control/chat. If the queue is full,
             # reject the new item and let the transport watchdog recover.
             return False
-        self.out.append([data, 0, key])
+        entry = [data, 0, key]
+        if priority and self.out:
+            # Jump ahead of unstarted coalescible snapshots/match_state while
+            # preserving partial writes (offset > 0) and FIFO control order.
+            insert_at = len(self.out)
+            for i, item in enumerate(self.out):
+                if item[1] == 0 and item[2] is not None:
+                    insert_at = i
+                    break
+            self.out.insert(insert_at, entry)
+        else:
+            self.out.append(entry)
         self.queued_bytes += len(data)
         return True
 
@@ -428,6 +559,7 @@ class Wire(object):
             return False
         with self.lock:
             key = self._coalesce_key(obj)
+            priority = isinstance(obj, dict) and obj.get("t") in self.PRIORITY_TYPES
             if isinstance(obj, dict) and obj.get("t") == P.T_INPUT:
                 self._buttons_sent = obj.get("b")
                 if key is None:
@@ -441,7 +573,7 @@ class Wire(object):
                     return True
                 self._held.pop(key, None)
                 self._next_ok[key] = now + gap
-            return self._enqueue_locked(data, key)
+            return self._enqueue_locked(data, key, priority=priority)
 
     def _gap(self, key):
         if key is None:
@@ -524,7 +656,8 @@ class Peer(object):
         # socket, not a player id.
         self.name = None
         self.resume_token = ""
-        self.wire = Wire(sock)
+        self.wire = Wire(sock) if sock is not None else None
+        self.udp_only = (sock is None)
         self.buf = b""
         self.created = time.monotonic()
         self.last_seen = self.created
@@ -540,16 +673,49 @@ class Peer(object):
         self.udp_nonce = None
         self.udp_retry_after = 0.0
         self.udp_last_probe = 0.0
+        self.udp_candidates = []
+        self.udp_punch_until = 0.0
+        self.udp_next_punch = 0.0
+        self.udp_cands_sent = ()
+        self.udp_last_ping_at = 0.0
+        self.rudp = None
+        self.rudp_inbox = deque(maxlen=128)
+        self._rudp_lock = threading.Lock()
 
     @property
     def verified(self):
         return self.player_id is not None
 
+    def send_reliable(self, obj):
+        """Send *obj* over direct Reliable UDP when ready, else TCP wire."""
+        if (self.udp_ready and self.rudp is not None
+                and self.udp_sock is not None and self.udp_addr is not None):
+            if self.rudp.send(obj, self.udp_sock, self.udp_addr):
+                return True
+        if self.wire is not None:
+            ok = self.wire._send(obj)
+            self.wire.flush()
+            return ok
+        return False
+
+    def close_tcp(self):
+        """Close only the bootstrap TCP socket (used when staying on pure UDP)."""
+        sock, self.sock = self.sock, None
+        self.wire = None
+        self.udp_only = True
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+
     def close(self):
-        try:
-            self.sock.close()
-        except OSError:
-            pass
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+            self.sock = None
 
 
 def aim_degrees(mouse, player_xy, cam_x, cam_y):
@@ -597,7 +763,7 @@ def mint_callsign():
 def parse_addr(text):
     """'host', 'host:port', or a pasted cloudflared/ngrok address."""
     t = (text or "").strip().strip('"').strip("'")
-    for pre in ("tcp://", "http://", "https://"):
+    for pre in ("tcp://", "udp://", "http://", "https://"):
         if t.lower().startswith(pre):
             t = t[len(pre):]
     t = t.rstrip("/")
@@ -663,6 +829,7 @@ class MatchScreen(object):
         self.udp_srv = None
         self.peers = []
         self._udp_peers_by_token = {}
+        self._udp_lock = threading.Lock()
         # resume-token -> {player_id, expires_at}; ArenaSim holds the saved
         # player state while a brief connection failure is being repaired.
         self._reconnect_reservations = {}
@@ -673,6 +840,7 @@ class MatchScreen(object):
         # on the host side. Per-instance so a test (or a forked build) can
         # state a different version than the one on disk.
         self._mp_build = _mp_local_build()
+        self._machine_tag = _machine_tag()
         self._match_started = False
         # Host session phases: lobby -> countdown -> playing. Clients read the
         # same phase from host match-state packets; no join ever starts play.
@@ -700,6 +868,27 @@ class MatchScreen(object):
         self._udp_started_at = 0.0
         self._udp_probe_sent_at = 0.0
         self._udp_fallback_until = 0.0
+        self._udp_puncher = None
+        self._client_puncher = None
+        self._udp_candidates = []
+        self._udp_punch_until = 0.0
+        self._udp_last_pong_at = 0.0
+        self._udp_sent_cands = ()
+        self._host_udp_worker = None
+        self._client_udp_worker = None
+        self._client_rudp = None
+        self._client_rudp_inbox = deque(maxlen=128)
+        self._client_rudp_lock = threading.Lock()
+        self._udp_only_client = False
+        self._udp_join_queue = deque(maxlen=16)
+        self._udp_join_seen = {}
+        self._udp_relay = None
+        self._relay_code_active = False
+        self._compact_share = False
+        self._relay_routes = {}
+        self._client_relay_addr = None
+        self._client_relay_rid = 0
+        self._client_relay_shim = None
         self.sess = None
         self.sim = None
         self.view = None
@@ -710,6 +899,7 @@ class MatchScreen(object):
         self._client_tick = 0.0
         self._latest_snap_tick = None
         self._latest_snap_at = 0.0
+        self._latest_snap_rx = 0.0
         self.buf = b""
         self.seq = 0
         # Client-side connection diagnostics. These are kept separate from
@@ -731,6 +921,21 @@ class MatchScreen(object):
         # field at all -- and a panel with two text boxes and one of them
         # unreachable is worse than one box.
         self.selected_field = "address"
+        # Top-level entry panel tab ("host" | "join") plus interactive hover
+        # / paste / LAN discovery state.
+        self.panel_tab = "host"
+        self._prev_panel_tab = None
+        self._tab_rects = {}
+        self._paste_rect = None
+        self._lan_join_rects = {}
+        self._lan_broadcaster = None
+        self._lan_scanner = None
+        self._owns_lan_scanner = False
+        self._allow_lan_broadcast = True
+        self._hover_slide = {}
+        self._last_hover_key = None
+        self._ui_last_ms = -1
+        self._paste_flash_until = 0
         # In-match chat. The composer is a mode, not a widget: while it is
         # open every key belongs to it, because a chat line typed over a live
         # match has to not also strafe and fire. Named _composing rather than
@@ -759,6 +964,19 @@ class MatchScreen(object):
         # latched at the same edge. Cached because draw() must not write to
         # disk, and the card stays up for three hundred frames.
         self._last_payout = None
+        self._last_payout_breakdown = None
+        # Milestone 2 combat feedback state (callout banner / kill confirm /
+        # death recap). All timestamped on the engine wall clock (ms).
+        self._callout = None
+        self._kill_confirm = None
+        self._death_recap = None
+        self._dmg_dealt_life = {}
+        self._dmg_taken_life = {}
+        # player_id -> voted map key (host-owned tally, published in room
+        # state). Cleared on every room reconfiguration/rematch.
+        self._map_votes = {}
+        self._postmatch_rects = {}
+        self._postmatch_since = 0.0
         # peer_id -> monotonic time of their last accepted chat line, for the
         # per-player rate floor on the relay.
         self._peer_chat_last = {}
@@ -768,12 +986,18 @@ class MatchScreen(object):
         self._pause_rects = {}
         self._wait_rects = {}
         self._lobby_rects = {}
+        self._buy_open = False
+        self._buy_rects = {}
+        self._spectate_idx = 0
         # Hold-Tab standings overlay. Kept as a flag set on keydown and cleared
         # on keyup rather than read from the global key state, so a Tab that was
         # already down when the window gained focus cannot leave it stuck open.
         self._scoreboard = False
         self._local_firing_prev = False
         self._remote_firing_prev = {}
+        self._grabbed = False
+        self._rmb_down = False
+        self._focus_lost = False
         # Client-side prediction. Own-character movement is applied locally
         # the instant the key is pressed and reconciled against the host,
         # instead of being drawn from the 100 ms-behind snapshot like
@@ -783,6 +1007,17 @@ class MatchScreen(object):
         self._want_weapon = None
         # ...and "next weapon, whatever that is", from Q or the wheel.
         self._want_cycle = False
+        # One-shot weapon drop ([G]) and floor weapon swap/pickup (tap [E]).
+        self._want_drop = False
+        self._want_pickup = False
+        # Tactical utility throw ([F]) & cycle ([X]), AI bots, opt-in Warmup.
+        self._want_throw = 0
+        self._util_sel = 0
+        self._bot_dir = None
+        self._bot_count = 0
+        self._lobby_overlay = False
+        # Client-side 60 FPS defusal plant/defuse progress integrator.
+        self._df_act_client = None
         # Short-lived HUD note (a refused switch, a dropped host). Seconds
         # remaining; 0 means nothing is being said.
         self._toast = ""
@@ -809,6 +1044,7 @@ class MatchScreen(object):
         self.share_host = ""
         self.share_port = 0
         self.forwarded = False
+        self._port_verified = None
         self.forward_note = ""
         self._udp_public_ok = None
         self._tunnel_pending = False
@@ -855,19 +1091,25 @@ class MatchScreen(object):
         """
         if self.mode not in ("hosting", "playing"):
             return True
-        if self.paused:
+        if self.paused or self._buy_open or self._composing or getattr(self, "_howto", False):
             return True
         return self.input_frozen()
 
     def in_match_lobby(self):
         """Whether a connected player is still in the pre-game lobby."""
-        return self.mode in ("hosting", "playing") and \
-            self.session_phase() == "lobby"
+        if self.mode not in ("hosting", "playing"):
+            return False
+        ph = self.session_phase()
+        return ph == "lobby" or (ph == "warmup" and self._lobby_overlay)
 
     def input_frozen(self):
         """No movement, firing, or switching until the host starts play."""
-        return self.mode in ("hosting", "playing") and \
-            self.session_phase() != "playing"
+        if self.mode not in ("hosting", "playing"):
+            return False
+        ph = self.session_phase()
+        if ph == "warmup":
+            return bool(self._lobby_overlay)
+        return ph != "playing"
 
     def _arm_intro(self, seconds=INTRO_SECONDS):
         """Start the host-synchronized countdown once per match start."""
@@ -882,15 +1124,23 @@ class MatchScreen(object):
 
     def _begin_countdown(self):
         """Host-only Start Match action. Joining alone never starts play."""
-        if self.mode != "hosting" or self._session_phase != "lobby":
+        if self.mode != "hosting" or self._session_phase not in ("lobby", "warmup"):
             return False
-        if not self.peers:
+        seated_n = len(self.sim.players) if self.sim is not None else 1
+        if not self.peers and seated_n < 2:
             self.status = "at least one other player must join first"
             return False
         blocked = self._unstartable_reason()
         if blocked:
             self.status = blocked
             return False
+        was_warmup = (self._session_phase == "warmup")
+        self._lobby_overlay = False
+        if was_warmup and self.sim is not None:
+            self.sim.warmup = False
+            return self._host_reconfigure_room(
+                self.map_name, self.mode_name, countdown=True)
+        self._stop_lan_broadcast()
         self._session_phase = "countdown"
         self._match_started = False
         self._countdown_left = INTRO_SECONDS
@@ -917,7 +1167,7 @@ class MatchScreen(object):
         if self.sim is None:
             return None
         rules = self.sim.rules
-        if rules.mode != AR.MODE_TDM:
+        if rules.mode not in (AR.MODE_TDM, AR.MODE_DEFUSAL):
             return None
         counts = rules.team_counts()
         empty = [AR.TEAM_NAMES[t] for t in (AR.TEAM_IPA, AR.TEAM_KRAP)
@@ -939,6 +1189,8 @@ class MatchScreen(object):
             name = st.get("nick") or P.default_name(pid)
             if pid in getattr(self.sim, "suspended_players", {}):
                 name += " (REJOINING)"
+            elif AR.is_bot_id(pid):
+                name += " [BOT]"
             rows.append((pid, name))
         return rows
 
@@ -973,8 +1225,8 @@ class MatchScreen(object):
         free-for-all.
         """
         if self.sim is not None:
-            return self.sim.rules.mode == AR.MODE_TDM
-        return (self._match_state or {}).get("mode") == AR.MODE_TDM
+            return self.sim.rules.mode in (AR.MODE_TDM, AR.MODE_DEFUSAL)
+        return (self._match_state or {}).get("mode") in (AR.MODE_TDM, AR.MODE_DEFUSAL)
 
     def _apply_team_pick(self, player_id, team):
         """Host side: seat a player where they asked. -> bool.
@@ -1010,10 +1262,227 @@ class MatchScreen(object):
             return False
         if self.mode == "hosting":
             return self._apply_team_pick(self._local_slot(), team)
-        if self.wire is None:
+        return self._send_reliable(P.make_team_pick(team))
+
+    def _apply_map_vote(self, player_id, map_name):
+        """Host side: record one player's postmatch map vote. -> bool.
+
+        Validated against THIS mode's map list - a vote for a Defusal map
+        in a TDM match (or any invented key) is dropped here, at the edge,
+        exactly like a bogus team pick. Votes publish at once so every
+        dossier tally moves without waiting for the next room-state beat.
+        """
+        if self.sim is None or map_name not in AR.maps_for_mode(self.mode_name):
             return False
-        self.wire._send(P.make_team_pick(team))
-        self.wire.flush()
+        try:
+            pid = int(player_id)
+        except (TypeError, ValueError):
+            return False
+        votes = self.__dict__.setdefault("_map_votes", {})
+        if votes.get(pid) == map_name:
+            return True
+        votes[pid] = map_name
+        self._publish_room_state(force=True)
+        return True
+
+    def request_map_vote(self, map_name):
+        """Cast our postmatch map vote (host records locally, client sends)."""
+        if map_name not in AR.maps_for_mode(
+                (self._match_state or {}).get("mode", self.mode_name)
+                if self.sim is None else self.mode_name):
+            return False
+        if self.mode == "hosting":
+            return self._apply_map_vote(self._local_slot(), map_name)
+        self._my_map_vote = map_name
+        return self._send_reliable(P.make_map_vote(map_name))
+
+    def _apply_lobby_cmd(self, player_id, cmd):
+        """Host side: a client's postmatch lobby intent.
+
+        "rematch" is recorded as a vote for the current map (the tally the
+        dossier shows), never as an order: only the host deploys, and only
+        the host returns the room to the lobby. A client-sent "deploy" or
+        "lobby" changes nothing.
+        """
+        if cmd == P.LOBBY_CMD_REMATCH:
+            return self._apply_map_vote(player_id, self.map_name)
+        return False
+
+    def request_lobby_cmd(self, cmd):
+        """Send a postmatch lobby intent (client) / act locally (host)."""
+        if self.mode == "hosting":
+            if cmd == P.LOBBY_CMD_REMATCH:
+                winner = _postmatch.resolve_map_vote(
+                    getattr(self, "_map_votes", {}),
+                    AR.maps_for_mode(self.mode_name), self.map_name)
+                return self._host_reconfigure_room(
+                    winner, self.mode_name, countdown=True)
+            if cmd == P.LOBBY_CMD_DEPLOY:
+                winner = _postmatch.resolve_map_vote(
+                    getattr(self, "_map_votes", {}),
+                    AR.maps_for_mode(self.mode_name), self.map_name)
+                return self._host_reconfigure_room(
+                    winner, self.mode_name, countdown=True)
+            if cmd == P.LOBBY_CMD_LOBBY:
+                return self._host_return_to_lobby()
+            return False
+        return self._send_reliable(P.make_lobby_cmd(cmd))
+
+    def _adopt_host_map(self, map_name):
+        """Client side: adopt the host's published map (view + predictor).
+
+        Used by the assign packet and by ordinary match-state packets, so a
+        host map switch mid-session is picked up without a rejoin."""
+        if map_name in AR.ARENAS and map_name != self.map_name:
+            self.map_name = map_name
+            self.view = make_view(map_name)
+            self._pred = AR.Predictor(
+                AR.build_move_walls(self.view.map_rows, map_name),
+                PLAYER_SPEED, SPRINT_SPEED)
+            self._df_act_client = None
+            return True
+        return False
+
+    def _host_reconfigure_room(self, map_name=None, mode_name=None,
+                               countdown=True):
+        """Rebuild the hosted sim for a new map/mode, in place.
+
+        Peer sockets, resume tokens, UDP state and the session object are
+        untouched - only the sim (and the view built from it) is replaced,
+        with every seated player re-seated by captured slot/nick/look and
+        claimed teams re-applied. A fresh match_id is minted so payout
+        credit keys can never collide with the previous match's rounds.
+        With countdown=False the room lands in the lobby (host lobby
+        chips); with True it goes straight to the synchronized countdown.
+        """
+        if self.mode != "hosting" or self.sim is None or self.sess is None:
+            return False
+        new_map = map_name if map_name in AR.ARENAS else self.map_name
+        new_mode = mode_name if mode_name in AR.MODES else self.mode_name
+        if new_map not in AR.maps_for_mode(new_mode):
+            avail = AR.maps_for_mode(new_mode)
+            new_map = avail[0] if avail else new_map
+        old = self.sim
+        seats = []
+        roster = dict(getattr(old, "players", {}) or {})
+        roster.update(getattr(old, "suspended_players", {}) or {})
+        old_teams = dict(getattr(old.rules, "teams", {}) or {})
+        old_claims = set(getattr(old.rules, "claims", set()) or set())
+        for pid in sorted(roster):
+            st = roster[pid] or {}
+            seats.append((pid, st.get("nick") or P.default_name(pid),
+                          st.get("look"), old_teams.get(pid),
+                          pid in old_claims))
+        if not seats:
+            seats = [(0, self.play_name(), profile_store.equipped(), None, False)]
+        sim = AR.ArenaSim(self.sess, AR.ARENAS[new_map],
+                          score_limit=AR.score_limit_for(new_mode),
+                          map_name=new_map, player_speed=PLAYER_SPEED,
+                          sprint_speed=SPRINT_SPEED, mode=new_mode)
+        sim.match_id = "%08x" % _rng_legacy.getrandbits(32)
+        sim.auto_restart = False
+        for pid, nick, look, team, claimed in seats:
+            if AR.is_bot_id(pid):
+                continue  # bots are re-seated by BotDirector below, not as peers
+            sim.add_player(pid, nick, look)
+            if claimed and team in (AR.TEAM_IPA, AR.TEAM_KRAP):
+                sim.pick_team(pid, team)
+        self.sim = sim
+        self.map_name = new_map
+        self.mode_name = new_mode
+        self.sess.world = sim.snapshot_entities()
+        self.view = make_view(new_map)
+        self._local_firing_prev = False
+        self._remote_firing_prev = {}
+        self._map_votes = {}
+        self._round_end_played = False
+        self._last_payout = None
+        self._last_payout_breakdown = None
+        self._postmatch_since = 0.0
+        self._postmatch_rects = {}
+        if getattr(self, "_bot_count", 0) > 0:
+            self._bot_dir = AR.BotDirector(sim)
+            self._bot_count = self._bot_dir.set_count(self._bot_count, max_total=self.players)
+        else:
+            self._bot_dir = None
+        self._acc = 0.0
+        self._lobby_overlay = False
+        if countdown:
+            self._stop_lan_broadcast()
+            self._session_phase = "countdown"
+            self._match_started = False
+            self._countdown_left = INTRO_SECONDS
+            self._intro_armed = False
+            self._arm_intro(INTRO_SECONDS)
+            self.status = "match starting"
+        else:
+            self._session_phase = "lobby"
+            self._match_started = False
+            self._countdown_left = 0.0
+            self._intro_left = 0.0
+            self._intro_armed = False
+            self.status = "waiting for players"
+        self._publish_room_state(force=True)
+        return True
+
+    def _host_return_to_lobby(self):
+        """Host action: fresh sim, room back in the pre-game lobby."""
+        return self._host_reconfigure_room(
+            self.map_name, self.mode_name, countdown=False)
+
+    def _resolve_intermission_expiry(self):
+        """Host side, once per parked expiry: votes decide the next room.
+
+        No peers left -> back to the lobby rather than a countdown nobody
+        will join. Otherwise the winning map (or the current one) deploys
+        through the same reconfiguration path as a manual host action.
+        """
+        sim = self.sim
+        if sim is None or not getattr(sim, "intermission_expired", False):
+            return False
+        if not self.peers and len(sim.players) < 2:
+            sim.intermission_expired = False
+            self._session_phase = "lobby"
+            self._match_started = False
+            self._map_votes = {}
+            self.status = "waiting for players"
+            self._publish_room_state(force=True)
+            return True
+        winner = _postmatch.resolve_map_vote(
+            getattr(self, "_map_votes", {}),
+            AR.maps_for_mode(self.mode_name), self.map_name)
+        return self._host_reconfigure_room(winner, self.mode_name,
+                                           countdown=True)
+
+    def _host_set_bots(self, delta):
+        """Host-only: add or remove AI bots in the lobby."""
+        if self.mode != "hosting" or self.sim is None:
+            return False
+        if getattr(self, "_bot_dir", None) is None:
+            self._bot_dir = AR.BotDirector(self.sim)
+        want = max(0, min(7, int(getattr(self, "_bot_count", 0)) + int(delta)))
+        self._bot_count = self._bot_dir.set_count(want, max_total=self.players)
+        self.sess.world = self.sim.snapshot_entities()
+        self.sess.broadcast()
+        self._publish_room_state(force=True)
+        return True
+
+    def _host_toggle_warmup(self):
+        """Host-only: toggle opt-in live Warmup Skirmish while waiting in lobby."""
+        if self.mode != "hosting" or self.sim is None:
+            return False
+        if self._session_phase == "lobby":
+            self._session_phase = "warmup"
+            self.sim.warmup = True
+            self._lobby_overlay = False
+            self._acc = 0.0
+            self.status = "warmup skirmish live ([L] lobby)"
+        elif self._session_phase == "warmup":
+            self._session_phase = "lobby"
+            self.sim.warmup = False
+            self._lobby_overlay = False
+            self.status = "lobby ready"
+        self._publish_room_state(force=True)
         return True
 
     def _move_player_to(self, player_id, team):
@@ -1049,10 +1518,12 @@ class MatchScreen(object):
 
     def _publish_room_state(self, force=False):
         """Send lobby/countdown phase and roster on a small wall-clock cadence."""
-        if self.sim is None or self.sess is None or not self.peers:
+        if self.sim is None or self.sess is None:
             return False
         now = time.monotonic()
-        if not force and now - self._room_state_last < ROOM_STATE_INTERVAL:
+        interval = (PLAY_ROOM_STATE_INTERVAL
+                    if self._session_phase == "playing" else ROOM_STATE_INTERVAL)
+        if not force and self.peers and now - self._room_state_last < interval:
             return False
         self._room_state_last = now
         state = self.sim.match_state()
@@ -1063,24 +1534,42 @@ class MatchScreen(object):
             state["countdown"] = self._countdown_left
         else:
             state["countdown"] = 0.0
+        state["bot_count"] = int(getattr(self, "_bot_count", 0))
         state["scoreboard"] = self.sim.scoreboard()
+        # Live map-vote tally + candidate list for the postmatch dossier.
+        # Host-owned: clients only ever send a vote, never a tally.
+        _cands = AR.maps_for_mode(self.mode_name)
+        state["vote_maps"] = _cands
+        state["map_votes"] = _postmatch.tally_votes(
+            getattr(self, "_map_votes", {}), _cands)
         self._match_state = state
         # Most of these packets repeat the last one: clients run the
         # countdown locally and the sim's 2 Hz rules packet carries the
         # clock, so resending 7 times a second mostly filled slow relays
         # with backlog. Changes still go at once.
+        # Respawn timers also tick locally on clients; ignore float churn.
         same = dict((k, v) for k, v in state.items()
-                    if k not in ("countdown", "clock"))
+                    if k not in ("countdown", "clock", "respawn"))
         if (not force and same == getattr(self, "_room_state_sent", None)
                 and now - getattr(self, "_room_state_sent_at", 0.0) < 1.0):
             return False
         self._room_state_sent = same
         self._room_state_sent_at = now
+        if not self.peers:
+            return True
         return self.sess.send_match_state(state)
 
     def share_code(self):
-        """Room code plus the secret join token ("CODE@TOKEN") to hand out."""
+        """Room code to hand out (relay short code, compact serverless code, or ``CODE@TOKEN``)."""
+        if getattr(self, "_relay_code_active", False) and self.room_code:
+            return self.room_code
         tok = getattr(self, "join_token", "")
+        if (getattr(self, "_compact_share", False)
+                and not getattr(self, "_playit_active", False)
+                and self.room_code and tok and self.share_host and self.share_port):
+            compact = roomcode.encode_compact(self.share_host, self.share_port, tok)
+            if compact:
+                return compact
         return "%s@%s" % (self.room_code, tok) if tok and self.room_code else self.room_code
 
     def room_code_ready(self):
@@ -1106,12 +1595,26 @@ class MatchScreen(object):
         self.mode = "panel"
         self.status = ""
         self.players = min(self.players, self.max_players())
+        udp_punch.resolve_stun_servers_async()
 
     def max_players(self):
         """Seat cap for the selected map, clamped to the hard maximum."""
         return max(2, min(MAX_PLAYERS, AR.max_players(self.map_name)))
 
 # ── starting a match ──
+
+    def host_net_modes(self):
+        return ANDROID_NET_MODES if tcp_tunnel.is_android_runtime() else self.NET_MODES
+
+    def host_net_note(self, net_mode=None):
+        mode = self.net_mode if net_mode is None else net_mode
+        table = ANDROID_NET_NOTES if tcp_tunnel.is_android_runtime() else self.NET_NOTES
+        return table.get(mode, self.NET_NOTES[mode])
+
+    def host_net_guide(self, net_mode=None):
+        mode = self.net_mode if net_mode is None else net_mode
+        table = ANDROID_NET_GUIDES if tcp_tunnel.is_android_runtime() else self.NET_GUIDES
+        return table.get(mode, self.NET_GUIDES[mode])
 
     def request_host(self, port=None):
         """Begin listening. The socket opens in update() rather than here,
@@ -1126,6 +1629,11 @@ class MatchScreen(object):
         # asking for an ephemeral port silently got the default and could
         # collide with whatever already held it.
         if self.net_mode == NET_PLAYIT and not self.playit_address.strip():
+            if tcp_tunnel.is_android_runtime():
+                self.status = (
+                    "playit.gg daemon is desktop-only; paste an external "
+                    "TCP+UDP address or use LAN/UDP")
+                return
             # No address yet: claim the bundled agent and find its tunnels.
             if not self._playit_setup:
                 self._playit_setup = True
@@ -1134,7 +1642,9 @@ class MatchScreen(object):
                                  args=(DEFAULT_PORT if port is None else port,),
                                  daemon=True).start()
             return
-        if self.net_mode == NET_PLAYIT and playit_agent.load_secret():
+        if (self.net_mode == NET_PLAYIT
+                and not tcp_tunnel.is_android_runtime()
+                and playit_agent.load_secret()):
             threading.Thread(target=playit_agent.start_agent,
                              args=(playit_agent.load_secret(),), daemon=True).start()
         self._pending = [("host", DEFAULT_PORT if port is None else port)]
@@ -1177,18 +1687,57 @@ class MatchScreen(object):
         self._reconnect_connecting = False
         self._reconnect_target = None
         self._reconnect_deadline = 0.0
-        decoded = roomcode.decode(addr_text)
-        if decoded is not None:
-            host, port = decoded
+        compact = roomcode.decode_compact(addr_text) if not tok else None
+        if compact is not None:
+            host, port, compact_tok = compact
+            if compact_tok != previous_room_token:
+                self._resume_token = ""
+            self._join_token = compact_tok
         else:
-            host, port = parse_addr(addr_text)
+            decoded = roomcode.decode(addr_text)
+            if decoded is not None:
+                host, port = decoded
+            elif udp_relay.is_short_code(addr_text):
+                relay_cfg = udp_relay.configured_relay_addr(settings_store.relay_server())
+                if relay_cfg is None:
+                    self.status = "short room codes need a relay server (ACA_MP_RELAY)"
+                    return False
+                short_body = udp_relay.normalize_short_code(addr_text)
+                if not short_body:
+                    self.status = "invalid room code"
+                    return False
+                self._teardown()
+                udp_punch.resolve_stun_servers_async()
+                self._pending = [("join_relay", (relay_cfg, short_body))]
+                self.status = "resolving room %s..." % addr_text.strip().upper()
+                return True
+            else:
+                host, port = parse_addr(addr_text)
         if not host:
             self.status = "type a room code or address first"
             return False
+        if not _allow_self_join() and _is_own_host_target(host):
+            self.status = "cannot join a match hosted on this PC"
+            return False
         self._teardown()
+        udp_punch.resolve_stun_servers_async()
         self._pending = [("join", (host, port))]
         self.status = "connecting to %s:%d..." % (host, port)
         return True
+
+    def _send_reliable(self, obj):
+        """Client-side reliable send: prefers direct P2P RUDP, falls back to TCP."""
+        if obj is None:
+            return False
+        if (self._udp_active and self._client_rudp is not None
+                and self.udp_sock is not None and self._udp_peer_addr is not None):
+            if self._client_rudp.send(obj, self.udp_sock, self._udp_peer_addr):
+                return True
+        if self.wire is not None:
+            ok = self.wire._send(obj)
+            self.wire.flush()
+            return ok
+        return False
 
     def _bind_listener(self, port):
         """Bind the first free TCP port at or after *port*.
@@ -1224,6 +1773,11 @@ class MatchScreen(object):
         raise last_exc
 
     def _start_hosting(self, port):
+        # Release any shared LAN scanner while hosting so we never pile up
+        # unread beacons or compete for UDP 27018 with a second local window.
+        _disc.close_shared_lan_scanner()
+        self._lan_scanner = None
+        self._owns_lan_scanner = False
         srv = self._bind_listener(port)
         self.srv = srv
         bound_port = srv.getsockname()[1]
@@ -1233,7 +1787,11 @@ class MatchScreen(object):
             udp_srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             udp_srv.bind(("0.0.0.0", bound_port))
             udp_srv.setblocking(False)
+            udp_punch.disable_udp_connreset(udp_srv)
+            UDP.tune_udp_socket(udp_srv)
             self.udp_srv = udp_srv
+            self._host_udp_worker = UDP.UdpEndpointWorker(
+                udp_srv, self._handle_host_udp_datagram, name="mp-host-udp")
         except OSError:
             try:
                 udp_srv.close()
@@ -1244,7 +1802,7 @@ class MatchScreen(object):
         self.sess = MatchSession(Fanout(lambda: self.peers), is_host=True,
                                  local_id=0)
         self.sim = AR.ArenaSim(self.sess, AR.ARENAS[self.map_name],
-                                 score_limit=SCORE_LIMIT,
+                                 score_limit=AR.score_limit_for(self.mode_name),
                                  map_name=self.map_name,
                                  player_speed=PLAYER_SPEED,
                                  sprint_speed=SPRINT_SPEED,
@@ -1253,6 +1811,11 @@ class MatchScreen(object):
         # on it, so re-hosting the same map cannot re-credit rounds somebody
         # was already paid for, and a client that rejoins gets a new one.
         self.sim.match_id = "%08x" % _rng_legacy.getrandbits(32)
+        # The hosted sim never blind-restarts at intermission expiry: this
+        # screen resolves map votes / rematch / lobby first (see
+        # _resolve_intermission_expiry). Standalone sims keep auto_restart.
+        self.sim.auto_restart = False
+        self._map_votes = {}
         # The host wears its own purchased loadout through the same seat call
         # a peer uses, so there is no separate "the host looks like the host"
         # path that could drift from what the host is actually wearing.
@@ -1290,6 +1853,8 @@ class MatchScreen(object):
         self.share_host = portmap.local_ip()
         self.room_code = roomcode.encode(self.share_host, bound,
                                          prefix=self.code_prefix)
+        self._allow_lan_broadcast = (port != 0)
+        self._compact_share = (port != 0)
         self._lan_only = self.net_mode == NET_LAN
         # playit.gg: the player runs the agent with tunnels to this port, so
         # the public address is final. Free accounts get TCP and UDP as two
@@ -1306,9 +1871,26 @@ class MatchScreen(object):
             settings_store.set_playit_address(self.playit_address)
         self._network_check_pending = port != 0 and not (
             self._lan_only or self._playit_active)
+        self._udp_puncher = (
+            udp_punch.StunPuncher(
+                self.udp_srv, enable_stun=(port != 0 and not self._lan_only))
+            if self.udp_srv is not None else None)
+        relay_cfg = udp_relay.configured_relay_addr(settings_store.relay_server())
+        self._udp_relay = None
+        self._relay_code_active = False
+        self._compact_share = False
+        self._relay_routes = {}
+        if (relay_cfg is not None and self.udp_srv is not None
+                and port != 0 and not self._lan_only and not self._playit_active):
+            self._udp_relay = udp_relay.UdpRelayClient(
+                relay_cfg, self.udp_srv,
+                prefix=self.code_prefix, token=self.join_token)
+            init_cands = self._udp_puncher.candidates() if self._udp_puncher else ()
+            self._udp_relay.pump(candidates=init_cands)
         if self._network_check_pending:
             threading.Thread(target=self._begin_forwarding,
                              args=(bound, self._host_token), daemon=True).start()
+        self._tick_lan_broadcast()
 
     def _begin_forwarding(self, bound, host_token):
         """Choose the best reachable address: Hamachi, router, then tunnel.
@@ -1326,9 +1908,12 @@ class MatchScreen(object):
         code = (roomcode.encode(hamachi_ip, bound, prefix=self.code_prefix)
                 if hamachi_ip else "")
         if code:
-            self.share_host = hamachi_ip
-            self.room_code = code
+            if not getattr(self, "_relay_code_active", False):
+                self.share_host = hamachi_ip
+                self.room_code = code
             self._hamachi_active = True
+            if self._udp_puncher is not None:
+                self._udp_puncher.add_extra((hamachi_ip, bound))
             self.forwarded = False
             self._udp_public_ok = getattr(self, "udp_srv", None) is not None
             self.forward_note = "Hamachi overlay ready."
@@ -1354,23 +1939,68 @@ class MatchScreen(object):
             self._udp_public_ok = (getattr(res, "udp_ok", None)
                                   if getattr(self, "udp_srv", None) is not None
                                   else False)
-            ext = res.external_ip
-            if not ext or portmap.is_private(ext):
-                ext = portmap.public_ip()
-            if ext and not portmap.is_private(ext):
-                code = roomcode.encode(ext, bound, prefix=self.code_prefix)
-                if code:
-                    self.share_host = ext
-                    self.forwarded = True
-                    self.room_code = code
-                    if self._udp_public_ok is False:
-                        self.forward_note = (
-                            "TCP port forwarded; UDP unavailable, using fallback")
-                    self._network_check_pending = False
-                    return
-            router_error = (
-                "router mapping exists but no public IPv4 is reachable; "
-                "trying a TCP tunnel")
+            ext_port = getattr(res, "external_port", None) or bound
+            router_ext = res.external_ip
+            if router_ext and portmap.is_private(router_ext):
+                # Router's own WAN IP is private (Double NAT / ISP CGNAT):
+                # forwarding on this inner router can never open the outer NAT.
+                router_error = (
+                    "Double NAT / CGNAT detected (router WAN %s is private); "
+                    "trying a public relay" % router_ext)
+            else:
+                ext = router_ext or portmap.public_ip()
+                if ext and not portmap.is_private(ext):
+                    # Verify that the live listening socket actually accepts
+                    # external TCP connections before claiming "Internet ready".
+                    verified = portmap.verify_tcp_reachable(
+                        ext_port, external_ip=ext)
+                    if self._host_token is not host_token:
+                        return
+                    if verified is True or (verified is None and bool(router_ext)):
+                        code = roomcode.encode(ext, ext_port,
+                                               prefix=self.code_prefix)
+                        if code:
+                            if not getattr(self, "_relay_code_active", False):
+                                self.share_host = ext
+                                self.share_port = ext_port
+                                self.room_code = code
+                            self.forwarded = True
+                            self._port_verified = (verified is True)
+                            if self._udp_puncher is not None:
+                                self._udp_puncher.add_extra((ext, ext_port))
+                            if self._udp_public_ok is False:
+                                self.forward_note = (
+                                    "TCP port forwarded; UDP unavailable, using fallback")
+                            elif not self._port_verified:
+                                self.forward_note = (
+                                    "Router mapped port %d (external check unavailable)"
+                                    % ext_port)
+                            self._network_check_pending = False
+                            return
+                    if verified is False:
+                        router_error = (
+                            "router accepted UPnP, but port %d is unreachable "
+                            "from the internet (Double NAT / CGNAT / firewall)"
+                            % ext_port)
+                    else:
+                        router_error = (
+                            "router reported no public WAN IP and external "
+                            "port check was unavailable; trying a public relay")
+                else:
+                    router_error = (
+                        "router mapping exists but no public IPv4 is reachable; "
+                        "trying a TCP tunnel")
+
+        if not tcp_tunnel.tunnels_supported():
+            msg = (
+                "WAN tunnels are desktop-only on Android; "
+                "use LAN, hotspot, or router UPnP"
+            )
+            self.forward_note = "%s; %s" % (
+                router_error or "router port forwarding unavailable", msg)
+            self._network_check_pending = False
+            self.status = msg
+            return
 
         self._tunnel_pending = True
         try:
@@ -1393,9 +2023,10 @@ class MatchScreen(object):
             self._tunnel_active = True
             self.forwarded = True
             self._udp_public_ok = False
-            self.share_host = host
-            self.share_port = port
-            self.room_code = "%s:%d" % endpoint
+            if not getattr(self, "_relay_code_active", False):
+                self.share_host = host
+                self.share_port = port
+                self.room_code = "%s:%d" % endpoint
             self.forward_note = "Public TCP tunnel ready (%s)." % tunnel_note
             self._network_check_pending = False
             return
@@ -1418,13 +2049,15 @@ class MatchScreen(object):
         private targets get the retry, so a public address is never
         silently swapped for loopback.
         """
+        if not _allow_self_join() and _is_own_host_target(host):
+            raise OSError("cannot join a match hosted on this PC")
         candidates = [host]
-        if host != "127.0.0.1" and portmap.is_private(host):
+        if _allow_self_join() and host != "127.0.0.1" and portmap.is_private(host):
             candidates.append("127.0.0.1")
         last = None
         for cand in candidates:
             sock = socket.socket()
-            sock.settimeout(3.0)       # fail fast instead of hanging
+            sock.settimeout(5.0)       # tolerate DNS + relay handshake without hanging
             try:
                 sock.connect((cand, port))
                 return sock, cand
@@ -1439,6 +2072,10 @@ class MatchScreen(object):
     def _start_client_udp(self, token):
         """Start probing the same host port over UDP; TCP stays as fallback."""
         token = P.clean_token(token)
+        old_worker = getattr(self, "_client_udp_worker", None)
+        if old_worker is not None:
+            old_worker.stop()
+            self._client_udp_worker = None
         old = getattr(self, "udp_sock", None)
         if old is not None:
             try:
@@ -1457,13 +2094,25 @@ class MatchScreen(object):
         self._udp_started_at = time.monotonic()
         self._udp_probe_sent_at = 0.0
         self._udp_fallback_until = 0.0
+        self._udp_last_priv_probe = 0.0
+        self._client_puncher = None
+        self._udp_candidates = []
+        self._udp_punch_until = 0.0
+        self._udp_last_pong_at = 0.0
+        self._udp_sent_cands = ()
         if not token or self.sock is None:
             return False
         try:
             remote = self.sock.getpeername()
             udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            udp_sock.bind(("0.0.0.0", 0))
             udp_sock.setblocking(False)
+            udp_punch.disable_udp_connreset(udp_sock)
+            UDP.tune_udp_socket(udp_sock)
             self.udp_sock = udp_sock
+            self._client_rudp = RUDP.ReliableUdpChannel(token)
+            with self._client_rudp_lock:
+                self._client_rudp_inbox.clear()
             override = getattr(self, "_udp_override", None)
             if override:
                 # Resolved once, so host replies match the address check.
@@ -1472,7 +2121,20 @@ class MatchScreen(object):
                     socket.SOCK_DGRAM)[0][4][:2]
             else:
                 self._udp_peer_addr = (remote[0], int(self._peer_addr[1]))
+            self._udp_candidates = udp_punch.merge_candidates(
+                (), (self._udp_peer_addr,))
+            # Direct P2P STUN + candidate exchange lets clients punch past
+            # TCP-only relays (e.g. bore.pub) straight to the host's UDP port.
+            enable_stun = not portmap.is_private(remote[0])
+            self._client_puncher = udp_punch.StunPuncher(
+                udp_sock, enable_stun=enable_stun)
+            self._udp_punch_until = time.monotonic() + 10.0
+            self._client_udp_worker = UDP.UdpEndpointWorker(
+                udp_sock, self._handle_client_udp_datagram, name="mp-client-udp")
         except (OSError, TypeError, IndexError, ValueError):
+            if self._client_udp_worker is not None:
+                self._client_udp_worker.stop()
+                self._client_udp_worker = None
             if self.udp_sock is not None:
                 try:
                     self.udp_sock.close()
@@ -1481,27 +2143,78 @@ class MatchScreen(object):
             self.udp_sock = None
             self._udp_peer_addr = None
             return False
+        self._send_client_udp_candidates()
         self._send_udp_probe()
         return True
 
-    def _send_udp_probe(self):
+    def _send_client_udp_candidates(self):
+        """Publish this client's UDP candidates over the authenticated TCP link."""
+        if self.wire is None or self._client_puncher is None:
+            return False
+        cands = self._client_puncher.candidates()
+        if not cands or cands == self._udp_sent_cands:
+            return False
+        msg = P.make_udp_candidates(cands)
+        if msg is None:
+            return False
+        self._udp_sent_cands = cands
+        self.wire._send(msg)
+        self.wire.flush()
+        return True
+
+    def _send_host_udp_candidates(self, peer):
+        """Publish this host's UDP candidates to one seated peer over TCP."""
+        if self._udp_puncher is None or peer is None or peer.wire is None:
+            return False
+        cands = self._udp_puncher.candidates()
+        if not cands or cands == peer.udp_cands_sent:
+            return False
+        msg = P.make_udp_candidates(cands)
+        if msg is None:
+            return False
+        peer.udp_cands_sent = cands
+        peer.wire._send(msg)
+        peer.wire.flush()
+        return True
+
+    def _send_udp_probe(self, target=None):
         """Send a fresh token-authenticated path probe and remember its nonce."""
         if (getattr(self, "udp_sock", None) is None
-                or not getattr(self, "_udp_token", "")
-                or self._udp_peer_addr is None):
+                or not getattr(self, "_udp_token", "")):
+            return False
+        if target is not None:
+            targets = (target,)
+        elif self._udp_active and self._udp_peer_addr is not None:
+            targets = (self._udp_peer_addr,)
+        else:
+            targets = tuple(self._udp_candidates) or (
+                (self._udp_peer_addr,) if self._udp_peer_addr is not None else ())
+        if not targets:
             return False
         nonce = secrets.randbits(32)
         packet = UDP.encode_datagram(P.make_udp_hello(self._udp_token, nonce))
         if packet is None:
             return False
-        try:
-            self.udp_sock.sendto(packet, self._udp_peer_addr)
-        except OSError:
+        sent_any = False
+        for addr in targets:
+            try:
+                self.udp_sock.sendto(packet, addr)
+                sent_any = True
+            except OSError:
+                pass
+        if not sent_any:
             return False
         self._udp_nonce = nonce
         self._udp_pending_nonces.append(nonce)
-        self._udp_probe_sent_at = time.monotonic()
-        self._udp_next_probe = self._udp_probe_sent_at + UDP.UDP_PROBE_INTERVAL
+        now = time.monotonic()
+        self._udp_probe_sent_at = now
+        if self._udp_active:
+            gap = 2.0
+        elif now < self._udp_punch_until:
+            gap = 0.08 if now - self._udp_started_at < 2.0 else 0.25
+        else:
+            gap = 2.0
+        self._udp_next_probe = now + gap
         return True
 
     def _request_udp_fallback(self):
@@ -1513,102 +2226,338 @@ class MatchScreen(object):
         nonce = self._udp_acked_nonce or self._udp_nonce
         if nonce is not None and self.wire is not None:
             self.wire._send(P.make_udp_fallback(self._udp_token, nonce))
+        if self._udp_active:
+            self.net_telemetry.reset_rtt()
         self._udp_active = False
         self._udp_fallback_until = now + UDP.UDP_FALLBACK_RETRY
         self._udp_next_probe = self._udp_fallback_until
+
+    def _handle_client_udp_datagram(self, data, address):
+        """Authenticate and ingest one host datagram (worker or pump)."""
+        now = time.monotonic()
+        if udp_relay.is_relay_packet(data):
+            unwrapped = udp_relay.unwrap_relay(data)
+            if (unwrapped is not None and self._client_relay_rid
+                    and unwrapped[0] == self._client_relay_rid):
+                self._handle_client_udp_datagram(
+                    unwrapped[1], udp_relay.relay_vaddr(unwrapped[0]))
+            return
+        if udp_punch.is_stun_packet(data):
+            if (self._client_puncher is not None
+                    and self._client_puncher.handle_packet(data, address, now)):
+                self._send_client_udp_candidates()
+            return
+        raw = UDP.decode_datagram(data)
+        if raw is None:
+            return
+        ack = P.parse_udp_ack(raw, expected_token=self._udp_token)
+        if ack is not None:
+            _token, nonce, _tick = ack
+            if nonce in self._udp_pending_nonces:
+                # Authenticated by 128-bit token + client nonce: latch the
+                # winning direct/relay candidate address (preferring LAN/private).
+                if (not self._udp_active
+                        or self._udp_peer_addr is None
+                        or (portmap.is_private(address[0])
+                            and not portmap.is_private(self._udp_peer_addr[0]))):
+                    self._udp_peer_addr = address
+                if not self._udp_active:
+                    self._udp_started_at = now
+                    self._udp_last_snapshot = now
+                    if self._client_rudp is None and self._udp_token:
+                        self._client_rudp = RUDP.ReliableUdpChannel(self._udp_token)
+                    if self.sess is not None:
+                        with self.sess._buf_lock:
+                            self.sess._buf.interp_delay = min(
+                                self.sess._buf.interp_delay, 0.022)
+                    self.net_telemetry.reset_rtt()
+                    self._udp_active = True
+                self._udp_acked_nonce = nonce
+                self._udp_pending_nonces = deque(
+                    (n for n in self._udp_pending_nonces if n != nonce), maxlen=8)
+                self._udp_last_rx = now
+                self._last_recv = now
+            elif nonce == 0 and not self._udp_active:
+                self._udp_candidates = udp_punch.merge_candidates(
+                    (address,), self._udp_candidates)
+                self._send_udp_probe(target=address)
+            return
+        if not UDP.token_matches(raw.get("u"), self._udp_token):
+            return
+        if RUDP.is_rudp_packet(raw):
+            if self._udp_active and address != self._udp_peer_addr:
+                return
+            self._udp_last_rx = now
+            self._last_recv = now
+            if self._client_rudp is None:
+                self._client_rudp = RUDP.ReliableUdpChannel(self._udp_token)
+            delivered = self._client_rudp.on_packet(
+                raw, (self._client_relay_shim
+                      if udp_relay.is_relay_vaddr(address) and self._client_relay_shim is not None
+                      else self.udp_sock),
+                address, now)
+            for obj in delivered:
+                if P.parse_events(obj) is not None and self.sess is not None:
+                    self.sess._accept_events(obj)
+                else:
+                    with self._client_rudp_lock:
+                        self._client_rudp_inbox.append(obj)
+            return
+        pong = P.parse_pong(raw)
+        if pong is not None:
+            if address == self._udp_peer_addr:
+                self._udp_last_rx = now
+                self._last_recv = now
+                if self.net_telemetry.accept_pong(pong, now):
+                    self._udp_last_pong_at = now
+            return
+        if self._udp_active and address != self._udp_peer_addr:
+            return
+        parsed = P.parse_snapshot(raw)
+        if parsed is None or self.sess is None:
+            return
+        self._udp_last_rx = now
+        self._last_recv = now
+        if self.sess._accept_snapshot(raw):
+            if not self._udp_active:
+                self._udp_peer_addr = address
+                self._udp_started_at = now
+                self._udp_last_pong_at = 0.0
+                self.net_telemetry.reset_rtt()
+            self._udp_active = True
+            self._udp_fallback_until = 0.0
+            self._udp_last_snapshot = now
+            self.net_telemetry.note_snapshot(parsed[0], now=now)
 
     def _pump_udp_client(self):
         """Receive and authenticate host snapshots/probes without blocking."""
         udp_sock = getattr(self, "udp_sock", None)
         if udp_sock is None or not self._udp_token:
             return
-        for _ in range(UDP.MAX_DATAGRAMS_PER_PUMP):
-            try:
-                data, address = udp_sock.recvfrom(UDP.MAX_DATAGRAM_BYTES + 1)
-            except (BlockingIOError, InterruptedError):
-                break
-            except OSError:
+        now = time.monotonic()
+        if self._client_puncher is not None:
+            self._client_puncher.pump(now)
+            self._send_client_udp_candidates()
+        worker = getattr(self, "_client_udp_worker", None)
+        if worker is not None:
+            if not worker.drain_once():
                 self._request_udp_fallback()
                 return
-            raw = UDP.decode_datagram(data)
-            if raw is None or address != self._udp_peer_addr:
-                continue
-            ack = P.parse_udp_ack(raw, expected_token=self._udp_token)
-            if ack is not None:
-                _token, nonce, _tick = ack
-                if nonce in self._udp_pending_nonces:
-                    self._udp_acked_nonce = nonce
-                    self._udp_pending_nonces = deque(
-                        (n for n in self._udp_pending_nonces
-                         if n != nonce), maxlen=8)
-                    self._udp_last_rx = time.monotonic()
-                    self._last_recv = self._udp_last_rx
-                continue
-            if not UDP.token_matches(raw.get("u"), self._udp_token):
-                continue
-            parsed = P.parse_snapshot(raw)
-            if parsed is None or self.sess is None:
-                continue
-            now = time.monotonic()
-            self._udp_last_rx = now
-            self._last_recv = now
-            if self.sess._accept_snapshot(raw):
-                self._udp_active = True
-                self._udp_fallback_until = 0.0
-                self._udp_last_snapshot = now
-                self._latest_snap_tick = parsed[0]
-                self._latest_snap_at = now
-                self.net_telemetry.note_snapshot(parsed[0])
+        else:
+            for _ in range(UDP.MAX_DATAGRAMS_PER_PUMP):
+                try:
+                    data, address = udp_sock.recvfrom(UDP.MAX_DATAGRAM_BYTES + 1)
+                except (BlockingIOError, InterruptedError):
+                    break
+                except ConnectionResetError:
+                    continue
+                except OSError:
+                    self._request_udp_fallback()
+                    return
+                self._handle_client_udp_datagram(data, address)
+
+        if self.sess is not None:
+            tick, rx_at = self.sess.latest_snapshot_info()
+            if tick is not None:
+                is_newer = (
+                    self._latest_snap_tick is None
+                    or tick == self._latest_snap_tick
+                    or self.sess._seq_after(tick, self._latest_snap_tick)
+                )
+                if is_newer and tick != self._latest_snap_tick:
+                    self._latest_snap_tick = tick
+                    self._latest_snap_at = now
+                    self._latest_snap_rx = rx_at
+                    ents = self.sess.latest_entities()
+                    if ents is not None:
+                        self._reconcile_local(ents)
+
         now = time.monotonic()
-        if self._udp_active and now - self._udp_last_snapshot > UDP.UDP_STALE_SECONDS:
-            self._request_udp_fallback()
-        elif (not self._udp_active and self._udp_acked_nonce is not None
-              and now - self._udp_probe_sent_at > UDP.UDP_STALE_SECONDS
-              and not self._udp_fallback_until):
-            # The host heard us but no authenticated snapshot came back. Ask
-            # over TCP for compatibility mode rather than waiting frozen.
-            self._request_udp_fallback()
-        if self._udp_fallback_until:
-            if now >= self._udp_fallback_until:
-                self._udp_fallback_until = 0.0
+        if (self._udp_active and self._client_rudp is not None
+                and self._udp_peer_addr is not None):
+            self._client_rudp.pump_retransmit(
+                (self._client_relay_shim
+                 if udp_relay.is_relay_vaddr(self._udp_peer_addr)
+                 and self._client_relay_shim is not None
+                 else udp_sock),
+                self._udp_peer_addr, now,
+                rtt_ms=self.net_telemetry._rtt)
+        # If active on a public address while a LAN/VPN private candidate exists,
+        # briefly probe the private candidate to auto-upgrade to < 1 ms LAN UDP.
+        if (self._udp_active and self._udp_peer_addr is not None
+                and not portmap.is_private(self._udp_peer_addr[0])
+                and now - self._udp_started_at < 3.5
+                and now - getattr(self, "_udp_last_priv_probe", 0.0) >= 0.35):
+            priv = [c for c in self._udp_candidates if portmap.is_private(c[0])]
+            if priv:
+                self._udp_last_priv_probe = now
+                for addr in priv:
+                    self._send_udp_probe(target=addr)
+        stale_lim = (UDP.UDP_STALE_SECONDS if self.session_phase() == "playing"
+                     else UDP.UDP_LOBBY_STALE_SECONDS)
+        if not self._udp_only_client:
+            if self._udp_active and now - self._udp_last_rx > stale_lim:
+                self._request_udp_fallback()
+            elif (not self._udp_active and self._udp_acked_nonce is not None
+                  and now - self._udp_probe_sent_at > UDP.UDP_STALE_SECONDS
+                  and not self._udp_fallback_until):
+                # The host heard us but no authenticated snapshot came back. Ask
+                # over TCP for compatibility mode rather than waiting frozen.
+                self._request_udp_fallback()
+            if self._udp_fallback_until:
+                if now >= self._udp_fallback_until:
+                    self._udp_fallback_until = 0.0
+                    self._send_udp_probe()
+            elif now >= self._udp_next_probe:
                 self._send_udp_probe()
-        elif now >= self._udp_next_probe:
-            self._send_udp_probe()
+
+    def _try_udp_direct_join(self, host, port, timeout=0.9):
+        """Try joining directly over pure UDP (zero TCP socket).
+
+        Returns (udp_sock, server_addr, assign_dict, kick_reason_or_None).
+        """
+        if not _allow_self_join() and _is_own_host_target(host):
+            return None, None, None, "cannot join a match hosted on this PC"
+        try:
+            infos = socket.getaddrinfo(host, int(port), socket.AF_INET,
+                                       socket.SOCK_DGRAM)
+            target = infos[0][4][:2]
+        except OSError:
+            return None, None, None, None
+        nonce = secrets.randbits(32)
+        join_msg = P.make_join_match(
+            self.map_name, self.play_name(), profile_store.equipped(),
+            token=getattr(self, "_join_token", None),
+            resume=getattr(self, "_resume_token", None),
+            version=self._mp_build[0], build=self._mp_build[1],
+            machine=self._machine_tag)
+        pkt = UDP.encode_datagram(P.make_udp_join(join_msg, nonce))
+        if pkt is None:
+            return None, None, None, None
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.bind(("0.0.0.0", 0))
+            udp_punch.disable_udp_connreset(sock)
+            UDP.tune_udp_socket(sock)
+            deadline = time.monotonic() + max(0.2, float(timeout))
+            next_send = 0.0
+            while time.monotonic() < deadline:
+                now = time.monotonic()
+                if now >= next_send:
+                    try:
+                        sock.sendto(pkt, target)
+                    except OSError:
+                        break
+                    next_send = now + 0.14
+                wait = min(0.08, max(0.01, deadline - time.monotonic()))
+                sock.settimeout(wait)
+                try:
+                    data, addr = sock.recvfrom(UDP.MAX_DATAGRAM_BYTES + 1)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                raw = UDP.decode_datagram(data)
+                parsed = P.parse_udp_welcome(raw, expected_nonce=nonce)
+                if parsed is not None:
+                    assign_msg, kick = parsed
+                    if kick is not None:
+                        sock.close()
+                        return None, None, None, kick
+                    sock.setblocking(False)
+                    return sock, addr, assign_msg, None
+        except OSError:
+            pass
+        try:
+            sock.close()
+        except OSError:
+            pass
+        return None, None, None, None
 
     def _start_playing(self, host, port, reconnecting=False):
-        try:
-            sock, used = self._connect_socket(host, port)
-        except OSError as exc:
-            self.mode = "reconnecting" if reconnecting else "panel"
-            if reconnecting:
-                self.status = "Rejoining... (%s)" % (
-                    exc.strerror if getattr(exc, "strerror", None) else exc)
-            else:
-                self.status = "could not connect to %s:%d (%s)" % (
-                    host, port,
-                    exc.strerror if getattr(exc, "strerror", None) else exc)
-            return False
-        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        if getattr(self, "_udp_override", None) or str(host).endswith(".ply.gg"):
-            # Free playit TCP tunnels only open for a game's own hello; the
-            # host skips this as one malformed line.
+        class _ClientTx(object):
+            def __init__(self, owner):
+                self._owner = owner
+            def _send(self, obj):
+                return self._owner._send_reliable(obj)
+
+        # If TCP fails on a non-relay address (e.g. host forwarded UDP only),
+        # try joining straight over pure UDP with zero TCP socket.
+        is_tcp_relay = any(
+            str(host).lower().endswith(sfx)
+            for sfx in (".run.pinggy-free.link", ".pinggy.link",
+                        "bore.pub", ".tcp.ngrok.io", ".ngrok.io")
+        )
+        force_udp = (os.environ.get("ACA_MP_UDP_ONLY", "").strip() == "1")
+        sock = None
+        used = host
+        direct_udp = None
+        if force_udp and not is_tcp_relay:
+            u_sock, u_addr, u_assign, u_kick = self._try_udp_direct_join(host, port)
+            if u_kick is not None:
+                self.mode = "panel"
+                self.status = u_kick
+                return False
+            if u_sock is not None and u_assign is not None:
+                direct_udp = (u_sock, u_addr, u_assign)
+        if direct_udp is None:
             try:
-                sock.sendall(PLAYIT_PREAMBLE)
-            except OSError:
-                pass
-        sock.setblocking(False)
-        self.sock = sock
-        self.wire = Wire(sock)
-        self.sess = MatchSession(self.wire, is_host=False, local_id=0)
+                sock, used = self._connect_socket(host, port)
+            except OSError as exc:
+                if not is_tcp_relay:
+                    u_sock, u_addr, u_assign, u_kick = self._try_udp_direct_join(
+                        host, port, timeout=0.8)
+                    if u_kick is not None:
+                        self.mode = "panel"
+                        self.status = u_kick
+                        return False
+                    if u_sock is not None and u_assign is not None:
+                        direct_udp = (u_sock, u_addr, u_assign)
+                        used = u_addr[0]
+                if direct_udp is None:
+                    self.mode = "reconnecting" if reconnecting else "panel"
+                    if reconnecting:
+                        self.status = "Rejoining... (%s)" % (
+                            exc.strerror if getattr(exc, "strerror", None) else exc)
+                    else:
+                        self.status = "could not connect to %s:%d (%s)" % (
+                            host, port,
+                            exc.strerror if getattr(exc, "strerror", None) else exc)
+                    return False
+        if sock is not None:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            if getattr(self, "_udp_override", None) or str(host).endswith(".ply.gg"):
+                # Free playit TCP tunnels only open for a game's own hello; the
+                # host skips this as one malformed line.
+                try:
+                    sock.sendall(PLAYIT_PREAMBLE)
+                except OSError:
+                    pass
+            sock.setblocking(False)
+            self.sock = sock
+            self.wire = Wire(sock)
+            self._udp_only_client = False
+        else:
+            self.sock = None
+            self.wire = None
+            self._udp_only_client = True
+        self.sess = MatchSession(_ClientTx(self), is_host=False, local_id=0)
         self.net_telemetry = NetworkTelemetry()
         self._net_warning = ""
         self.view = make_view(self.map_name)
         self._local_firing_prev = False
         self._remote_firing_prev = {}
+        self._remote_shot_ev_seen = {}
+        self._client_tick = 0.0
+        self._latest_snap_tick = None
+        self._latest_snap_rx = 0.0
+        self._df_act_client = None
         # Predict our own movement from the very first frame. It seeds from
         # the first authoritative snapshot rather than a guessed origin, so
         # joining while standing in geometry is still impossible.
-        self._pred = AR.Predictor(self.view.walls, PLAYER_SPEED, SPRINT_SPEED)
+        self._pred = AR.Predictor(
+            AR.build_move_walls(self.view.map_rows, self.map_name),
+            PLAYER_SPEED, SPRINT_SPEED)
         self._killfeed = []
         self._match_state = {}
         # A client joins into a frozen lobby until a host room-state packet
@@ -1618,6 +2567,29 @@ class MatchScreen(object):
         self._room_state_last = 0.0
         self._intro_left = 0.0
         self._intro_armed = False
+        if direct_udp is not None:
+            u_sock, u_addr, u_assign = direct_udp
+            self._peer_addr = (used, port)
+            self.mode = "playing"
+            self._reconnect_connecting = bool(reconnecting)
+            self._last_recv = time.monotonic()
+            self.udp_sock = u_sock
+            self._udp_peer_addr = u_addr
+            self._udp_token = P.assign_udp_token(u_assign)
+            self._udp_active = True
+            self._udp_started_at = self._last_recv
+            self._udp_last_rx = self._last_recv
+            self._udp_last_snapshot = self._last_recv
+            self._client_rudp = RUDP.ReliableUdpChannel(self._udp_token)
+            with self._client_rudp_lock:
+                self._client_rudp_inbox.clear()
+            with self.sess._buf_lock:
+                self.sess._buf.interp_delay = 0.017
+            self._client_udp_worker = UDP.UdpEndpointWorker(
+                u_sock, self._handle_client_udp_datagram, name="mp-client-udp")
+            self._apply_assign_message(u_assign, start_udp=False)
+            self.status = "connected (UDP) to %s:%d" % (used, port)
+            return True
         # Announce ourselves before anything else. The host holds every new
         # connection unverified until this arrives, which is what stops its
         # own lobby relay from being accepted as an opponent. The name rides
@@ -1630,7 +2602,8 @@ class MatchScreen(object):
             self.map_name, self.play_name(), profile_store.equipped(),
             token=getattr(self, "_join_token", None),
             resume=getattr(self, "_resume_token", None),
-            version=self._mp_build[0], build=self._mp_build[1]))
+            version=self._mp_build[0], build=self._mp_build[1],
+            machine=self._machine_tag))
         self.wire.flush()
         # Enter the live-match mode HERE. Without this the client stayed in
         # "panel", so update() never dispatched to _update_client and the
@@ -1662,7 +2635,13 @@ class MatchScreen(object):
                     self.status = "could not host: %s" % (
                         exc.strerror if getattr(exc, "strerror", None) else exc,)
             else:
-                self._start_playing(arg[0], arg[1])
+                _disc.close_shared_lan_scanner()
+                self._lan_scanner = None
+                self._owns_lan_scanner = False
+                if action == "join_relay":
+                    self._start_playing_relay(arg[0], arg[1])
+                else:
+                    self._start_playing(arg[0], arg[1])
         if self._toast_left > 0:
             self._toast_left -= dt
             if self._toast_left <= 0:
@@ -1677,6 +2656,17 @@ class MatchScreen(object):
         # that decides how long they stay on the floor.
         if self.view is not None:
             self.view.advance_corpses()
+        # Advance joiner's smooth 60 FPS plant/defuse animation clock between
+        # the host's 2 Hz match_state updates (prevents ~2 FPS animation stutter).
+        if self.mode == "playing" and self.sim is None and self._df_act_client is not None:
+            act = self._df_act_client
+            lid = self.sess.local_id if self.sess is not None else 0
+            still_now = self.paused or self._composing or self._buy_open or self.input_frozen()
+            if act["pid"] == lid and (still_now or not keys[pygame.K_e] or lid in self._down_ids()):
+                self._df_act_client = None
+            else:
+                dur = max(0.25, float(act["dur"]))
+                act["u"] = min(0.995, act["u"] + max(0.0, float(dt)) / dur)
         # Intro/countdown clock. The host owns its full countdown; clients
         # count down locally between host corrections and remain frozen until
         # the explicit live phase arrives.
@@ -1685,7 +2675,24 @@ class MatchScreen(object):
             self._intro_left = self._countdown_left
         elif self._intro_left > 0.0:
             self._intro_left = max(0.0, self._intro_left - dt)
+        if self._direct_3d() and self.mode in ("hosting", "playing"):
+            still_3d = self.paused or self._composing or self.input_frozen()
+            try:
+                if pygame.display.get_init():
+                    from core.config import get_mouse_pressed as _get_mouse_pressed
+                    self._rmb_down = bool(_get_mouse_pressed()[2])
+            except Exception:
+                pass
+            # Keep view._local_pos aligned with this tick's origin before springs/boom update.
+            if self.sim is not None and 0 in self.sim.players:
+                m_pos = self.sim.players[0]
+                self.view._local_pos = (m_pos["x"], m_pos["y"])
+            elif self.sim is None and self._pred is not None and self._pred.seeded:
+                self.view._local_pos = (self._pred.x, self._pred.y)
+            self.view.set_aiming(self._rmb_down and not still_3d)
+            self.view.tick_3d(dt, still=still_3d)
         if self.mode == "hosting":
+            self._tick_lan_broadcast()
             self._update_host(keys, mouse, dt)
         elif self.mode == "playing":
             self._update_client(keys, mouse, dt)
@@ -1694,6 +2701,47 @@ class MatchScreen(object):
         elif self.mode == "reconnecting":
             self._update_reconnect()
         self._push_hud_tables()
+        self._sync_grab()
+
+    def _direct_3d(self):
+        return bool(self.view is not None and getattr(self.view, "direct_3d", False))
+
+    def _sync_grab(self):
+        """Hold SDL relative pointer grab only during live unpaused 3D play."""
+        round_over = False
+        if self.mode in ("hosting", "playing"):
+            try:
+                round_over = bool(self._round_result()[0])
+            except Exception:
+                round_over = False
+        want = (
+            self._direct_3d()
+            and self.mode in ("hosting", "playing")
+            and not self.paused
+            and not self._composing
+            and not self.input_frozen()
+            and not self._buy_open
+            and not self._scoreboard
+            and not round_over
+            and not self._focus_lost
+        )
+        if not want and self.view is not None and hasattr(self.view, "set_aiming"):
+            self._rmb_down = False
+            self.view.set_aiming(False)
+        if want != self._grabbed:
+            self._grabbed = want
+            try:
+                from mobile import is_android as _is_android
+                if _is_android():
+                    return
+            except Exception:
+                pass
+            try:
+                if pygame.display.get_init() and pygame.display.get_surface() is not None:
+                    pygame.event.set_grab(bool(want))
+                    pygame.mouse.get_rel()
+            except Exception:
+                pass
 
     def _push_hud_tables(self):
         """Hand the host's name, team and appearance tables to the view.
@@ -1730,7 +2778,13 @@ class MatchScreen(object):
         # lobby -- the host seats and snapshots you before the sim runs -- so
         # without this the arena drew an aiming reticle over a MATCH LOBBY panel
         # that has nothing in it to aim at.
-        self.view.aim_frozen = self.input_frozen()
+        _round_over = False
+        try:
+            _round_over = bool(self._round_result()[0])
+        except Exception:
+            _round_over = False
+        self.view.postmatch_active = _round_over
+        self.view.aim_frozen = self.input_frozen() or _round_over
         looks = dict(st.get("looks", {}) or {})
         # Seed our own slot from the local profile when the host said nothing
         # about it. A host predating cosmetics publishes no looks table at all
@@ -1768,72 +2822,577 @@ class MatchScreen(object):
         self.forward_note = "public TCP tunnel lost (relay exited)"
         self.status = "internet tunnel lost - leave and host again for a new address"
 
-    def _pump_udp_host(self):
-        """Read bounded, authenticated client datagrams without blocking."""
+    def _start_playing_relay(self, relay_cfg, short_body):
+        """Resolve a short code via UDP relay, punch direct P2P, else relay UDP."""
+        class _ClientTx(object):
+            def __init__(self, owner):
+                self._owner = owner
+            def _send(self, obj):
+                return self._owner._send_reliable(obj)
+
+        relay_addr = udp_relay.resolve_relay_addr(relay_cfg)
+        if relay_addr is None:
+            self.mode = "panel"
+            self.status = "could not reach relay server %s:%d" % relay_cfg
+            return False
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.bind(("0.0.0.0", 0))
+            udp_punch.disable_udp_connreset(sock)
+            UDP.tune_udp_socket(sock)
+            local_port = sock.getsockname()[1]
+            lan_ip = udp_punch.clean_ipv4(portmap.local_ip())
+            local_cands = [[lan_ip, local_port]] if lan_ip and lan_ip != "127.0.0.1" else []
+            req = udp_relay.encode_control({
+                "t": udp_relay.T_RJOIN,
+                "code": short_body,
+                "c": local_cands,
+            })
+            if req is None:
+                sock.close()
+                self.mode = "panel"
+                self.status = "invalid room code"
+                return False
+
+            # Phase 1: ask the relay for host's reflexive address + route ID.
+            match_msg = None
+            deadline = time.monotonic() + 2.0
+            next_send = 0.0
+            while time.monotonic() < deadline:
+                now = time.monotonic()
+                if now >= next_send:
+                    try:
+                        sock.sendto(req, relay_addr)
+                    except OSError:
+                        break
+                    next_send = now + 0.25
+                sock.settimeout(min(0.08, max(0.01, deadline - time.monotonic())))
+                try:
+                    data, addr = sock.recvfrom(UDP.MAX_DATAGRAM_BYTES + 1)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                ctrl = udp_relay.decode_control(data)
+                if ctrl is None or addr != relay_addr:
+                    continue
+                if ctrl.get("t") == udp_relay.T_RERR:
+                    sock.close()
+                    self.mode = "panel"
+                    self.status = str(ctrl.get("msg") or "room code not found")
+                    return False
+                if ctrl.get("t") == udp_relay.T_RMATCH:
+                    match_msg = ctrl
+                    break
+            if match_msg is None:
+                sock.close()
+                self.mode = "panel"
+                self.status = "relay timed out looking up %s" % short_body
+                return False
+
+            rid = int(match_msg.get("rid") or 0) & 0xFFFFFFFF
+            host_pub = (udp_relay.clean_candidate_list([match_msg.get("pub")])
+                        if match_msg.get("pub") else [])
+            host_cands = udp_relay.clean_candidate_list(match_msg.get("c"))
+            targets = []
+            for pair in host_pub + host_cands:
+                if pair not in targets:
+                    targets.append(pair)
+            tok = P.clean_token(match_msg.get("k"))
+            if tok:
+                self._join_token = tok
+
+            # Phase 2: try direct P2P UDP join first, then fall back to binary UDP relay.
+            nonce = secrets.randbits(32)
+            join_msg = P.make_join_match(
+                self.map_name, self.play_name(), profile_store.equipped(),
+                token=getattr(self, "_join_token", None),
+                resume=getattr(self, "_resume_token", None),
+                version=self._mp_build[0], build=self._mp_build[1],
+                machine=self._machine_tag)
+            join_pkt = UDP.encode_datagram(P.make_udp_join(join_msg, nonce))
+            if join_pkt is None:
+                sock.close()
+                self.mode = "panel"
+                self.status = "could not encode join packet"
+                return False
+
+            won_addr = None
+            won_assign = None
+            used_relay = False
+            punch_start = time.monotonic()
+            punch_end = punch_start + 2.2
+            relay_after = punch_start + 0.55
+            next_send = 0.0
+            while time.monotonic() < punch_end:
+                now = time.monotonic()
+                if now >= next_send:
+                    for tgt in targets:
+                        try:
+                            sock.sendto(join_pkt, tgt)
+                        except OSError:
+                            pass
+                    if rid and now >= relay_after:
+                        try:
+                            sock.sendto(udp_relay.wrap_relay(rid, join_pkt), relay_addr)
+                        except OSError:
+                            pass
+                    next_send = now + 0.14
+                sock.settimeout(min(0.06, max(0.01, punch_end - time.monotonic())))
+                try:
+                    data, addr = sock.recvfrom(UDP.MAX_DATAGRAM_BYTES + 1)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                from_relay = False
+                if udp_relay.is_relay_packet(data):
+                    unwrapped = udp_relay.unwrap_relay(data)
+                    if unwrapped is None or unwrapped[0] != rid:
+                        continue
+                    data = unwrapped[1]
+                    from_relay = True
+                raw = UDP.decode_datagram(data)
+                parsed = P.parse_udp_welcome(raw, expected_nonce=nonce)
+                if parsed is not None:
+                    assign_msg, kick = parsed
+                    if kick is not None:
+                        sock.close()
+                        self.mode = "panel"
+                        self.status = kick
+                        return False
+                    won_assign = assign_msg
+                    used_relay = from_relay
+                    won_addr = udp_relay.relay_vaddr(rid) if from_relay else addr
+                    break
+            if won_assign is None:
+                sock.close()
+                self.mode = "panel"
+                self.status = "host did not answer room %s" % short_body
+                return False
+            sock.setblocking(False)
+        except OSError as exc:
+            try:
+                sock.close()
+            except OSError:
+                pass
+            self.mode = "panel"
+            self.status = "UDP join failed: %s" % exc
+            return False
+
+        self.sock = None
+        self.wire = None
+        self._udp_only_client = True
+        self.sess = MatchSession(_ClientTx(self), is_host=False, local_id=0)
+        self.net_telemetry = NetworkTelemetry()
+        self._net_warning = ""
+        self.view = make_view(self.map_name)
+        self._local_firing_prev = False
+        self._remote_firing_prev = {}
+        self._remote_shot_ev_seen = {}
+        self._client_tick = 0.0
+        self._latest_snap_tick = None
+        self._latest_snap_rx = 0.0
+        self._df_act_client = None
+        self._pred = AR.Predictor(
+            AR.build_move_walls(self.view.map_rows, self.map_name),
+            PLAYER_SPEED, SPRINT_SPEED)
+        self._killfeed = []
+        self._match_state = {}
+        self._session_phase = "lobby"
+        self._countdown_left = 0.0
+        self._room_state_last = 0.0
+        self._intro_left = 0.0
+        self._intro_armed = False
+        self._peer_addr = relay_addr if used_relay else won_addr
+        self.mode = "playing"
+        self._reconnect_connecting = False
+        self._last_recv = time.monotonic()
+        self.udp_sock = sock
+        self._client_relay_addr = relay_addr if used_relay else None
+        self._client_relay_rid = rid if used_relay else 0
+        self._client_relay_shim = (
+            udp_relay.RelaySendShim(sock, relay_addr, rid)
+            if used_relay else None)
+        self._udp_peer_addr = won_addr
+        self._udp_token = P.assign_udp_token(won_assign)
+        self._udp_active = True
+        self._udp_started_at = self._last_recv
+        self._udp_last_rx = self._last_recv
+        self._udp_last_snapshot = self._last_recv
+        self._client_rudp = RUDP.ReliableUdpChannel(self._udp_token)
+        with self._client_rudp_lock:
+            self._client_rudp_inbox.clear()
+        with self.sess._buf_lock:
+            self.sess._buf.interp_delay = 0.022 if used_relay else 0.017
+        self._client_udp_worker = UDP.UdpEndpointWorker(
+            sock, self._handle_client_udp_datagram, name="mp-client-udp")
+        self._apply_assign_message(won_assign, start_udp=False)
+        self.status = ("connected (UDP RELAY)" if used_relay
+                       else "connected (P2P UDP DIRECT)")
+        return True
+
+    def _host_udp_send(self, udp_sock, packet, address):
+        """Send a host UDP packet directly or through the active binary relay."""
+        if packet is None or udp_sock is None or address is None:
+            return
+        if udp_relay.is_relay_vaddr(address):
+            relay = getattr(self, "_udp_relay", None)
+            if relay is None or relay.relay_addr is None:
+                return
+            try:
+                udp_sock.sendto(udp_relay.wrap_relay(address[1], packet), relay.relay_addr)
+            except OSError:
+                pass
+            return
+        try:
+            udp_sock.sendto(packet, address)
+        except OSError:
+            pass
+
+    def _handle_host_udp_datagram(self, data, address):
+        """Authenticate and ingest one client datagram (worker or pump)."""
+        now = time.monotonic()
         udp_sock = getattr(self, "udp_srv", None)
         if udp_sock is None:
             return
-        for _ in range(UDP.MAX_DATAGRAMS_PER_PUMP):
-            try:
-                data, address = udp_sock.recvfrom(UDP.MAX_DATAGRAM_BYTES + 1)
-            except (BlockingIOError, InterruptedError):
-                break
-            except OSError:
-                break
-            raw = UDP.decode_datagram(data)
-            if raw is None:
-                continue
-            hello = P.parse_udp_hello(raw)
-            if hello is not None:
-                token, nonce = hello
+        if udp_relay.is_relay_packet(data):
+            unwrapped = udp_relay.unwrap_relay(data)
+            if unwrapped is not None:
+                rid, inner = unwrapped
+                if rid in self._relay_routes:
+                    self._handle_host_udp_datagram(inner, udp_relay.relay_vaddr(rid))
+            return
+        relay = getattr(self, "_udp_relay", None)
+        if relay is not None and udp_relay.is_relay_control_packet(data):
+            ctrl = udp_relay.decode_control(data)
+            if ctrl is not None and relay.handle_control(ctrl, address):
+                if relay.registered and not self._relay_code_active:
+                    self.room_code = relay.full_code
+                    self._relay_code_active = True
+                    self.forwarded = True
+                    self._udp_public_ok = True
+                    if relay.public_addr:
+                        self.share_host = relay.public_addr[0]
+                        self.share_port = relay.public_addr[1]
+                    self.forward_note = "UDP relay room ready (%s)." % relay.full_code
+                    self._network_check_pending = False
+                for rid, targets in relay.pop_peers():
+                    self._relay_routes[rid] = targets
+                    punch_pkt = UDP.encode_datagram(
+                        P.make_udp_ack("", 0, self.sim.tick if self.sim is not None else 0))
+                    if punch_pkt is not None:
+                        for tgt in targets:
+                            try:
+                                udp_sock.sendto(punch_pkt, tgt)
+                            except OSError:
+                                pass
+                return
+        if udp_punch.is_stun_packet(data):
+            if (self._udp_puncher is not None
+                    and self._udp_puncher.handle_packet(data, address, now)):
+                for peer in list(self.peers):
+                    if not peer.udp_ready:
+                        self._send_host_udp_candidates(peer)
+            return
+        raw = UDP.decode_datagram(data)
+        if raw is None:
+            return
+        ujoin = P.parse_udp_join(raw)
+        if ujoin is not None:
+            join_raw, jnonce = ujoin
+            with self._udp_lock:
+                self._udp_join_queue.append((address, join_raw, jnonce))
+            return
+        hello = P.parse_udp_hello(raw)
+        if hello is not None:
+            token, nonce = hello
+            with self._udp_lock:
                 peer = self._udp_peers_by_token.get(token)
                 if (peer is None or peer not in self.peers or
                         not UDP.token_matches(token, peer.udp_token)):
-                    continue
-                # Authenticated NAT rebinding: the fresh outbound probe proves
-                # the new source port is controlled by this seated player.
-                now = time.monotonic()
-                if now - peer.udp_last_probe < 0.05:
-                    continue
+                    return
+                if now - peer.udp_last_probe < 0.04:
+                    return
                 peer.udp_last_probe = now
                 peer.udp_nonce = nonce
                 peer.udp_last_seen = now
                 if now >= peer.udp_retry_after:
                     peer.udp_addr = address
                     peer.udp_ready = True
-                ack = P.make_udp_ack(token, nonce,
-                                     self.sim.tick if self.sim is not None else 0)
-                packet = UDP.encode_datagram(ack) if ack else None
-                if packet is not None:
-                    try:
-                        udp_sock.sendto(packet, address)
-                    except OSError:
-                        pass
-                continue
-            token = P.clean_token(raw.get("u"))
+                    if peer.rudp is None and peer.udp_token:
+                        peer.rudp = RUDP.ReliableUdpChannel(peer.udp_token)
+            ack = P.make_udp_ack(token, nonce,
+                                 self.sim.tick if self.sim is not None else 0)
+            packet = UDP.encode_datagram(ack) if ack else None
+            self._host_udp_send(udp_sock, packet, address)
+            return
+        token = P.clean_token(raw.get("u"))
+        with self._udp_lock:
             peer = self._udp_peers_by_token.get(token)
             if (peer is None or peer not in self.peers or not peer.udp_ready
                     or peer.udp_addr != address
                     or not UDP.token_matches(token, peer.udp_token)):
+                return
+            peer_id = peer.player_id
+            peer_token = peer.udp_token
+            if RUDP.is_rudp_packet(raw):
+                peer.udp_last_seen = now
+                peer.last_seen = now
+                rudp_ch = peer.rudp
+            else:
+                rudp_ch = None
+            ping = None if rudp_ch is not None else P.parse_ping(raw)
+            if rudp_ch is not None:
+                pass
+            elif ping is not None:
+                peer.udp_last_seen = now
+                peer.last_seen = now
+                should_pong = (now - peer.udp_last_ping_at >= 0.05)
+                if should_pong:
+                    peer.udp_last_ping_at = now
+                else:
+                    ping = None
+            else:
+                if raw.get("t") != P.T_INPUT or self._session_phase not in ("playing", "warmup"):
+                    return
+                parsed = P.parse_input(raw)
+                if parsed is None:
+                    return
+                budget = min(UDP.INPUT_BURST, peer.udp_input_budget
+                             + (now - peer.udp_last_input) * UDP.MAX_INPUTS_PER_SECOND)
+                peer.udp_last_input = now
+                if budget < 1.0:
+                    peer.udp_input_budget = budget
+                    return
+                peer.udp_input_budget = budget - 1.0
+                peer.udp_last_seen = now
+                peer.last_seen = now
+        if rudp_ch is not None:
+            tx_sock = (peer.udp_sock
+                       if udp_relay.is_relay_vaddr(address) and peer.udp_sock is not None
+                       else udp_sock)
+            delivered = rudp_ch.on_packet(raw, tx_sock, address, now)
+            if delivered:
+                with peer._rudp_lock:
+                    for obj in delivered:
+                        peer.rudp_inbox.append(obj)
+            return
+        if ping is not None:
+            pong = P.make_pong(ping)
+            pong["u"] = peer_token
+            packet = UDP.encode_datagram(pong)
+            self._host_udp_send(udp_sock, packet, address)
+            return
+        self.sess._accept_input(raw, peer_id=peer_id)
+
+    def _pump_udp_host(self):
+        """Read bounded, authenticated client datagrams without blocking."""
+        udp_sock = getattr(self, "udp_srv", None)
+        if udp_sock is None:
+            return
+        now = time.monotonic()
+        if self._udp_puncher is not None:
+            self._udp_puncher.pump(now)
+        relay = getattr(self, "_udp_relay", None)
+        if relay is not None:
+            cands = self._udp_puncher.candidates() if self._udp_puncher else ()
+            relay.pump(candidates=cands, now=now)
+        for peer in list(self.peers):
+            if (peer.udp_ready and peer.rudp is not None
+                    and peer.udp_addr is not None):
+                peer.rudp.pump_retransmit(peer.udp_sock or udp_sock, peer.udp_addr, now)
+        worker = getattr(self, "_host_udp_worker", None)
+        if worker is not None:
+            worker.drain_once()
+            return
+        for _ in range(UDP.MAX_DATAGRAMS_PER_PUMP):
+            try:
+                data, address = udp_sock.recvfrom(UDP.MAX_DATAGRAM_BYTES + 1)
+            except (BlockingIOError, InterruptedError):
+                break
+            except ConnectionResetError:
                 continue
-            if raw.get("t") != P.T_INPUT or self._session_phase != "playing":
-                continue
-            parsed = P.parse_input(raw)
-            if parsed is None:
-                continue
-            # Token bucket, not a minimum gap: datagrams sent a frame apart
-            # often land in the same host pump, and a gap check kept the
-            # older one and dropped the newest input, a frame of lag each time.
-            now = time.monotonic()
-            budget = min(UDP.INPUT_BURST, peer.udp_input_budget
-                         + (now - peer.udp_last_input) * UDP.MAX_INPUTS_PER_SECOND)
-            peer.udp_last_input = now
-            if budget < 1.0:
-                peer.udp_input_budget = budget
-                continue
-            peer.udp_input_budget = budget - 1.0
+            except OSError:
+                break
+            self._handle_host_udp_datagram(data, address)
+
+    def _accept_udp_join(self, address, raw, nonce):
+        """Seat a pure-UDP joiner directly on udp_srv (zero TCP socket)."""
+        udp_sock = getattr(self, "udp_srv", None)
+        if udp_sock is None or self.sim is None or self.sess is None:
+            return False
+        now = time.monotonic()
+        # Prune stale join-nonce cache entries (idempotent UDP join retries).
+        for key in list(self._udp_join_seen):
+            if now - self._udp_join_seen[key][0] > 8.0:
+                self._udp_join_seen.pop(key, None)
+        cache_key = (address, nonce)
+        cached = self._udp_join_seen.get(cache_key)
+        if cached is not None:
+            self._host_udp_send(udp_sock, cached[1], address)
+            return True
+
+        def _send_welcome(pkt_dict):
+            encoded = UDP.encode_datagram(pkt_dict) if pkt_dict else None
+            if encoded is not None:
+                self._udp_join_seen[cache_key] = (now, encoded)
+                self._host_udp_send(udp_sock, encoded, address)
+
+        if not P.is_join_match(raw):
+            return False
+        want = getattr(self, "join_token", "")
+        if want and not hmac.compare_digest(
+                P.join_match_token(raw).encode("ascii", "replace"),
+                want.encode("ascii", "replace")):
+            return False
+        if not os.environ.get("ACA_MP_ALLOW_SKEW"):
+            cver, cbuild = P.join_match_version(raw), P.join_match_build(raw)
+            if cver and (cver, cbuild) != self._mp_build:
+                mine = ("v%s b%s" % self._mp_build
+                        if self._mp_build[1] else "v%s" % self._mp_build[0])
+                theirs = "v%s b%s" % (cver, cbuild) if cbuild else "v%s" % cver
+                _send_welcome(P.make_udp_welcome(
+                    nonce, kick_reason="VERSION MISMATCH: HOST %s YOU %s" % (mine, theirs)))
+                return False
+        if not _allow_self_join():
+            peer_machine = P.join_match_machine(raw)
+            if (not peer_machine or hmac.compare_digest(
+                    peer_machine.encode("ascii", "replace"),
+                    self._machine_tag.encode("ascii", "replace"))):
+                _send_welcome(P.make_udp_welcome(
+                    nonce, kick_reason="CANNOT JOIN A MATCH HOSTED ON THIS PC"))
+                return False
+        resume_token = P.join_match_resume(raw)
+        if resume_token:
+            for old_p in list(self.peers):
+                if (old_p.resume_token and hmac.compare_digest(
+                        old_p.resume_token.encode("ascii", "replace"),
+                        resume_token.encode("ascii", "replace"))):
+                    self._drop_peer(old_p, reserve=True)
+                    break
+        reservation = self._reconnect_reservations.get(resume_token)
+        pid = None
+        resumed_state = None
+        if reservation is not None and reservation["expires_at"] > now:
+            pid = reservation["player_id"]
+            resumed_state = self.sim.resume_player(pid)
+            self._reconnect_reservations.pop(resume_token, None)
+            if resumed_state is None:
+                pid = None
+        used = set(p.player_id for p in self.peers)
+        used.update(entry["player_id"]
+                    for entry in self._reconnect_reservations.values())
+        if pid is None:
+            free = [i for i in range(1, self.players) if i not in used]
+            if not free:
+                _send_welcome(P.make_udp_welcome(nonce, kick_reason="MATCH IS FULL"))
+                return False
+            pid = free[0]
+        peer = Peer(None, address, player_id=pid)
+        peer.resume_token = secrets.token_hex(16).upper()
+        if resumed_state is not None:
+            nick = resumed_state.get("nick") or P.default_name(pid)
+        else:
+            nick = P.join_match_name(raw) or P.default_name(pid)
+            self.sim.add_player(pid, nick, P.join_match_appearance(raw))
+        peer.name = nick
+        with self._udp_lock:
+            peer.udp_token = secrets.token_hex(16).upper()
+            relay = getattr(self, "_udp_relay", None)
+            if (udp_relay.is_relay_vaddr(address)
+                    and relay is not None and relay.relay_addr is not None):
+                peer.udp_sock = udp_relay.RelaySendShim(
+                    udp_sock, relay.relay_addr, address[1])
+            else:
+                peer.udp_sock = udp_sock
+            peer.udp_addr = address
+            peer.udp_ready = True
             peer.udp_last_seen = now
             peer.last_seen = now
+            peer.rudp = RUDP.ReliableUdpChannel(peer.udp_token)
+            self._udp_peers_by_token[peer.udp_token] = peer
+        assign_msg = P.make_assign(
+            pid, self.map_name, self.mode_name, peer.resume_token,
+            resumed=resumed_state is not None,
+            udp_token=peer.udp_token)
+        _send_welcome(P.make_udp_welcome(nonce, assign_msg=assign_msg))
+        self.peers.append(peer)
+        self.sess.world = self.sim.snapshot_entities()
+        self.sess.broadcast()
+        self._publish_room_state(force=True)
+        return True
+
+    def _handle_peer_message(self, peer, raw):
+        """Dispatch one verified client message (from either Direct RUDP or TCP)."""
+        ping = P.parse_ping(raw)
+        if ping is not None:
+            now_ping = time.monotonic()
+            if now_ping - peer.last_ping_at >= 0.25:
+                peer.last_ping_at = now_ping
+                peer.send_reliable(P.make_pong(ping))
+            return
+        fallback = P.parse_udp_fallback(raw)
+        if fallback is not None:
+            token, _nonce = fallback
+            if UDP.token_matches(token, peer.udp_token) and not peer.udp_only:
+                peer.udp_ready = False
+                peer.udp_addr = None
+                peer.udp_retry_after = time.monotonic() + UDP.UDP_FALLBACK_RETRY
+            return
+        cands = P.parse_udp_candidates(raw)
+        if cands is not None:
+            now_c = time.monotonic()
+            with self._udp_lock:
+                peer.udp_candidates = udp_punch.merge_candidates(
+                    peer.udp_candidates, cands)
+                if not peer.udp_ready:
+                    peer.udp_punch_until = max(
+                        peer.udp_punch_until, now_c + 10.0)
+                    peer.udp_next_punch = 0.0
+            self._send_host_udp_candidates(peer)
+            return
+        if P.parse_match_leave(raw):
+            self._drop_peer(peer)
+            return
+        body = P.parse_match_chat(raw)
+        if body is not None:
+            self._relay_match_chat(peer, body)
+            return
+        pick = P.parse_team_pick(raw)
+        if pick is not None:
+            self._apply_team_pick(peer.player_id, pick)
+            return
+        vote = P.parse_map_vote(raw)
+        if vote is not None:
+            self._apply_map_vote(peer.player_id, vote)
+            return
+        cmd = P.parse_lobby_cmd(raw)
+        if cmd is not None:
+            self._apply_lobby_cmd(peer.player_id, cmd)
+            return
+        buy_id = P.parse_buy(raw)
+        if buy_id is not None:
+            if self._session_phase in ("playing", "warmup") and self.sim is not None:
+                ok, _note = self.sim.buy_item(peer.player_id, buy_id)
+                if ok:
+                    self.sess.world = self.sim.snapshot_entities()
+                    self.sess.broadcast()
+                    self._publish_room_state(force=True)
+            return
+        if P.parse_action(raw) is not None:
+            if self._session_phase in ("playing", "warmup"):
+                self.sess._accept_action(raw, peer_id=peer.player_id)
+            return
+        if self._session_phase in ("playing", "warmup"):
+            sk, sa = raw.get("sk"), raw.get("sa")
+            if (peer.wire is not None
+                    and isinstance(sk, int) and isinstance(sa, int)
+                    and 0 <= sa <= 1000):
+                lag = (self.sess.tick - sk) & 0xFFFFFFFF
+                rtt = lag * 1000.0 / TICK_RATE - sa
+                if lag < 0x80000000 and rtt >= 0.0:
+                    peer.wire.pace_sample(rtt)
             self.sess._accept_input(raw, peer_id=peer.player_id)
 
     def _update_host(self, keys, mouse, dt):
@@ -1843,8 +3402,16 @@ class MatchScreen(object):
         # Drain reliable control messages incrementally so partial nonblocking
         # writes cannot lose framing or let a slow peer block this sim loop.
         for peer in list(self.peers):
-            peer.wire.flush()
+            if peer.wire is not None:
+                peer.wire.flush()
         self._check_tunnel_alive()
+        # Process any pure-UDP direct join requests queued by UdpEndpointWorker.
+        pending_uj = []
+        with self._udp_lock:
+            while self._udp_join_queue:
+                pending_uj.append(self._udp_join_queue.popleft())
+        for u_addr, u_raw, u_nonce in pending_uj:
+            self._accept_udp_join(u_addr, u_raw, u_nonce)
         # ── accept ──
         # An accepted socket is only a CANDIDATE. It gets a roster slot when
         # its join handshake arrives, so the lobby relay (which connects to
@@ -1874,16 +3441,24 @@ class MatchScreen(object):
         # Drop sockets that are already dead before selecting. A closed fd
         # makes select() fail for the whole batch, so one bad peer would
         # otherwise stall input from everyone else.
+        now = time.monotonic()
         for peer in list(self._pending_peers) + list(self.peers):
+            if peer.sock is None:
+                continue
             try:
                 if peer.sock.fileno() < 0:
-                    self._drop_peer(peer, reserve=peer.verified)
+                    if peer.verified and peer.udp_ready and (now - peer.udp_last_seen) < PEER_SILENCE_TIMEOUT:
+                        peer.close_tcp()
+                    else:
+                        self._drop_peer(peer, reserve=peer.verified)
             except (OSError, ValueError):
-                self._drop_peer(peer, reserve=peer.verified)
+                if peer.verified and peer.udp_ready and (now - peer.udp_last_seen) < PEER_SILENCE_TIMEOUT:
+                    peer.close_tcp()
+                else:
+                    self._drop_peer(peer, reserve=peer.verified)
         # A candidate that never says anything is a stray connection, not a
         # slow player: a real client sends its handshake the moment connect()
         # returns. Without this the slot would be held forever.
-        now = time.monotonic()
         self._expire_reconnect_reservations(now)
         for peer in list(self.peers):
             if now - getattr(peer, "last_seen", now) > PEER_SILENCE_TIMEOUT:
@@ -1895,7 +3470,7 @@ class MatchScreen(object):
                     continue
             if now - peer.created > PENDING_PEER_TIMEOUT:
                 self._drop_peer(peer)
-        watch = self._pending_peers + self.peers
+        watch = [p for p in (self._pending_peers + self.peers) if p.sock is not None]
         if watch:
             try:
                 ready, _, _ = select.select([p.sock for p in watch], [], [], 0)
@@ -1910,11 +3485,19 @@ class MatchScreen(object):
                 except (BlockingIOError, InterruptedError):
                     continue
                 except OSError:
-                    # Reset/aborted: readable forever, never yields data.
-                    self._drop_peer(peer, reserve=peer.verified)
+                    # If direct P2P UDP is live, survive bootstrap TCP drop!
+                    if (peer.verified and peer.udp_ready
+                            and (time.monotonic() - peer.udp_last_seen) < PEER_SILENCE_TIMEOUT):
+                        peer.close_tcp()
+                    else:
+                        self._drop_peer(peer, reserve=peer.verified)
                     continue
                 if chunk == b"":
-                    self._drop_peer(peer, reserve=peer.verified)
+                    if (peer.verified and peer.udp_ready
+                            and (time.monotonic() - peer.udp_last_seen) < PEER_SILENCE_TIMEOUT):
+                        peer.close_tcp()
+                    else:
+                        self._drop_peer(peer, reserve=peer.verified)
                     continue
                 peer.last_seen = time.monotonic()
                 peer.buf += chunk
@@ -1926,87 +3509,48 @@ class MatchScreen(object):
                     line, peer.buf = peer.buf.split(b"\n", 1)
                     if not line.strip():
                         continue
-                    # Hand the RAW dict to the consumer and let it do the
-                    # validating. Parsing here first strips the "t" field,
-                    # and the validation inside _accept_input then rejects
-                    # the packet as "not an input" -- so every remote
-                    # player's input was silently dropped while local play
-                    # worked fine.
                     raw = P.decode(line)
                     if not isinstance(raw, dict):
                         continue
                     if not peer.verified:
-                        # Only a join handshake promotes a candidate. Anything
-                        # else (lobby hello/query, a probe) ends the connection.
                         if not self._promote_pending_peer(peer, raw):
                             break
                         continue
-                    # Heartbeats are optional diagnostics and never enter the
-                    # simulation input queue. Rate-limit replies so a peer
-                    # cannot turn the echo path into an amplification loop.
-                    ping = P.parse_ping(raw)
-                    if ping is not None:
-                        now_ping = time.monotonic()
-                        if now_ping - peer.last_ping_at >= 0.25:
-                            peer.last_ping_at = now_ping
-                            peer.wire._send(P.make_pong(ping))
-                            peer.wire.flush()
-                        continue
-                    fallback = P.parse_udp_fallback(raw)
-                    if fallback is not None:
-                        token, nonce = fallback
-                        if UDP.token_matches(token, peer.udp_token):
-                            # The request travels over the authenticated TCP
-                            # connection, so it is safe to accept even if an
-                            # intervening UDP probe updated the nonce.
-                            peer.udp_ready = False
-                            peer.udp_addr = None
-                            peer.udp_retry_after = (time.monotonic()
-                                                    + UDP.UDP_FALLBACK_RETRY)
-                        continue
-                    if P.parse_match_leave(raw):
-                        self._drop_peer(peer)
-                        continue
-                    # Chat is read before input and is allowed in every phase,
-                    # including the frozen lobby: talking to the people you
-                    # are about to play with is most useful BEFORE the round
-                    # starts, which is exactly when the host has the sim
-                    # stopped and would otherwise drop the packet.
-                    body = P.parse_match_chat(raw)
-                    if body is not None:
-                        self._relay_match_chat(peer, body)
-                        continue
-                    # A team preference, read before the input gate and allowed
-                    # in every phase like chat: the frozen lobby is precisely
-                    # when it matters, and it has to reach the host because the
-                    # host owns the table every client is drawn from.
-                    pick = P.parse_team_pick(raw)
-                    if pick is not None:
-                        self._apply_team_pick(peer.player_id, pick)
-                        continue
-                    # The host never queues pre-game intent. Otherwise a
-                    # malicious/stale movement, reload, or weapon-switch packet
-                    # sent during the lobby/countdown could execute on the very
-                    # first live tick after GO.
-                    if P.parse_action(raw) is not None:
-                        if self._session_phase == "playing":
-                            self.sess._accept_action(raw, peer_id=peer.player_id)
-                        continue
-                    if self._session_phase == "playing":
-                        # The input echoes the newest snapshot tick and how
-                        # long the client has held it, so the remainder is
-                        # the round trip, backlog included.
-                        sk, sa = raw.get("sk"), raw.get("sa")
-                        # A snapshot held for over a second (lobby, countdown)
-                        # says nothing about the pipe, so it is not a sample.
-                        if (isinstance(sk, int) and isinstance(sa, int)
-                                and 0 <= sa <= 1000):
-                            lag = (self.sess.tick - sk) & 0xFFFFFFFF
-                            rtt = lag * 1000.0 / TICK_RATE - sa
-                            if lag < 0x80000000 and rtt >= 0.0:
-                                peer.wire.pace_sample(rtt)
-                        self.sess._accept_input(raw, peer_id=peer.player_id)
+                    self._handle_peer_message(peer, raw)
+                    if peer not in self.peers:
+                        break
         self._pump_udp_host()
+        # Drain any Reliable-UDP control messages received on direct P2P UDP.
+        for peer in list(self.peers):
+            msgs = []
+            with peer._rudp_lock:
+                while peer.rudp_inbox:
+                    msgs.append(peer.rudp_inbox.popleft())
+            for raw in msgs:
+                if peer not in self.peers:
+                    break
+                self._handle_peer_message(peer, raw)
+        # Keep punching candidate pinholes for peers still on TCP fallback.
+        udp_srv = getattr(self, "udp_srv", None)
+        if udp_srv is not None and self.peers:
+            now_p = time.monotonic()
+            for peer in list(self.peers):
+                if peer.udp_ready or not peer.udp_token:
+                    continue
+                self._send_host_udp_candidates(peer)
+                if (peer.udp_candidates and now_p < peer.udp_punch_until
+                        and now_p >= peer.udp_next_punch):
+                    tick_now = self.sim.tick if self.sim is not None else 0
+                    pkt = UDP.encode_datagram(
+                        P.make_udp_ack(peer.udp_token, 0, tick_now))
+                    if pkt is not None:
+                        for addr in peer.udp_candidates:
+                            try:
+                                udp_srv.sendto(pkt, addr)
+                            except OSError:
+                                pass
+                    burst = (peer.udp_punch_until - now_p) > 8.0
+                    peer.udp_next_punch = now_p + (0.08 if burst else 0.25)
         # The lobby is a real pre-game state, not an auto-start wait: accepted
         # players and their roster remain visible, but the simulation does not
         # consume input or advance until the host presses START MATCH.
@@ -2028,8 +3572,10 @@ class MatchScreen(object):
             self._countdown_left = 0.0
             self._intro_left = 0.0
             self._acc = 0.0
+            if self.sim is not None and self.sim.defusal is not None:
+                self.sim.start_defusal_match()
             self._publish_room_state(force=True)
-        if self._session_phase != "playing":
+        if self._session_phase not in ("playing", "warmup"):
             self._acc = 0.0
             return
         # ── the host's own input, through the same path as everyone ──
@@ -2039,7 +3585,8 @@ class MatchScreen(object):
             # and hold fire so the local player is not acting from a menu.
             # Typing counts as being in a menu: a player who opened chat must
             # not walk into a crosshair because they pressed W.
-            still = self.paused or self._composing
+            still = self.paused or self._composing or self._buy_open or self.input_frozen()
+            d3 = self._direct_3d()
             ax, ay = (0, 0) if still else local_axes(keys)
             firing = bool(mouse[2]) and not still
             sprinting = bool(keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT]) \
@@ -2051,9 +3598,27 @@ class MatchScreen(object):
                 buttons |= P.F_SPRINTING
             if not still and keys[pygame.K_r]:
                 buttons |= P.F_RELOAD
+            if not still and keys[pygame.K_e]:
+                buttons |= P.F_INTERACT
+            if d3:
+                buttons |= P.F_LOCAL_MOVE
+                if self.view.is_ads() and not still:
+                    buttons |= P.F_ADS
+                if firing:
+                    world_map = {e[0]: e for e in self.sess.world}
+                    aim_a, aim_p = self.view.converged_aim(
+                        (me["x"], me["y"]), world=world_map, local_id=0)
+                else:
+                    aim_a = self.view.look_sim_angle()
+                    aim_p = self.view.effective_pitch()
+            else:
+                aim_a = self.view.aim_angle(mouse, (me["x"], me["y"]))
+                aim_p = None
             inp = {"t": P.T_INPUT, "q": self.sim.tick, "mx": ax, "my": ay,
-                   "a": self.view.aim_angle(mouse, (me["x"], me["y"])),
+                   "a": aim_a,
                    "b": buttons}
+            if aim_p is not None:
+                inp["p"] = aim_p
             if self._want_weapon is not None:
                 inp["w"] = self._want_weapon
             if self._want_cycle:
@@ -2061,36 +3626,73 @@ class MatchScreen(object):
                 # simulation reads. Without it the host never sees the
                 # request at all and Q silently does nothing.
                 inp["c"] = 1
+            if self._want_drop:
+                inp["dr"] = 1
+            if self._want_pickup:
+                inp["pu"] = 1
+            if getattr(self, "_want_throw", 0):
+                inp["th"] = self._want_throw
             self._want_weapon = None
             self._want_cycle = False
+            self._want_drop = False
+            self._want_pickup = False
+            self._want_throw = 0
             self.sess._accept_input(inp, peer_id=0)
         # ── simulate ──
         acc = getattr(self, "_acc", 0.0) + min(dt, 0.1)
         steps = 0
-        while acc >= STEP and steps < 5:
+        while acc + 1e-6 >= STEP and steps < 5:
+            if getattr(self, "_bot_dir", None) is not None and getattr(self, "_bot_count", 0) > 0:
+                self._bot_dir.step()
             self.sim.step()
+            dirty_state = getattr(self.sim, "_state_dirty", False)
             # last_shot carries the shooter's id so only OUR gunfire kicks
             # the local camera. Firing on a remote player's shot would shake
             # the screen at the wrong moments and feel like input lag.
             shots = getattr(self.sim, "shots", [self.sim.last_shot] if self.sim.last_shot else [])
-            for shot in shots:
+            shots_3d = getattr(self.sim, "shots_3d", ())
+            for idx, shot in enumerate(shots):
+                s3 = shots_3d[idx] if idx < len(shots_3d) else None
+                end3 = s3[8] if s3 is not None else None
+                pends3 = s3[9] if s3 is not None else ()
                 if shot[4] == 0:
                     # The host owns the gun table too, so read the shooter's
                     # weapon straight from the sim: the rifle must kick like
                     # the rifle, not like the pistol it used to default to.
                     shooter = self.sim.players.get(0) or {}
-                    self.view.on_local_shot(shot[0], shot[1], shot[2], shot[3],
-                                            shot[5], shooter.get("weapon"))
+                    if self._direct_3d():
+                        self.view.on_local_shot(
+                            shot[0], shot[1], shot[2], shot[3],
+                            shot[5], shooter.get("weapon"),
+                            end3=end3, pellet_ends3=pends3)
+                    else:
+                        self.view.on_local_shot(shot[0], shot[1], shot[2], shot[3],
+                                                shot[5], shooter.get("weapon"))
                 else:
-                    self.view.on_remote_shot(shot[4], shot[0], shot[1], shot[2],
-                                             shot[3], shot[5])
+                    shooter = self.sim.players.get(shot[4]) or {}
+                    if self._direct_3d():
+                        if s3 is not None and hasattr(self.view, "set_remote_pitch"):
+                            self.view.set_remote_pitch(shot[4], s3[3])
+                        self.view.on_remote_shot(
+                            shot[4], shot[0], shot[1], shot[2],
+                            shot[3], shot[5], end3=end3, pellet_ends3=pends3,
+                            weapon=shooter.get("weapon"))
+                    else:
+                        self.view.on_remote_shot(shot[4], shot[0], shot[1], shot[2],
+                                                 shot[3], shot[5])
             # The host is authoritative, so it plays its own events locally
             # exactly as a client would -- one code path, so the host and a
             # joiner see the same feedback for the same fight.
             self._play_events()
-            acc -= STEP
+            if dirty_state:
+                self._publish_room_state(force=True)
+            acc = max(0.0, acc - STEP)
             steps += 1
         self._acc = acc
+        # Parked intermission expiry (host-owned): resolve the map vote /
+        # rematch / lobby transition now instead of the sim having already
+        # restarted the old map under the dossier.
+        self._resolve_intermission_expiry()
         # Match rules the client cannot infer from entity positions: scores,
         # teams, the round clock and which pickups are still on the map.
         if self.sim is not None:
@@ -2121,6 +3723,10 @@ class MatchScreen(object):
             self._publish_room_state()
         self._advance_killfeed()
         self.view.update_feel()
+        # Flush freshly produced snapshots, events, and room state this frame.
+        for peer in list(self.peers):
+            if peer.wire is not None:
+                peer.wire.flush()
 
     def _expire_reconnect_reservations(self, now=None):
         """Release saved player state after its reconnect grace expires."""
@@ -2168,10 +3774,26 @@ class MatchScreen(object):
                     "VERSION MISMATCH: HOST %s YOU %s" % (mine, theirs)))
                 self._drop_peer(peer, graceful=True)
                 return False
+        if not _allow_self_join():
+            peer_machine = P.join_match_machine(raw)
+            if (not peer_machine or hmac.compare_digest(
+                    peer_machine.encode("ascii", "replace"),
+                    self._machine_tag.encode("ascii", "replace"))):
+                peer.wire._send(P.make_kick(
+                    "CANNOT JOIN A MATCH HOSTED ON THIS PC"))
+                self._drop_peer(peer, graceful=True)
+                return False
         # A valid personal resume token reclaims the exact suspended slot.
         # The token is single-use: a fresh one is minted in the assignment
         # below, so an old connection cannot race the returning player.
         resume_token = P.join_match_resume(raw)
+        if resume_token:
+            for old_p in list(self.peers):
+                if (old_p.resume_token and hmac.compare_digest(
+                        old_p.resume_token.encode("ascii", "replace"),
+                        resume_token.encode("ascii", "replace"))):
+                    self._drop_peer(old_p, reserve=True)
+                    break
         reservation = self._reconnect_reservations.get(resume_token)
         pid = None
         resumed_state = None
@@ -2214,16 +3836,21 @@ class MatchScreen(object):
         # A private datagram secret authenticates this player's UDP input and
         # snapshots. TCP tunnels simply never complete this probe and retain
         # the reliable fallback without any special client configuration.
-        peer.udp_token = (secrets.token_hex(16).upper()
-                          if getattr(self, "udp_srv", None) is not None else "")
-        peer.udp_sock = getattr(self, "udp_srv", None)
-        if peer.udp_token:
-            self._udp_peers_by_token[peer.udp_token] = peer
+        with self._udp_lock:
+            peer.udp_token = (secrets.token_hex(16).upper()
+                              if getattr(self, "udp_srv", None) is not None else "")
+            peer.udp_sock = getattr(self, "udp_srv", None)
+            if peer.udp_token:
+                peer.rudp = RUDP.ReliableUdpChannel(peer.udp_token)
+                self._udp_peers_by_token[peer.udp_token] = peer
+        if self._udp_puncher is not None:
+            self._udp_puncher.refresh()
         # Every seat receives fresh private resume and UDP secrets.
         peer.wire._send(P.make_assign(
             pid, self.map_name, self.mode_name, peer.resume_token,
             resumed=resumed_state is not None,
             udp_token=peer.udp_token))
+        self._send_host_udp_candidates(peer)
         peer.wire.flush()
         self.peers.append(peer)
         # Joining updates the frozen room roster; it does NOT start the game.
@@ -2244,10 +3871,11 @@ class MatchScreen(object):
         if peer in self._pending_peers:
             self._pending_peers.remove(peer)
         if peer in self.peers:
-            if peer.udp_token:
-                self._udp_peers_by_token.pop(peer.udp_token, None)
-            peer.udp_ready = False
-            peer.udp_addr = None
+            with self._udp_lock:
+                if peer.udp_token:
+                    self._udp_peers_by_token.pop(peer.udp_token, None)
+                peer.udp_ready = False
+                peer.udp_addr = None
             if peer.player_id is not None:
                 suspended = None
                 if reserve and peer.resume_token and self.sim is not None:
@@ -2263,6 +3891,8 @@ class MatchScreen(object):
                 if self.sess is not None:
                     self.sess.forget_peer(peer.player_id)
                 self._peer_chat_last.pop(peer.player_id, None)
+                if isinstance(getattr(self, "_map_votes", None), dict):
+                    self._map_votes.pop(peer.player_id, None)
             self.peers.remove(peer)
             if self.sim is not None and self.sess is not None:
                 self.sess.world = self.sim.snapshot_entities()
@@ -2374,43 +4004,178 @@ class MatchScreen(object):
         else:
             self._say("REJOINED, BUT YOUR ROUND SCORE MAY HAVE RESET", 3.0)
 
+    def _apply_assign_message(self, raw, start_udp=True):
+        """Adopt host-assigned slot, map, mode, and optional UDP probe."""
+        assigned = P.parse_assign(raw)
+        if assigned is None:
+            return False
+        self.sess.local_id = assigned
+        self._resume_token = P.assign_resume_token(raw)
+        self._reconnect_restored = P.assign_resumed(raw)
+        if start_udp:
+            self._start_client_udp(P.assign_udp_token(raw))
+        host_map = P.assign_map(raw)
+        self._adopt_host_map(host_map)
+        host_mode = P.assign_mode(raw)
+        if host_mode in AR.MODES:
+            self.mode_name = host_mode
+        if self.view is not None:
+            self.view._local_id = assigned
+        self._finish_reconnect()
+        return True
+
+    def _handle_host_message(self, raw):
+        """Process one host control/state message (from Direct RUDP or TCP).
+
+        Returns False if the session terminated (kick / host left).
+        """
+        pong = P.parse_pong(raw)
+        if pong is not None:
+            if self.net_telemetry.accept_pong(pong) and self.wire is not None:
+                self.wire.pace_sample(self.net_telemetry._last_rtt_sample)
+            return True
+        body = P.parse_match_chat(raw)
+        if body is not None:
+            self._push_chat(P.match_chat_author(raw)
+                            or P.default_name(self.sess.local_id),
+                            body)
+            return True
+        reason = P.parse_kick(raw)
+        if reason is not None:
+            self._end_session_remotely(reason or "the host removed you")
+            return False
+        gone = P.parse_host_left(raw)
+        if gone is not None:
+            self._end_session_remotely(gone or "host ended the session")
+            return False
+        if P.parse_assign(raw) is not None:
+            self._apply_assign_message(raw, start_udp=True)
+            return True
+        cands = P.parse_udp_candidates(raw)
+        if cands is not None:
+            self._udp_candidates = udp_punch.merge_candidates(
+                cands, self._udp_candidates)
+            if not self._udp_active:
+                self._udp_punch_until = max(
+                    self._udp_punch_until, time.monotonic() + 10.0)
+                self._send_udp_probe()
+            return True
+        msg = P.parse_snapshot(raw)
+        if msg is not None:
+            self.sess._accept_snapshot(P.make_snapshot(*msg))
+            self.net_telemetry.note_snapshot(msg[0])
+            tick = msg[0]
+            is_newer = (
+                self._latest_snap_tick is None
+                or tick == self._latest_snap_tick
+                or self.sess._seq_after(tick, self._latest_snap_tick)
+            )
+            if is_newer:
+                self._latest_snap_tick = tick
+                self._latest_snap_at = time.monotonic()
+                self._reconcile_local(msg[1])
+        elif P.parse_events(raw) is not None:
+            self.sess._accept_events(raw)
+        state = P.parse_match_state(raw)
+        if state is not None:
+            if "session_phase" in state:
+                self._apply_room_state(state)
+            else:
+                state["session_phase"] = self._match_state.get(
+                    "session_phase", "lobby")
+                if "roster" not in state and "roster" in self._match_state:
+                    state["roster"] = self._match_state["roster"]
+            self._sync_dead(state)
+            self._sync_respawn(state)
+            self._match_state.update(state)
+            # A host map/mode switch arrives on ordinary state packets too:
+            # adopt the published map (view + predictor) before snapshots
+            # of the new arena start landing on the old view.
+            self._adopt_host_map(state.get("map_name"))
+            if state.get("mode") in AR.MODES:
+                self.mode_name = state["mode"]
+            df_in = state.get("defusal")
+            if isinstance(df_in, dict):
+                ap = int(df_in.get("act_p", -1))
+                ak = df_in.get("act_k", "")
+                au = float(df_in.get("act_u", 0.0))
+                now_m = time.monotonic()
+                if ap >= 0 and ak in ("plant", "defuse"):
+                    has_k = ap in (df_in.get("kit") or ())
+                    dur_s = ((DF.PLANT_TICKS if ak == "plant"
+                              else (DF.DEFUSE_KIT_TICKS if has_k else DF.DEFUSE_TICKS))
+                             / float(TICK_RATE))
+                    cur = self._df_act_client
+                    if cur is None or cur["pid"] != ap or cur["kind"] != ak:
+                        self._df_act_client = {
+                            "pid": ap, "kind": ak, "has_kit": has_k,
+                            "u": au, "dur": dur_s, "started_at": now_m,
+                        }
+                    else:
+                        cur["dur"] = dur_s
+                        cur["has_kit"] = has_k
+                        diff = au - cur["u"]
+                        if diff > 0.04 or abs(diff) > 0.18:
+                            cur["u"] = max(0.0, min(0.995, cur["u"] + diff * 0.45))
+                elif self._df_act_client is not None:
+                    if now_m - self._df_act_client.get("started_at", 0.0) > 0.60:
+                        self._df_act_client = None
+        return True
+
+    def _drop_bootstrap_tcp_if_udp_live(self):
+        """Keep playing on 100% pure Direct UDP if the bootstrap TCP socket drops."""
+        if (self._udp_active and self.udp_sock is not None
+                and (time.monotonic() - self._udp_last_rx) < HOST_SILENCE_TIMEOUT):
+            sock, self.sock = self.sock, None
+            self.wire = None
+            self._udp_only_client = True
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+            return True
+        return False
+
     def _update_client(self, keys, mouse, dt):
         """Receive host state, submit gated input, and render-predict locally."""
         sock = self.sock
-        if sock is None:
+        if sock is None and not self._udp_only_client:
             return
         self._pump_udp_client()
+        # Drain Reliable-UDP control/state messages delivered over Direct P2P UDP.
+        rudp_msgs = []
+        with self._client_rudp_lock:
+            while self._client_rudp_inbox:
+                rudp_msgs.append(self._client_rudp_inbox.popleft())
+        for raw in rudp_msgs:
+            if not self._handle_host_message(raw):
+                return
         # Watchdog: the host owns the match, so total silence means the
-        # session is over even if the socket never reports it. A host that
-        # loses power or its uplink never sends a FIN or an RST, so without
-        # this the client waits in a frozen arena indefinitely.
+        # session is over even if the socket never reports it.
         if self._last_recv is not None and time.monotonic() - self._last_recv \
                 > HOST_SILENCE_TIMEOUT:
             self._end_session_remotely(
                 "Host stopped responding", reconnect=True)
             return
-        try:
-            chunk = sock.recv(65536)
-        except BlockingIOError:
-            chunk = None
-        except OSError:
-            # A reset, not a quiet frame. ConnectionResetError (and its
-            # ECANCELED / ECONNABORTED cousins) means the connection is
-            # GONE: the peer's stack threw away everything in flight,
-            # including the announcement it may have just sent. Lumping
-            # this in with BlockingIOError -- "nothing to read, carry on" --
-            # left the client sitting in a dead match forever, which is
-            # precisely the failure the host-left packet exists to prevent.
-            self._end_session_remotely(
-                "Connection interrupted", reconnect=True)
-            return
-        if chunk == b"":
-            # The socket closed without saying why. This is the fallback for
-            # an older host that does not send the host-left packet; assume
-            # the session is gone rather than sitting in it.
-            self._end_session_remotely(
-                "Connection closed unexpectedly", reconnect=True)
-            return
+        chunk = None
+        if sock is not None:
+            try:
+                chunk = sock.recv(65536)
+            except BlockingIOError:
+                chunk = None
+            except OSError:
+                if not self._drop_bootstrap_tcp_if_udp_live():
+                    self._end_session_remotely(
+                        "Connection interrupted", reconnect=True)
+                    return
+                chunk = None
+            if chunk == b"":
+                if not self._drop_bootstrap_tcp_if_udp_live():
+                    self._end_session_remotely(
+                        "Connection closed unexpectedly", reconnect=True)
+                    return
+                chunk = None
         if chunk:
             self._last_recv = time.monotonic()
             self.buf += chunk
@@ -2421,124 +4186,81 @@ class MatchScreen(object):
                 raw = P.decode(line)
                 if not isinstance(raw, dict):
                     continue
-                pong = P.parse_pong(raw)
-                if pong is not None:
-                    if self.net_telemetry.accept_pong(pong):
-                        self.wire.pace_sample(
-                            self.net_telemetry._last_rtt_sample)
-                    continue
-                # A chat line from the host's relay. Read before the gameplay
-                # dispatch because it shares the socket with snapshots, and
-                # the author is the HOST's attribution, never anything the
-                # payload claimed about itself.
-                body = P.parse_match_chat(raw)
-                if body is not None:
-                    self._push_chat(P.match_chat_author(raw)
-                                    or P.default_name(self.sess.local_id),
-                                    body)
-                    continue
-                # The host telling us the session is over, or removing us.
-                # Both are things a human did, and both must arrive while the
-                # socket is still open -- a client that only sees the socket
-                # close reports its own wifi dropping.
-                reason = P.parse_kick(raw)
-                if reason is not None:
-                    self._end_session_remotely(reason or "the host removed you")
+                if not self._handle_host_message(raw):
                     return
-                # The host telling us the session is over. It owns the
-                # match, so this is terminal: we leave immediately rather
-                # than waiting for the socket to close behind it.
-                gone = P.parse_host_left(raw)
-                if gone is not None:
-                    self._end_session_remotely(gone or "host ended the session")
-                    return
-                # The host tells us our slot on connect. Until then we
-                # cannot know which entity is ours.
-                assigned = P.parse_assign(raw)
-                if assigned is not None:
-                    self.sess.local_id = assigned
-                    self._resume_token = P.assign_resume_token(raw)
-                    self._reconnect_restored = P.assign_resumed(raw)
-                    self._start_client_udp(P.assign_udp_token(raw))
-                    # Adopt the host's map: the client picks its own on the
-                    # entry panel, and rendering the wrong geometry would put
-                    # every player on the wrong tiles.
-                    host_map = P.assign_map(raw)
-                    if host_map in AR.ARENAS and host_map != self.map_name:
-                        self.map_name = host_map
-                        self.view = make_view(host_map)
-                        # The predictor holds a wall list from when it was
-                        # built. Adopting the host's map replaces the walls,
-                        # so a stale predictor would predict movement through
-                        # the old geometry and correct hard every frame.
-                        self._pred = AR.Predictor(self.view.walls,
-                                                  PLAYER_SPEED, SPRINT_SPEED)
-                    # The host owns the mode too, or a client that picked TDM
-                    # would be told FFA and render the wrong scoreboard.
-                    host_mode = P.assign_mode(raw)
-                    if host_mode in AR.MODES:
-                        self.mode_name = host_mode
-                    if self.view is not None:
-                        self.view._local_id = assigned
-                    self._finish_reconnect()
-                    continue
-                msg = P.parse_snapshot(raw)
-                if msg is not None:
-                    self.sess._accept_snapshot(P.make_snapshot(*msg))
-                    self.net_telemetry.note_snapshot(msg[0])
-                    self._latest_snap_tick = msg[0]
-                    self._latest_snap_at = time.monotonic()
-                    # Lobby snapshots seed positions but do not start play; the
-                    # only authority for that transition is the host's room
-                    # state, followed by the frozen countdown.
-                    self._reconcile_local(msg[1])
-                elif P.parse_events(raw) is not None:
-                    self.sess._accept_events(raw)
-                state = P.parse_match_state(raw)
-                if state is not None:
-                    # Scores, clock, teams, pickup timers AND the lobby phase
-                    # are host-owned. Keep room phase/roster when a regular
-                    # 2Hz round-state update omits those lobby-only fields.
-                    if "session_phase" in state:
-                        self._apply_room_state(state)
-                    else:
-                        state["session_phase"] = self._match_state.get(
-                            "session_phase", "lobby")
-                        if "roster" not in state and "roster" in self._match_state:
-                            state["roster"] = self._match_state["roster"]
-                    self._sync_dead(state)
-                    self._sync_respawn(state)
-                    self._match_state.update(state)
 
         # Measure client-observed round-trip time without tying diagnostics to
         # simulation ticks. This runs in the frozen lobby too, which makes the
         # connection indicator useful before the match starts.
         ping_now = time.monotonic()
-        # On the TCP fallback the ping also drives upstream pacing, so it
-        # has to notice a backlog within a second, not several.
-        self.net_telemetry.PING_INTERVAL = 2.0 if self._udp_active else 0.5
+        # Keep 2 Hz pings on both UDP and TCP: doubles as a zero-stall lobby
+        # keepalive on UDP and drives fast upstream TCP pacing on fallback.
+        self.net_telemetry.PING_INTERVAL = 0.5
         if self.net_telemetry.ping_due(ping_now):
             nonce = self.net_telemetry.begin_ping(ping_now)
-            self.wire._send(P.make_ping(nonce))
+            sent_udp_ping = False
+            use_udp_ping = (
+                self._udp_active
+                and self.udp_sock is not None
+                and self._udp_peer_addr is not None
+                and self._udp_token
+            )
+            if use_udp_ping:
+                ping_pkt = P.make_ping(nonce)
+                ping_pkt["u"] = self._udp_token
+                encoded = UDP.encode_datagram(ping_pkt)
+                if encoded is not None:
+                    try:
+                        (self._client_relay_shim or self.udp_sock).sendto(
+                            encoded, self._udp_peer_addr)
+                        sent_udp_ping = True
+                    except OSError:
+                        sent_udp_ping = False
+                if not sent_udp_ping and not self._udp_only_client:
+                    self._request_udp_fallback()
+            if not sent_udp_ping and self.wire is not None:
+                self.wire._send(P.make_ping(nonce))
 
-        # Smooth client clock. Snapshots land in 3-tick steps (20 Hz), so
-        # sampling at the newest snapshot tick made the interpolated world
-        # hold between packets and lurch on each one - 20 Hz motion, which
-        # reads exactly like low FPS on the joining machine. Advance a local
-        # tick at 60 Hz instead and keep it near the newest snapshot tick:
-        # the render time is (clock - interp_delay), so the world is drawn a
-        # fixed 100 ms in the past but MOVES every frame.
+        # Jitter-adaptive interpolation delay (bounded inside MAX_REWIND_TICKS):
+        # 60 Hz direct P2P UDP snapshots sit at 17 ms (~1 tick) on clean links,
+        # expanding smoothly only if real network jitter appears; 20 Hz TCP
+        # fallback stays at 100..195 ms.
+        jitter_s = (self.net_telemetry._jitter or 0.0) / 1000.0
+        if self._udp_active:
+            base_delay = 0.017
+            target_delay = max(base_delay, min(0.110, base_delay + jitter_s * 1.4))
+            slew_rate = 0.35
+        else:
+            base_delay = 0.100
+            target_delay = max(base_delay, min(0.195, base_delay + jitter_s * 1.35))
+            slew_rate = 0.12
+        cur_delay = self.sess._buf.interp_delay
+        slew = min(abs(target_delay - cur_delay), max(0.0, dt) * slew_rate)
+        if target_delay > cur_delay:
+            self.sess._buf.interp_delay = cur_delay + slew
+        elif target_delay < cur_delay:
+            self.sess._buf.interp_delay = cur_delay - slew
+
+        # Continuous zero-sawtooth client clock: project estimated host tick
+        # forward from the latest snapshot's wire arrival timestamp so the PLL
+        # never oscillates against stepped packet cadence.
         if self._latest_snap_tick is not None:
             latest = float(self._latest_snap_tick)
+            now_clk = time.monotonic()
+            rx_at = self._latest_snap_rx or self._latest_snap_at or now_clk
+            est_host = latest + max(0.0, min(0.25, now_clk - rx_at)) * TICK_RATE
             if self._client_tick <= 0:
-                self._client_tick = latest
+                self._client_tick = est_host
             else:
                 self._client_tick += dt * TICK_RATE
-            margin = getattr(self.sess._buf, "interp_delay", 0.1) * TICK_RATE
-            # Snap only on a real clock divergence (a stall, alt-tab, a
-            # hitch); a few ticks of lead/lag advance smoothly.
-            if abs(self._client_tick - latest) > margin:
-                self._client_tick = latest
+                err = est_host - self._client_tick
+                snap_limit = max(8.0, self.sess._buf.interp_delay * TICK_RATE * 1.8)
+                if abs(err) > snap_limit:
+                    self._client_tick = est_host
+                elif abs(err) > 0.60:
+                    self._client_tick += max(-0.25, min(0.25, err * 0.08))
+                elif abs(err) > 0.18:
+                    self._client_tick += err * 0.03
             self.sess.tick = self._client_tick
         world = self.sess.sample_world() or {}
         local_id = self.sess.local_id
@@ -2551,19 +4273,41 @@ class MatchScreen(object):
             # Send input only once we know where we are. Guessing an origin
             # before the first snapshot is how players end up stuck inside
             # geometry on join.
-            frozen = self.session_phase() != "playing" or self._composing
-            ax, ay = ((0, 0) if self.paused or frozen else local_axes(keys))
-            firing = bool(mouse[2]) and not self.paused and not frozen
+            frozen = self.input_frozen() or self._composing
+            still = self.paused or frozen or self._buy_open
+            d3 = self._direct_3d()
+            ax, ay = ((0, 0) if still else local_axes(keys))
+            firing = bool(mouse[2]) and not still
             sprinting = bool(keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT]) \
-                and not self.paused and not frozen
-            reloading = bool(keys[pygame.K_r]) and not frozen
+                and not still
+            reloading = bool(keys[pygame.K_r]) and not still
             # Aim from the PREDICTED position, not the interpolated one. This
             # is the difference between the crosshair matching the cursor and
             # trailing it by 100 ms plus a round trip.
             origin = ((self._pred.x, self._pred.y)
                       if (self._pred is not None and self._pred.seeded)
                       else (me[2], me[3]))
-            angle = self.view.aim_angle(mouse, origin)
+            ads_on = bool(d3 and self.view.is_ads() and not still)
+            pred_sprint = sprinting and not ads_on and (ay < 0 if (d3 and not still) else True)
+            if d3:
+                if firing:
+                    # Host moves before calling _shoot(); converge from post-move origin.
+                    shot_origin = origin
+                    if self._pred is not None and self._pred.seeded and (ax or ay):
+                        shot_spd = self._pred._speed_for(
+                            pred_sprint, AR.weapon_stats(me[7])["move_mul"], ads_on, True)
+                        shot_origin = AR.step_move(
+                            origin[0], origin[1], ax, ay, shot_spd,
+                            self._pred.walls, angle=self.view.look_sim_angle(),
+                            local_move=True)
+                    angle, aim_p = self.view.converged_aim(
+                        shot_origin, world=world, local_id=local_id)
+                else:
+                    angle = self.view.look_sim_angle()
+                    aim_p = self.view.effective_pitch()
+            else:
+                angle = self.view.aim_angle(mouse, origin)
+                aim_p = None
             buttons = 0
             if firing:
                 buttons |= P.F_FIRING
@@ -2571,6 +4315,12 @@ class MatchScreen(object):
                 buttons |= P.F_SPRINTING
             if reloading:
                 buttons |= P.F_RELOAD
+            if not still and keys[pygame.K_e]:
+                buttons |= P.F_INTERACT
+            if d3:
+                buttons |= P.F_LOCAL_MOVE
+                if ads_on:
+                    buttons |= P.F_ADS
             # Match the host's short rewind window to the world time this
             # client actually renders (the same delayed clock used by the
             # snapshot interpolator). The host still decides the allowed age.
@@ -2580,6 +4330,8 @@ class MatchScreen(object):
                      "mx": ax, "my": ay, "a": angle,
                      "b": buttons,
                      "rt": int(round(render_tick)) & 0xFFFFFFFF}
+            if aim_p is not None:
+                msg_in["p"] = round(aim_p, 2)
             if self._latest_snap_tick is not None:
                 # Newest snapshot tick plus how long we have held it: the
                 # host turns this into a true round trip for TCP pacing.
@@ -2590,48 +4342,74 @@ class MatchScreen(object):
                 msg_in["w"] = self._want_weapon
             if not frozen and self._want_cycle:
                 msg_in["c"] = 1
+            if not frozen and self._want_drop:
+                msg_in["dr"] = 1
+            if not frozen and self._want_pickup:
+                msg_in["pu"] = 1
+            if not frozen and getattr(self, "_want_throw", 0):
+                msg_in["th"] = self._want_throw
             if self._udp_active and self.udp_sock is not None:
+                # Keep one-shot weapon/drop/pickup right on the direct UDP input
+                # for 1-way 5-10 ms execution, AND mirror via Direct RUDP so
+                # packet loss still guarantees delivery with zero TCP traffic.
                 datagram = dict(msg_in)
-                datagram.pop("w", None)
-                datagram.pop("c", None)
                 datagram["u"] = self._udp_token
                 encoded = UDP.encode_datagram(datagram)
                 sent_udp = False
                 if encoded is not None:
                     try:
-                        self.udp_sock.sendto(encoded, self._udp_peer_addr)
+                        (self._client_relay_shim or self.udp_sock).sendto(
+                            encoded, self._udp_peer_addr)
                         sent_udp = True
                     except OSError:
                         sent_udp = False
-                if not sent_udp:
+                if not sent_udp and not self._udp_only_client:
                     self._request_udp_fallback()
-                    self.wire._send(msg_in)
-                else:
+                    if self.wire is not None:
+                        self.wire._send(msg_in)
+                elif sent_udp:
                     action = P.make_action(
-                        self.seq, weapon=self._want_weapon,
-                        cycle=self._want_cycle)
+                        self.seq,
+                        weapon=(None if frozen else self._want_weapon),
+                        cycle=(not frozen and self._want_cycle),
+                        drop=(not frozen and self._want_drop),
+                        pickup=(not frozen and self._want_pickup),
+                        throw=(0 if frozen else self._want_throw))
                     if action is not None:
-                        self.wire._send(action)
-            else:
+                        self._send_reliable(action)
+            elif self.wire is not None:
                 self.wire._send(msg_in)
             self.net_telemetry.note_input()
             # Predict the same movement locally, immediately. The host will
             # arrive here in RTT/2; the player should not have to wait.
             if self._pred is not None:
-                self._pred.push(self.seq, ax, ay, angle, sprinting,
-                                AR.weapon_stats(me[7])["move_mul"])
+                pred_sprint = sprinting and not ads_on and (ay < 0 if d3 else True)
+                self._pred.push(self.seq, ax, ay, angle, pred_sprint,
+                                AR.weapon_stats(me[7])["move_mul"],
+                                local_move=d3, ads=ads_on)
             self.seq = (self.seq + 1) & 0xFFFFFFFF
             self._want_weapon = None
             self._want_cycle = False
+            self._want_drop = False
+            self._want_pickup = False
+            self._want_throw = 0
             # Local shot feel comes from the host's own F_FIRING flag, so the
             # camera kicks exactly when the host actually pulled the trigger
             # and not on a local guess.
             was_firing = self._local_firing_prev
             self._local_firing_prev = bool(me[8] & P.F_FIRING)
             if self._local_firing_prev and not was_firing:
-                dist, hit = self._local_trace(me, world, local_id)
-                self.view.on_local_shot(origin[0], origin[1], me[4], dist, hit,
-                                        me[7])
+                if d3:
+                    tr_a, tr_p = self.view.converged_aim(
+                        origin, world=world, local_id=local_id)
+                    dist, hit, end3 = self._local_trace_3d(
+                        origin, tr_a, tr_p, world, local_id, me[7])
+                    self.view.on_local_shot(origin[0], origin[1], tr_a, dist,
+                                            hit, me[7], end3=end3)
+                else:
+                    dist, hit = self._local_trace(me, world, local_id)
+                    self.view.on_local_shot(origin[0], origin[1], me[4], dist,
+                                            hit, me[7])
 
         # Authoritative events: hit markers, damage numbers, kill feed.
         self._play_events()
@@ -2650,15 +4428,26 @@ class MatchScreen(object):
             is_f = bool(ent[8] & P.F_FIRING)
             self._remote_firing_prev[pid] = is_f
             if is_f and not was_f:
-                dist, hit = self._local_trace(ent, world, pid)
-                self.view.on_remote_shot(pid, ent[2], ent[3], ent[4], dist, hit)
+                ev_t = (getattr(self, "_remote_shot_ev_seen", None) or {}).get(pid)
+                if d3 and ev_t is not None and (time.monotonic() - ev_t) < 0.50:
+                    continue
+                if d3:
+                    dist, _hit, end3 = self._local_trace_3d(
+                        (ent[2], ent[3]), ent[4], 0.0, world, pid, ent[7])
+                    self.view.on_remote_shot(
+                        pid, ent[2], ent[3], ent[4], dist, False,
+                        end3=end3, weapon=ent[7])
+                else:
+                    dist, hit = self._local_trace(ent, world, pid)
+                    self.view.on_remote_shot(pid, ent[2], ent[3], ent[4], dist, hit)
 
         # Advance the local cosmetic timers (tracer, hit-confirm flash and
         # floating "HIT" markers). The host does this in _update_host; the
         # client never did, so its own hit markers never faded and hung in
         # the world.
         self.view.update_feel()
-        self.wire.flush()
+        if self.wire is not None:
+            self.wire.flush()
         self.mode = "playing"
         if self._peer_addr:
             self.status = "connected to %s:%d" % self._peer_addr
@@ -2676,6 +4465,11 @@ class MatchScreen(object):
         if phase == "lobby":
             self._intro_left = 0.0
             self._intro_armed = False
+        elif phase == "warmup":
+            self._intro_left = 0.0
+            self._intro_armed = False
+            if previous != "warmup":
+                self._lobby_overlay = False
         elif phase == "countdown":
             remaining = state.get("countdown", INTRO_SECONDS)
             if previous != "countdown":
@@ -2719,21 +4513,94 @@ class MatchScreen(object):
         if not events:
             return
         local_id = self.sess.local_id
+        # Pre-scan EV_HEADSHOT before EV_KILL (arena.py emits EV_KILL first).
+        headshot_victims = {ev[2] for ev in events if ev[0] == P.EV_HEADSHOT}
+        world_snap = None
+        if self.sim is None and self.sess is not None:
+            world_snap = self.sess.sample_world() or {}
+
+        def _actor_info(pid):
+            if self.sim is not None:
+                st = self.sim.players.get(pid)
+                if st is not None:
+                    return (st["x"], st["y"]), st.get("weapon")
+                return None, None
+            ent = (world_snap or {}).get(pid)
+            if ent is not None:
+                return (ent[2], ent[3]), (ent[7] if len(ent) > 7 else None)
+            return None, None
+
+        # Process exact 3D bullet impacts (EV_WOUND) first so lethal hits seed
+        # exact bone holes and ragdoll impulses before EV_KILL runs.
+        wound_victims = set()
+        if hasattr(self.view, "on_player_wound_3d"):
+            for (kind, a, b, c, d, e) in events:
+                if kind == P.EV_WOUND:
+                    wound_victims.add(b)
+                    y_m, zone, wpn = P.unpack_wound(c)
+                    src_pos, _ = _actor_info(a)
+                    self.view.on_player_wound_3d(
+                        b, (d, e), y_m, zone=zone, weapon=wpn,
+                        shooter_pos=src_pos)
+
         for (kind, a, b, c, d, e) in events:
             if kind == P.EV_HIT:
+                if b not in wound_victims and hasattr(self.view, "on_player_hit_3d"):
+                    src_pos, _ = _actor_info(a)
+                    self.view.on_player_hit_3d(
+                        b, (d, e), shooter_pos=src_pos,
+                        is_headshot=(b in headshot_victims))
                 # Damage numbers are for the victim; the shooter already gets
                 # the hit marker. Showing both to both players is noise.
                 if b == local_id:
                     self.view.spawn_damage_number(d, e, int(c))
+                    if hasattr(self.view, "on_damage_from"):
+                        src_pos = None
+                        if self.sim is not None:
+                            att = self.sim.players.get(a)
+                            if att is not None:
+                                src_pos = (att["x"], att["y"])
+                        else:
+                            w = self.sess.sample_world() or {}
+                            att = w.get(a)
+                            if att is not None:
+                                src_pos = (att[2], att[3])
+                        self.view.on_damage_from(src_pos)
+                    taken = getattr(self, "_dmg_taken_life", None)
+                    if taken is None:
+                        taken = self._dmg_taken_life = {}
+                    taken[a] = taken.get(a, 0) + int(c)
                 elif a == local_id:
                     self.view.confirm_hit(d, e)
+                    dealt = getattr(self, "_dmg_dealt_life", None)
+                    if dealt is None:
+                        dealt = self._dmg_dealt_life = {}
+                    dealt[b] = dealt.get(b, 0) + int(c)
+            elif kind == P.EV_HEADSHOT:
+                if a == local_id and hasattr(self.view, "confirm_headshot"):
+                    self.view.confirm_headshot(d, e)
             elif kind == P.EV_KILL:
-                self._killfeed.append([0, a, b, int(c)])
+                is_hs = (b in headshot_victims)
+                self._killfeed.append([0, a, b, int(c), is_hs])
+                if hasattr(self.view, "on_player_kill_3d"):
+                    k_pos, k_wpn = _actor_info(a)
+                    self.view.on_player_kill_3d(
+                        victim_id=b, killer_id=a, killer_pos=k_pos,
+                        killer_weapon=k_wpn,
+                        is_headshot=is_hs,
+                        victim_pos=(d, e))
                 # Death and kill get their own sounds, and they are different
                 # sounds on purpose: hearing the same cue for "I got them" and
                 # "I am dead" teaches a player nothing about which one happened.
                 if b == local_id:
                     self._last_killer = None if a == b else a
+                    dealt_m = getattr(self, "_dmg_dealt_life", {})
+                    self._death_recap = (
+                        a, int(c), is_hs,
+                        int(dealt_m.get(a, 0)) if a != b else 0,
+                    )
+                    self._dmg_dealt_life = {}
+                    self._dmg_taken_life = {}
                     # Start the countdown NOW rather than waiting for the next
                     # rules packet. Those arrive at 2 Hz, so waiting for one
                     # would leave up to half a second of a dead player with no
@@ -2745,14 +4612,185 @@ class MatchScreen(object):
                     self.view.on_local_death()
                 elif a == local_id:
                     self.view.on_local_kill()
+                    self._kill_confirm = (
+                        self.name_of(b), AR.weapon_stats(int(c))["name"],
+                        is_hs, _now_ms(), 1750,
+                    )
             elif kind == P.EV_PICKUP:
-                self.view.on_pickup(d, e, int(c))
+                self.view.on_pickup(d, e, int(b))
+                if a == local_id:
+                    code = int(c)
+                    wname = AR.weapon_stats(b)["name"]
+                    key_num = {P.WPN_OS12: 2, P.WPN_K9: 3, P.WPN_SHOTGUN: 4}.get(b)
+                    if code == AR.PK_STOWED and key_num:
+                        self._say("%s STOWED [%d]" % (wname, key_num), 1.6)
+                    elif code == AR.PK_REFILL:
+                        self._say("+%s AMMO" % wname, 1.4)
+                    elif code == AR.PK_LOOT_DROP:
+                        self._say("LOOTED %s" % wname, 1.6)
+                    elif code == AR.PK_HEALTH:
+                        self._say("+40 HP", 1.2)
+                    elif code == AR.PK_ARMOUR:
+                        self._say("+60 ARMOUR", 1.2)
+                    elif code == AR.PK_DROPPED:
+                        self._say("DROPPED %s" % wname, 1.4)
+                    elif code == AR.PK_SWAPPED:
+                        self._say("PICKED UP %s" % wname, 1.6)
+            elif kind == P.EV_STREAK:
+                if a == local_id:
+                    from ui import mp_hud as _mphud
+                    if int(c) == 1:
+                        _mphud.play_combat_audio("shutdown")
+                        self._callout = (
+                            "KRAPNET // PRIORITY TARGET",
+                            "SHUTDOWN",
+                            "ENDED x%d KILL STREAK" % int(b),
+                            (238, 108, 88), _now_ms(), 2400,
+                        )
+                    else:
+                        lbl = {3: "KILLING SPREE", 5: "RAMPAGE",
+                               7: "UNSTOPPABLE"}.get(int(b), "STREAK")
+                        _mphud.play_combat_audio("streak")
+                        self._callout = (
+                            "KRAPNET // MOMENTUM",
+                            "%s  x%d" % (lbl, int(b)),
+                            "UNBROKEN ELIMINATIONS",
+                            (255, 176, 64), _now_ms(), 2400,
+                        )
+            elif kind == P.EV_ASSIST:
+                if a == local_id:
+                    self._say("+ASSIST  ·  %s" % self.name_of(b).upper(), 1.6)
+            elif kind == P.EV_SHOT:
+                if self.sim is None and a != local_id and self._direct_3d():
+                    wpn, y_m, hit_p = P.unpack_shot(b)
+                    pitch = P.unpack_pitch(c)
+                    end3 = (d * AR.K_3D, y_m, -e * AR.K_3D)
+                    ent_snap = (world_snap or {}).get(a)
+                    if ent_snap is not None:
+                        sx, sy, sang = ent_snap[2], ent_snap[3], ent_snap[4]
+                    else:
+                        src_pos, _ = _actor_info(a)
+                        sx, sy = src_pos if src_pos is not None else (d, e)
+                        sang = 0.0
+                    dist = ((d - sx) ** 2 + (e - sy) ** 2) ** 0.5
+                    if hasattr(self, "_remote_shot_ev_seen"):
+                        self._remote_shot_ev_seen[a] = time.monotonic()
+                    if hasattr(self.view, "set_remote_pitch"):
+                        self.view.set_remote_pitch(a, pitch)
+                    self.view.on_remote_shot(
+                        a, sx, sy, sang, dist, hit_p, end3=end3, weapon=wpn)
             elif kind == P.EV_EMPTY:
                 # Only for the person who pulled the trigger. Playing it for
                 # everyone would fill the arena with clicks from dry players
                 # across the map.
                 if a == local_id:
                     self.view.on_empty_click()
+            elif kind == P.EV_BOMB:
+                from core.config import audio as _aud
+                code = int(b)
+                if code == DF.BEV_PLANT_START:
+                    if self.sim is None:
+                        self._df_act_client = {
+                            "pid": int(a), "kind": "plant", "has_kit": False,
+                            "u": 0.0, "dur": DF.PLANT_TICKS / float(TICK_RATE),
+                            "started_at": time.monotonic(),
+                        }
+                elif code == DF.BEV_DEFUSE_START:
+                    if self.sim is None:
+                        hk = bool(int(c))
+                        self._df_act_client = {
+                            "pid": int(a), "kind": "defuse", "has_kit": hk,
+                            "u": 0.0,
+                            "dur": ((DF.DEFUSE_KIT_TICKS if hk else DF.DEFUSE_TICKS)
+                                    / float(TICK_RATE)),
+                            "started_at": time.monotonic(),
+                        }
+                elif code == DF.BEV_ACTION_CANCEL:
+                    if self.sim is None and self._df_act_client is not None:
+                        if self._df_act_client["pid"] == int(a):
+                            self._df_act_client = None
+                elif code == DF.BEV_KEYPAD:
+                    from ui import mp_hud as _mphud
+                    _mphud.play_combat_audio("bomb_keypad")
+                elif code == DF.BEV_BEEP:
+                    from ui import mp_hud as _mphud
+                    _mphud.play_combat_audio("bomb_beep", pos=(d, e),
+                                             listener=self.view._listener)
+                elif code == DF.BEV_PLANTED:
+                    self._df_act_client = None
+                    from ui import mp_hud as _mphud
+                    _mphud.play_combat_audio("bomb_plant")
+                    self._callout = (
+                        "SZ-84 CHARGE ARMED",
+                        "BOMB PLANTED",
+                        "40 SECOND FUSE ACTIVE",
+                        (238, 108, 88), _now_ms(), 2800,
+                    )
+                elif code == DF.BEV_DEFUSED:
+                    self._df_act_client = None
+                    from ui import mp_hud as _mphud
+                    _mphud.play_combat_audio("bomb_defuse")
+                    self._callout = (
+                        "SECTOR SECURED",
+                        "CHARGE DEFUSED",
+                        "SZ-84 DISARMED",
+                        (155, 194, 134), _now_ms(), 2600,
+                    )
+                elif code == DF.BEV_EXPLODED:
+                    self._df_act_client = None
+                    self._say("SZ-84 DETONATED", 2.8)
+                    _aud.play("explosion", volume=0.95)
+                    _aud.play_3d("explosion", (d, e), self.view._listener,
+                                 max_dist=2600.0, base_volume=0.72)
+                    if hasattr(self.view, "on_bomb_exploded"):
+                        self.view.on_bomb_exploded((d, e))
+                    if self.sim is not None:
+                        self._publish_room_state(force=True)
+                elif code == DF.BEV_DROPPED:
+                    self._df_act_client = None
+                    self._say("BOMB DROPPED", 2.0)
+                elif code == DF.BEV_PICKUP:
+                    if a == local_id:
+                        self._say("CARRYING SZ-84 CHARGE", 2.0)
+                    _aud.play("pickup", volume=0.45)
+                elif code in (DF.BEV_ROUND_WIN, DF.BEV_ROUND_DRAW):
+                    self._df_act_client = None
+                elif code == DF.BEV_HALFTIME:
+                    self._df_act_client = None
+                    self._callout = (
+                        "OPERATION INTERMISSION",
+                        "HALFTIME  ·  SIDES SWAPPED",
+                        "PISTOL ROUND RESET",
+                        (255, 176, 64), _now_ms(), 3200,
+                    )
+                    self._buy_open = False
+                elif code == DF.BEV_BUY_OK and a == local_id:
+                    _aud.play("pickup", volume=0.42)
+            elif kind == P.EV_UTIL:
+                from ui import mp_hud as _mphud
+                ucode = int(b)
+                if ucode == AR.UEV_THROW:
+                    _mphud.play_combat_audio("util_throw")
+                elif ucode == AR.UEV_SMOKE_BLOOM:
+                    _mphud.play_combat_audio("smoke_bloom")
+                    if self.view is not None and hasattr(self.view, "on_util_burst"):
+                        self.view.on_util_burst(AR.UTIL_SMOKE, d, e)
+                elif ucode == AR.UEV_MOLOTOV_BURN:
+                    _mphud.play_combat_audio("molotov_burn")
+                    if self.view is not None and hasattr(self.view, "on_util_burst"):
+                        self.view.on_util_burst(AR.UTIL_MOLOTOV, d, e)
+                elif ucode == AR.UEV_FLASH_BURST:
+                    _mphud.play_combat_audio("flash_bang")
+                    if self.view is not None and hasattr(self.view, "on_util_burst"):
+                        self.view.on_util_burst(AR.UTIL_FLASH, d, e)
+                elif ucode == AR.UEV_FLASH_HIT:
+                    v_pid = (int(c) >> 8) & 0xFFFF
+                    v_str = int(c) & 0xFF
+                    if v_pid == local_id and self.view is not None:
+                        dur = 2.6 * (v_str / 100.0)
+                        self.view._flash_blind = max(getattr(self.view, "_flash_blind", 0.0), dur)
+                        if v_str >= 45:
+                            _mphud.play_combat_audio("tinnitus")
 
     def _down_ids(self):
         """Every slot that should currently have a body on the floor.
@@ -2934,7 +4972,7 @@ class MatchScreen(object):
         name = peer.name or (self.name_of(peer.player_id)
                              if peer.player_id is not None else "a player")
         try:
-            peer.wire._send(P.make_kick(reason))
+            peer.send_reliable(P.make_kick(reason))
         except Exception:
             # A dead socket is the peer's problem, not ours. The drop below is
             # still the correct outcome either way.
@@ -3002,13 +5040,12 @@ class MatchScreen(object):
             return False
         if author:
             msg["by"] = author
-        data = P.encode(msg)
         for other in list(self.peers):
             if other is peer or other.player_id is None:
                 continue
             try:
-                other.sock.sendall(data)
-            except OSError:
+                other.send_reliable(msg)
+            except Exception:
                 pass
         return True
 
@@ -3026,7 +5063,7 @@ class MatchScreen(object):
             if self.sess is not None:
                 self.sess.send_match_chat(text, author=self.play_name())
             return True
-        if self.wire is not None and self.sess is not None:
+        if (self.wire is not None or self._udp_active) and self.sess is not None:
             # Echo locally too. Waiting for the host's relay to come back
             # would make your own message feel dropped on a bad connection,
             # and the host attributes it to its own roster anyway.
@@ -3148,8 +5185,23 @@ class MatchScreen(object):
         targets = [(pid, e[2], e[3]) for pid, e in world.items()
                    if pid != local_id and e[6] != P.PS_DEAD]
         kind, _tid, dist = AR.hitscan(me[2], me[3], me[4],
-                                      self.view.walls, targets)
+                                      self.view.walls + AR.build_prop_rects(self.map_name, self.view.map_rows),
+                                      targets)
         return dist, kind == "player"
+
+    def _local_trace_3d(self, origin, angle, pitch, world, local_id, weapon):
+        """Cosmetic 3D client tracer endpoint matching host hitscan3d."""
+        targets = [(pid, e[2], e[3]) for pid, e in world.items()
+                   if pid != local_id and e[6] != P.PS_DEAD]
+        cover = AR.build_cover(self.view.map_rows)
+        windows = AR.build_windows(self.view.map_rows)
+        props = AR.prop_boxes_3d(self.map_name, self.view.map_rows)
+        rng = AR.weapon_stats(weapon)["range"]
+        kind, _tid, dist, _zone, end3 = AR.hitscan3d(
+            origin[0], origin[1], angle, pitch,
+            self.view.walls, cover, targets, range_px=rng,
+            windows=windows, props=props)
+        return dist, kind == "player", end3
 
 # ── panel input ──
 
@@ -3167,11 +5219,23 @@ class MatchScreen(object):
         if self.mode == "closed":
             return False
         if self.mode == "reconnecting":
-            if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            if (
+                (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE)
+                or (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1)
+            ):
                 self.leave_match()
                 self.status = "Rejoin cancelled"
             return True
         if self.mode in ("hosting", "playing"): 
+            if event.type == pygame.ACTIVEEVENT:
+                self._focus_lost = (getattr(event, "gain", 1) == 0)
+                self._sync_grab()
+            elif event.type == getattr(pygame, "WINDOWFOCUSLOST", -1):
+                self._focus_lost = True
+                self._sync_grab()
+            elif event.type == getattr(pygame, "WINDOWFOCUSGAINED", -1):
+                self._focus_lost = False
+                self._sync_grab()
             # Tab is hold-to-view, so it needs both edges and it needs to be
             # read before anything else can claim the key. It also has to work
             # while paused -- opening the menu with Esc and then wanting the
@@ -3179,9 +5243,11 @@ class MatchScreen(object):
             # get them would be a joke.
             if event.type == pygame.KEYDOWN and event.key == pygame.K_TAB:
                 self._scoreboard = True
+                self._sync_grab()
                 return True
             if event.type == pygame.KEYUP and event.key == pygame.K_TAB:
                 self._scoreboard = False
+                self._sync_grab()
                 return True
             if self.paused:
                 return self._pause_event(event, mouse_pos)
@@ -3190,10 +5256,55 @@ class MatchScreen(object):
             # not "open the match menu".
             if self._composing:
                 return self._chat_event(event)
+            # Bomb Defusal Buy Menu ([B]) modal input
+            if self._buy_open:
+                if event.type == pygame.KEYDOWN:
+                    if event.key in (pygame.K_ESCAPE, pygame.K_b):
+                        self._buy_open = False
+                        self._sync_grab()
+                        return True
+                    hk = {
+                        pygame.K_1: "1", pygame.K_2: "2", pygame.K_3: "3",
+                        pygame.K_4: "4", pygame.K_5: "5", pygame.K_6: "6",
+                        pygame.K_7: "7", pygame.K_8: "8", pygame.K_9: "9",
+                        pygame.K_F1: "F1", pygame.K_F2: "F2", pygame.K_F3: "F3",
+                        pygame.K_F4: "F4", pygame.K_F5: "F5", pygame.K_F6: "F6",
+                    }.get(event.key)
+                    if hk is not None:
+                        for item in DF.BUY_CATALOG:
+                            if item["hotkey"] == hk:
+                                self._request_buy(item["id"])
+                                break
+                    return True
+                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    for iid, rect in list(self._buy_rects.items()):
+                        if rect.collidepoint(mouse_pos):
+                            if iid == "_close":
+                                self._buy_open = False
+                                self._sync_grab()
+                            else:
+                                self._request_buy(iid)
+                            return True
+                    return True
+                return True
             # Esc opens the in-match menu. Without this Esc did nothing
             # during a live match, so there was no way out but the window.
             if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                 self.paused = True
+                self._sync_grab()
+                return True
+            # [L] toggles the Match Lobby overlay during live Warmup Skirmish
+            if (event.type == pygame.KEYDOWN and event.key == pygame.K_l
+                    and self.session_phase() == "warmup"):
+                self._lobby_overlay = not self._lobby_overlay
+                self._sync_grab()
+                return True
+            # [B] opens the Defusal Buy Menu during live/freeze play
+            if (event.type == pygame.KEYDOWN and event.key == pygame.K_b
+                    and not self.input_frozen()
+                    and self._is_defusal()):
+                self._buy_open = not self._buy_open
+                self._sync_grab()
                 return True
             # Enter opens the chat composer. Deliberately the only key that
             # opens it: a chat panel you can summon with any key is a chat
@@ -3202,6 +5313,7 @@ class MatchScreen(object):
                     pygame.K_RETURN, pygame.K_KP_ENTER):
                 if self._chat_allowed():
                     self.toggle_chat()
+                    self._sync_grab()
                 return True
             # The pre-game lobby owns every input except ESC and its explicit
             # host controls. In particular, clicking/holding fire or moving
@@ -3218,6 +5330,29 @@ class MatchScreen(object):
                             and copy_r.collidepoint(mouse_pos):
                         self._copy_room_code()
                         return True
+                    # Host lobby chips (drawn by multiplayer_style): mode
+                    # switch / map cycle rebuild the room in the lobby,
+                    # preserving every peer socket and seat.
+                    if self.mode == "hosting":
+                        for _key, _rect in self._lobby_rects.items():
+                            if not _rect.collidepoint(mouse_pos):
+                                continue
+                            if _key.startswith("mode_"):
+                                _mode = _key[5:]
+                                if _mode in AR.MODES and _mode != self.mode_name:
+                                    _avail = AR.maps_for_mode(_mode)
+                                    _map = self.map_name if self.map_name in _avail else (_avail[0] if _avail else self.map_name)
+                                    self._host_reconfigure_room(
+                                        _map, _mode, countdown=False)
+                                return True
+                            if _key == "map_cycle":
+                                _avail = AR.maps_for_mode(self.mode_name)
+                                if _avail:
+                                    _i = _avail.index(self.map_name) if self.map_name in _avail else -1
+                                    self._host_reconfigure_room(
+                                        _avail[(_i + 1) % len(_avail)],
+                                        self.mode_name, countdown=False)
+                                return True
                     # Team controls, in two passes. The MOVE chips and the
                     # AUTO-BALANCE chip are drawn INSIDE the column rects, so a
                     # single pass would let the enclosing "join this side"
@@ -3228,6 +5363,18 @@ class MatchScreen(object):
                             continue
                         if self.mode != "hosting":
                             continue
+                        if key == "bot_add":
+                            _mp_style.play_ui_sfx("menu_click", 0.34)
+                            self._host_set_bots(+1)
+                            return True
+                        if key == "bot_rem":
+                            _mp_style.play_ui_sfx("menu_click", 0.32)
+                            self._host_set_bots(-1)
+                            return True
+                        if key == "warmup":
+                            _mp_style.play_ui_sfx("menu_click", 0.38)
+                            self._host_toggle_warmup()
+                            return True
                         if key == "balance" and self.sim is not None:
                             self.sim.rebalance_teams()
                             self._publish_room_state(force=True)
@@ -3254,21 +5401,110 @@ class MatchScreen(object):
                                 pass
                             return True
                 return True
+            # Postmatch dossier owns the pointer while it is up: vote chips
+            # and host actions are consumed here so a click can never leak
+            # into fire/look input, and mouse-look is absorbed outright.
+            if self._postmatch_rects:
+                try:
+                    _pm_over = bool(self._round_result()[0])
+                except Exception:
+                    _pm_over = False
+                if _pm_over:
+                    if event.type == pygame.MOUSEMOTION:
+                        return True
+                    if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                        for _key, _rect in list(self._postmatch_rects.items()):
+                            if not _rect.collidepoint(mouse_pos):
+                                continue
+                            if _key.startswith("vote:"):
+                                self.request_map_vote(_key[5:])
+                                if self.mode != "hosting":
+                                    self._my_map_vote = _key[5:]
+                            elif _key == "rematch":
+                                self.request_lobby_cmd(P.LOBBY_CMD_REMATCH)
+                            elif _key == "deploy":
+                                self.request_lobby_cmd(P.LOBBY_CMD_DEPLOY)
+                            elif _key == "lobby":
+                                self.request_lobby_cmd(P.LOBBY_CMD_LOBBY)
+                            return True
+                        return True
             # Countdown phase is frozen too; keep only the escape hatch.
             if self.input_frozen():
                 return True
+            # Direct 3D controls: relative mouse-look, RMB ADS, V perspective toggle.
+            if self._direct_3d():
+                # Dead Defusal spectator camera cycling on LMB / RMB
+                if (self._is_defusal() and event.type == pygame.MOUSEBUTTONDOWN
+                        and event.button in (1, 3)):
+                    lid = self._local_slot()
+                    if lid in self._down_ids():
+                        self._spectate_idx += 1 if event.button == 1 else -1
+                        return True
+                if event.type == pygame.MOUSEMOTION:
+                    if not self._focus_lost:
+                        self.view.handle_mouse_rel(*event.rel)
+                    return True
+                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    if self._focus_lost:
+                        self._focus_lost = False
+                        self._sync_grab()
+                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 3:
+                    self._rmb_down = True
+                    self.view.set_aiming(True)
+                    return True
+                if event.type == pygame.MOUSEBUTTONUP and event.button == 3:
+                    self._rmb_down = False
+                    self.view.set_aiming(False)
+                    return True
+                if event.type == pygame.KEYDOWN and event.key == pygame.K_v:
+                    fp = self.view.toggle_fp()
+                    self._toast = ("FIRST-PERSON VIEW" if fp else "OVER-THE-SHOULDER VIEW")
+                    self._toast_left = 1.4
+                    return True
             # Weapon select. The switch is a REQUEST: it rides out on the next
             # input packet and the host decides whether it happens, so a
             # client cannot equip a gun it never picked up.
             if event.type == pygame.KEYDOWN:
-                want = WEAPON_KEYS.get(event.key)
-                if want is not None:
-                    self._request_weapon(want)
-                    return True
+                if self._is_defusal():
+                    slot_i = {pygame.K_1: 0, pygame.K_2: 1, pygame.K_3: 2, pygame.K_4: 3}.get(event.key)
+                    if slot_i is not None:
+                        carry = self._local_carry()
+                        if slot_i < len(carry):
+                            self._request_weapon(carry[slot_i])
+                        return True
+                else:
+                    want = WEAPON_KEYS.get(event.key)
+                    if want is not None:
+                        self._request_weapon(want)
+                        return True
                 # Q (and the wheel) cycle through what we are actually
                 # carrying, which is the switch you make under fire.
                 if event.key in WEAPON_CYCLE_KEYS:
                     self._request_cycle()
+                    return True
+                if event.key == pygame.K_g and not getattr(event, "repeat", False):
+                    if not self.waiting_for_player():
+                        self._want_drop = True
+                    return True
+                if event.key == pygame.K_e and not getattr(event, "repeat", False):
+                    if not self.waiting_for_player():
+                        self._want_pickup = True
+                    return True
+                if event.key == pygame.K_f and not getattr(event, "repeat", False):
+                    if not self.waiting_for_player():
+                        ut = (self._match_state or {}).get("util") or {}
+                        bag = (ut.get("inv") or {}).get(str(self._local_slot()), ())
+                        if bag:
+                            self._want_throw = int(bag[self._util_sel % len(bag)])
+                        else:
+                            self._want_throw = 255
+                    return True
+                if event.key == pygame.K_x and not getattr(event, "repeat", False):
+                    ut = (self._match_state or {}).get("util") or {}
+                    bag = (ut.get("inv") or {}).get(str(self._local_slot()), ())
+                    if len(bag) > 1:
+                        self._util_sel = (self._util_sel + 1) % len(bag)
+                        self._say("UTILITY: %s [F]" % AR.UTIL_NAMES.get(bag[self._util_sel], "UTILITY"), 1.2)
                     return True
             if event.type == pygame.MOUSEWHEEL and event.y:
                 self._request_cycle()
@@ -3294,9 +5530,40 @@ class MatchScreen(object):
             return True
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             m = mouse_pos
+            # Top-level HOST MATCH / JOIN MATCH tab strip
+            for tkey, tr in getattr(self, "_tab_rects", {}).items():
+                if tr.collidepoint(m):
+                    if self.panel_tab != tkey:
+                        self.panel_tab = tkey
+                        self.selected_field = "address" if tkey == "join" else "name"
+                        _mp_style.play_ui_sfx("menu_click", 0.36)
+                    return True
+            # One-click PASTE inside the ROOMCODE@TOKEN box
+            paste_r = getattr(self, "_paste_rect", None)
+            if paste_r is not None and paste_r.collidepoint(m):
+                pasted = clipboard_text(ADDR_MAX_CHARS)
+                if pasted:
+                    self.address = pasted.strip()[:ADDR_MAX_CHARS]
+                    self.selected_field = "address"
+                    self._paste_flash_until = _now_ms() + 1400
+                    self.status = "Code pasted from clipboard"
+                    _mp_style.play_ui_sfx("menu_click", 0.38)
+                else:
+                    self.status = "Clipboard is empty"
+                    _mp_style.play_ui_sfx("menu_click", 0.22)
+                return True
+            # Live LAN room quick-join cards on the JOIN MATCH tab
+            for _idx, (lrect, laddr) in getattr(self, "_lan_join_rects", {}).items():
+                if lrect.collidepoint(m):
+                    self.address = laddr
+                    self.selected_field = "address"
+                    _mp_style.play_ui_sfx("menu_click", 0.40)
+                    self.request_join()
+                    return True
             howto_r = getattr(self, "_howto_rect", None)
             if howto_r is not None and howto_r.collidepoint(m):
                 self._howto = True
+                _mp_style.play_ui_sfx("menu_click", 0.30)
                 return True
             # Field focus is resolved BEFORE the row chips, because the name
             # and address boxes are inside the panel and a click on either
@@ -3305,22 +5572,45 @@ class MatchScreen(object):
             name_r = getattr(self, "_name_rect", None)
             if name_r is not None and name_r.collidepoint(m):
                 self.selected_field = "name"
+                try:
+                    from mobile.platform import set_text_input as _set_ti
+                    _set_ti(True)
+                except Exception:
+                    pass
                 return True
             addr_r = getattr(self, "_addr_rect", None)
             if addr_r is not None and addr_r.collidepoint(m):
                 self.selected_field = "address"
+                try:
+                    from mobile.platform import set_text_input as _set_ti
+                    _set_ti(True)
+                except Exception:
+                    pass
                 return True
             playit_r = getattr(self, "_playit_rect", None)
             if playit_r is not None and playit_r.collidepoint(m):
                 self.selected_field = "playit"
+                try:
+                    from mobile.platform import set_text_input as _set_ti
+                    _set_ti(True)
+                except Exception:
+                    pass
                 return True
             for i, r in getattr(self, "_mode_rects", {}).items():
                 if r.collidepoint(m):
-                    self.mode_name = (AR.MODE_TDM, AR.MODE_FFA)[i]
+                    self.mode_name = (AR.MODE_TDM, AR.MODE_FFA, AR.MODE_DEFUSAL)[i]
+                    avail = self.maps()
+                    if self.map_name not in avail and avail:
+                        self.map_name = avail[0]
+                    self.players = min(self.players, self.max_players())
+                    _mp_style.play_ui_sfx("menu_click", 0.32)
                     return True
             for i, r in getattr(self, "_map_rects", {}).items():
                 if r.collidepoint(m):
-                    self.map_name = self.maps()[i]
+                    picked = self.maps()[i]
+                    if picked != self.map_name:
+                        self.map_name = picked
+                        _mp_style.play_ui_sfx("menu_click", 0.42)
                     # A smaller map cannot seat the count picked for the
                     # previous one, so pull it back to the new cap.
                     self.players = min(self.players, self.max_players())
@@ -3328,10 +5618,12 @@ class MatchScreen(object):
             for n, r in getattr(self, "_pl_rects", {}).items():
                 if r.collidepoint(m):
                     self.players = n
+                    _mp_style.play_ui_sfx("menu_click", 0.30)
                     return True
             for net, r in getattr(self, "_net_rects", {}).items():
                 if r.collidepoint(m):
                     self.net_mode = net
+                    _mp_style.play_ui_sfx("menu_click", 0.32)
                     if net == NET_PLAYIT and not self.playit_address:
                         self.selected_field = "playit"
                     elif self.selected_field == "playit":
@@ -3339,6 +5631,7 @@ class MatchScreen(object):
                     return True
             for tag, r in getattr(self, "_btn_rects", {}).items():
                 if r.collidepoint(m):
+                    _mp_style.play_ui_sfx("menu_click", 0.40)
                     if tag == 1:
                         self.request_host()
                     elif tag == 2:
@@ -3351,15 +5644,17 @@ class MatchScreen(object):
                 self.close()
                 return True
             if event.key == pygame.K_TAB:
-                # Two fields, so Tab is a two-way toggle rather than a dead
-                # key. Both ways round, because a player who clicked into the
-                # wrong box must be able to reach the other one.
+                # Cycle fields cleanly across tabs so keyboard users can always
+                # reach callsign, playit, and the room-code box.
                 fields = ["name", "address"]
-                if self.net_mode == NET_PLAYIT:
+                if self.panel_tab == "host" and self.net_mode == NET_PLAYIT:
                     fields.insert(1, "playit")
                 at = (fields.index(self.selected_field)
                       if self.selected_field in fields else -1)
-                self.selected_field = fields[(at + 1) % len(fields)]
+                nxt = fields[(at + 1) % len(fields)]
+                self.selected_field = nxt
+                if nxt == "address" and self.panel_tab != "join":
+                    self.panel_tab = "join"
                 return True
             if self.selected_field == "name":
                 return self._name_field_key(event)
@@ -3369,18 +5664,21 @@ class MatchScreen(object):
                 self.address = self.address[:-1]
                 return True
             if event.key == pygame.K_RETURN:
-                self.request_join()
+                if self.panel_tab == "host" and not self.address:
+                    self.request_host()
+                else:
+                    self.request_join()
                 return True
             # Ctrl+V (and Cmd+V on mac): a paste is not a keypress, so the
             # unicode append below never sees it. Pull the clipboard.
             if event.key == pygame.K_v and (
                     event.mod & (pygame.KMOD_CTRL | pygame.KMOD_META)):
-                paste = clipboard_text(60 - len(self.address))
+                paste = clipboard_text(ADDR_MAX_CHARS - len(self.address))
                 if paste:
                     self.address += paste
                 return True
             if event.unicode and event.unicode.isprintable() \
-                    and len(self.address) < 60:
+                    and len(self.address) < ADDR_MAX_CHARS:
                 self.address += event.unicode
                 return True
         return False
@@ -3549,6 +5847,7 @@ class MatchScreen(object):
                                    or (getattr(self.sess, "tick", 0)
                                        if self.sess else 0) or 0)
         ammo = None
+        reserve = None
         armour = 0
         weapon = me[7] if me is not None else None
         # Host: authoritative, straight from the sim.
@@ -3557,6 +5856,7 @@ class MatchScreen(object):
             else None
         if local is not None:
             ammo = local.get("ammo")
+            reserve = AR._weapon_reserve(local, local.get("weapon", AR.DEFAULT_WEAPON))
             armour = local.get("armour", 0)
         elif self.sim is None:
             # Client: the snapshot carries the weapon but not the magazine
@@ -3564,15 +5864,62 @@ class MatchScreen(object):
             # snapshot of lag on a number that is otherwise invisible is a
             # fair trade for widening the entity for every player.
             ammo = (st.get("ammo") or {}).get(str(local_id))
-            armour = 0
+            reserve = (st.get("reserve") or {}).get(str(local_id))
+            armour = (st.get("armour") or {}).get(str(local_id), 0)
+        df = st.get("defusal")
+        if self.sim is None and isinstance(df, dict):
+            df = dict(df)
+            act = self._df_act_client
+            if act is not None:
+                df["act_p"] = act["pid"]
+                df["act_k"] = act["kind"]
+                df["act_u"] = round(float(act["u"]), 4)
+            else:
+                df["act_p"] = -1
+                df["act_k"] = ""
+                df["act_u"] = 0.0
+        buy_can = False
+        spec_id = None
+        spec_name = None
+        if df and st.get("mode", self.mode_name) == AR.MODE_DEFUSAL:
+            if self.sim is not None and self.sim.defusal is not None:
+                buy_can = self.sim.defusal.can_buy(self.sim, local_id)
+            else:
+                buy_can = bool(df.get("buy")) and (local_id not in self._down_ids())
+            if local_id in self._down_ids():
+                my_team = (st.get("teams") or {}).get(str(local_id))
+                alive_mates = [
+                    pid for pid, ent in sorted((world or {}).items())
+                    if pid != local_id and ent[6] != P.PS_DEAD
+                    and (st.get("teams") or {}).get(str(pid)) == my_team
+                ]
+                if not alive_mates:
+                    alive_mates = [
+                        pid for pid, ent in sorted((world or {}).items())
+                        if pid != local_id and ent[6] != P.PS_DEAD
+                    ]
+                if alive_mates:
+                    spec_id = alive_mates[self._spectate_idx % len(alive_mates)]
+                    spec_name = self.name_of(spec_id)
+        if not buy_can and self._buy_open and df and df.get("phase") not in ("freeze",):
+            pass
         return {
             "mode": st.get("mode", self.mode_name),
             "clock": st.get("clock"),
             "score_limit": st.get("score_limit"),
             "phase": (self._session_phase if self.sim is not None
                       else st.get("session_phase", "playing")),
+            "overtime": bool(st.get("overtime") or st.get("phase") == "overtime"),
+            "assists": st.get("assists"),
+            "streaks": st.get("streaks"),
             "team_scores": (st.get("team_scores")
-                            if st.get("mode") == AR.MODE_TDM else None),
+                            if st.get("mode") in (AR.MODE_TDM, AR.MODE_DEFUSAL)
+                            else None),
+            # Postmatch aftermath state for the 3D camera + reticle/viewmodel
+            # suppression. Computed from the same shared outcome edge the
+            # dossier and grab logic use, never a second guess.
+            "postmatch": bool(self._round_result()[0]),
+            "winner": st.get("winner"),
             "killfeed": self._killfeed,
             "pickups": st.get("pickups"),
             # Only ever non-empty for a player who is actually waiting. The
@@ -3581,13 +5928,22 @@ class MatchScreen(object):
             # without a screen full of cards.
             "respawn": self._respawn,
             "respawn_killer": self._last_killer,
+            "death_recap": getattr(self, "_death_recap", None),
+            "util_state": st.get("util"),
+            "util_sel": int(getattr(self, "_util_sel", 0)),
             "local_weapon": weapon,
             "local_ammo": ammo,
+            "local_reserve": reserve,
             "local_armour": armour,
             # What we are CARRYING, not just what we are holding: the HUD
             # greys out the keys that would be refused, which is what makes
             # switching discoverable at all.
             "local_carry": self._local_carry(),
+            "defusal": df,
+            "buy_open": self._buy_open,
+            "buy_can": buy_can,
+            "spectate_id": spec_id,
+            "spectate_name": spec_name,
         }
 
     def _round_result(self):
@@ -3632,10 +5988,13 @@ class MatchScreen(object):
         """
         st = self._match_state or {}
         local_id = self.sess.local_id if self.sess is not None else 0
-        amount, kills, place, won = AR.compute_payout(
+        _bd = AR.payout_breakdown(
             st.get("mode"), st.get("scoreboard") or (), st.get("winner"),
             local_id, st.get("teams") or {}, st.get("team_scores") or {},
             st.get("score_limit") or AR.SCORE_LIMIT)
+        amount, kills, place, won = (
+            _bd["amount"], _bd["kills"], _bd["place"], _bd["won"])
+        self._last_payout_breakdown = _bd
         # Match token, round number, our slot, our kills. Identical on host and
         # client for the same round, and different for every round.
         try:
@@ -3650,6 +6009,7 @@ class MatchScreen(object):
             # Either already banked or the write failed. Either way, showing a
             # number here would promise money that is not in the wallet.
             self._last_payout = None
+            self._last_payout_breakdown = None
 
     def _round_end_title(self, winner):
         """(title, color, subtitle): personalized VICTORY/DEFEAT card text.
@@ -3661,7 +6021,7 @@ class MatchScreen(object):
         local_id = self.sess.local_id if self.sess is not None else 0
         st = self._match_state or {}
         mode = st.get("mode", self.mode_name)
-        if mode == AR.MODE_TDM:
+        if mode in (AR.MODE_TDM, AR.MODE_DEFUSAL):
             scores = st.get("team_scores") or {}
             try:
                 a = int(scores.get("0", scores.get(0, 0)))
@@ -3697,142 +6057,135 @@ class MatchScreen(object):
         return title, color, "%s WINS THE ROUND" % self.name_of(winner).upper()
 
     def _draw_round_end(self, surface, winner):
-        """Centered round-over card in the lobby/pause panel language.
+        """Postmatch dossier over the live aftermath (delegates rendering).
 
-        The old banner was one small amber line at the top of the screen with
-        no backing, unreadable over a bright arena floor. This is a dimmed
-        screen + panel card (same dark plate, orange header rule and corner
-        ticks as the match lobby) with a big personalized result, the
-        winner/team sub-line, and the intermission note while the host
-        counts down to the next round.
+        Kept as the entry point so existing direct callers/tests keep
+        working: title/subtitle still come from _round_end_title, and the
+        drawing (final beat, ledger, votes, host actions) lives in
+        ui.mp_postmatch, which returns the click rects stored here.
         """
         title, color, subtitle = self._round_end_title(winner)
-        w, h = surface.get_width(), surface.get_height()
-        dim = pygame.Surface((w, h), pygame.SRCALPHA)
-        dim.fill((0, 0, 0, 150))
-        surface.blit(dim, (0, 0))
-        pw, ph = 520, 250
-        px, py = (w - pw) // 2, (h - ph) // 2
-        panel = pygame.Rect(px, py, pw, ph)
-        pygame.draw.rect(surface, C_PANEL_BG, panel)
-        pygame.draw.rect(surface, C_ACCENT, (px, py, pw, 3))
-        pygame.draw.rect(surface, C_ACCENT, panel, 2)
-        pygame.draw.rect(surface, (90, 50, 20), panel.inflate(-4, -4), 1)
-        for tx, ty in ((px + 10, py + 10), (px + pw - 10, py + 10),
-                       (px + 10, py + ph - 10), (px + pw - 10, py + ph - 10)):
-            dx = 1 if tx < px + pw // 2 else -1
-            dy = 1 if ty < py + ph // 2 else -1
-            pygame.draw.line(surface, C_ACCENT, (tx, ty), (tx + dx * 16, ty), 2)
-            pygame.draw.line(surface, C_ACCENT, (tx, ty), (tx, ty + dy * 16), 2)
-        cx = panel.centerx
-        self._blit(surface, cx, "// ROUND OVER //", py + 20, 11,
-                   C_ACCENT, center=True, mono=True, bold=True)
-        self._blit(surface, cx, title, py + 48, 64, color,
-                   center=True, bold=True)
-        self._blit(surface, cx, subtitle, py + 128, 14, C_TEXT,
-                   center=True, mono=True, bold=True)
-        st = self._match_state or {}
-        limit = st.get("score_limit")
-        board = st.get("scoreboard") or ()
-        extra = ""
-        reached = False
-        if isinstance(limit, int) and limit > 0:
-            scores = st.get("team_scores") or {}
-            try:
-                reached = max(int(scores.get("0", scores.get(0, 0))),
-                              int(scores.get("1", scores.get(1, 0)))) >= limit
-            except (TypeError, ValueError):
-                reached = False
-            if not reached and board:
-                try:
-                    reached = max(int(r[1]) for r in board) >= limit
-                except (TypeError, ValueError, IndexError):
-                    reached = False
-            if reached:
-                extra = "FIRST TO %d" % limit
-        if board:
-            try:
-                top = sorted(board, key=lambda r: (-r[1], r[2], r[0]))[0]
-                extra = (extra + "  ·  " if extra else "") + "%s %d K" % (
-                    self.name_of(top[0]).upper(), top[1])
-            except (TypeError, ValueError, IndexError):
-                pass
-        if extra:
-            self._blit(surface, cx, extra, py + 154, 12, C_DIM,
-                       center=True, mono=True)
-        # What the round paid. A zero is spelled out rather than left blank:
-        # an empty slot on a results card reads as a broken shop, and "you
-        # earned nothing because you scored nothing" is the rule this economy
-        # runs on, so it should be legible.
-        if self._last_payout is not None:
-            amount, kills, place, won = self._last_payout
-            if amount:
-                order = ("1ST", "2ND", "3RD", "4TH")
-                self._blit(
-                    surface, cx,
-                    "+%d ACARIBUCKS   ·   %d K   ·   %s" % (
-                        amount, kills,
-                        order[place] if place < len(order) else "TOP"),
-                    py + 178, 13, C_ACCENT, center=True, mono=True, bold=True)
-            else:
-                self._blit(surface, cx, "NO PAYOUT - NO RESULT", py + 178, 12,
-                           C_DIM, center=True, mono=True)
-        phase = st.get("phase")
-        if phase == "intermission" or self.sim is not None:
-            self._blit(surface, cx, "NEXT ROUND STARTING...", py + ph - 40,
-                       12, C_DIM, center=True, mono=True)
+        st = dict(self._match_state or {})
+        now = time.monotonic()
+        since = getattr(self, "_postmatch_since", 0.0) or 0.0
+        if not since:
+            since = now
+            self._postmatch_since = now
+        age = max(0.0, now - since)
+        reduced = False
+        try:
+            from core.state import STATE as _STATE
+            reduced = bool(getattr(_STATE, "reduced_motion", False))
+        except Exception:
+            pass
+        # Intermission seconds for the dossier header, from the host clock.
+        left = None
+        try:
+            if st.get("phase") == "intermission" and st.get("clock") is not None:
+                left = int(st["clock"]) // 60
+        except (TypeError, ValueError):
+            left = None
+        my_vote = ""
+        if self.mode == "hosting":
+            my_vote = getattr(self, "_map_votes", {}).get(
+                self._local_slot(), "")
+            votes = _postmatch.tally_votes(
+                getattr(self, "_map_votes", {}),
+                AR.maps_for_mode(self.mode_name))
+        else:
+            my_vote = getattr(self, "_my_map_vote", "")
+            votes = st.get("map_votes") or {}
+        cands = st.get("vote_maps") or AR.maps_for_mode(self.mode_name)
+        self._postmatch_rects = _postmatch.draw_postmatch(
+            surface, st, title=title, subtitle=subtitle, title_color=color,
+            age_s=age, reduced_motion=reduced,
+            local_id=self._local_slot(), payout=getattr(self, "_last_payout", None),
+            breakdown=getattr(self, "_last_payout_breakdown", None),
+            map_votes=votes, vote_candidates=cands, my_vote=my_vote,
+            is_host=(self.mode == "hosting"), intermission_left=left)
+        return self._postmatch_rects
+
+    def _dossier_open(self):
+        """True while the postmatch dossier is up (callout/confirm hidden)."""
+        try:
+            return bool(self._round_result()[0])
+        except Exception:
+            return False
 
     def _draw_connection_card(self, surface):
-        """A legible campaign-style status card, anchored bottom-right."""
-        sw, sh = surface.get_size()
-        pw, ph = 224, 58
-        x, y = max(12, sw - pw - 14), max(12, sh - ph - 12)
-        card = pygame.Surface((pw, ph), pygame.SRCALPHA)
-        pygame.draw.rect(card, (8, 8, 10, 218), (0, 0, pw, ph),
-                         border_radius=5)
-        pygame.draw.rect(card, (64, 56, 46, 230), (0, 0, pw, ph), 1,
-                         border_radius=5)
-
-        if self.sim is not None:
-            count = len(self.peers) + 1
-            udp_ready = getattr(self, "udp_srv", None) is not None
-            quality = "good" if udp_ready else "fair"
-            title = "HOST STATUS"
-            route = "UDP LISTENING" if udp_ready else "TCP ONLY"
-            detail = "PLAYERS  %d / %d" % (count, self.players)
-        else:
-            stats = self.net_telemetry.stats()
-            quality = stats.get("quality", "unknown")
-            title = {
-                "good": "CONNECTION GOOD",
-                "fair": "CONNECTION FAIR",
-                "poor": "CONNECTION UNSTABLE",
-                "unknown": "CHECKING CONNECTION",
-            }.get(quality, "CHECKING CONNECTION")
-            ping = stats.get("rtt_ms")
-            ping_txt = "--" if ping is None else "%d ms" % int(ping)
-            route = "%s  /  %s" % (
-                "UDP" if getattr(self, "_udp_active", False) else "TCP",
-                ping_txt)
-            jitter = stats.get("jitter_ms")
-            jitter_txt = "--" if jitter is None else "%d ms" % int(jitter)
-            detail = "JITTER  %s   ·   GAPS  %d" % (
-                jitter_txt, stats.get("snapshot_gaps", 0))
-
+        """Whisper-quiet top-right telemetry pill + combat callouts/kill confirm."""
+        from ui import mp_hud as _mphud
+        pill_txt, quality, _full = self._connection_summary()
         accent = {
-            "good": (75, 205, 135),
-            "fair": (235, 185, 75),
-            "poor": (235, 95, 80),
-            "unknown": (145, 160, 175),
-        }.get(quality, (145, 160, 175))
-        pygame.draw.line(card, accent, (2, 9), (2, ph - 9), 3)
-        small = self._font(11, mono=True)
-        medium = self._font(15, mono=True, bold=True)
-        quiet = self._font(11, mono=True)
-        card.blit(small.render(title, True, accent), (12, 6))
-        card.blit(medium.render(route, True, (225, 232, 230)), (12, 20))
-        card.blit(quiet.render(detail, True, (145, 160, 164)), (12, 42))
-        surface.blit(card, (x, y))
+            "good": (95, 212, 142),
+            "fair": (240, 184, 72),
+            "poor": (238, 102, 86),
+            "unknown": (148, 160, 174),
+        }.get(quality, (148, 160, 174))
+        if not self.in_match_lobby():
+            _mphud.draw_telemetry_pill(surface, text=pill_txt, dot_col=accent)
+            if self.session_phase() == "warmup":
+                _mphud.draw_warmup_banner(surface, is_host=(self.mode == "hosting"))
+            if not self._dossier_open() and not self.paused:
+                _mphud.draw_combat_callout(surface, getattr(self, "_callout", None))
+                _mphud.draw_kill_confirm(surface, getattr(self, "_kill_confirm", None))
+
+    def _connection_summary(self):
+        """Return ``(compact_pill, quality, full_scoreboard_footer)``."""
+        if self.sim is not None:
+            count = max(len(self.peers) + 1, len(self.sim.players or {}))
+            udp_ready = getattr(self, "udp_srv", None) is not None
+            n_peers = len(self.peers)
+            udp_peers = sum(1 for p in self.peers if getattr(p, "udp_ready", False))
+            if n_peers > 0:
+                if udp_peers == n_peers:
+                    quality, route = "good", "P2P UDP DIRECT"
+                elif udp_peers > 0:
+                    quality, route = "fair", "UDP %d / TCP %d" % (udp_peers, n_peers - udp_peers)
+                else:
+                    now_c = time.monotonic()
+                    punching = any(now_c < getattr(p, "udp_punch_until", 0.0)
+                                   for p in self.peers)
+                    if punching:
+                        quality, route = "fair", "PUNCHING UDP..."
+                    else:
+                        quality, route = "poor", "TCP RELAY"
+            elif getattr(self, "_network_check_pending", False) or getattr(self, "_tunnel_pending", False):
+                quality, route = "unknown", "ROUTING..."
+            elif getattr(self, "_lan_only", False):
+                quality = "good" if udp_ready else "fair"
+                route = "LAN UDP" if udp_ready else "LAN TCP"
+            elif getattr(self, "_hamachi_active", False):
+                quality, route = "good", "HAMACHI"
+            elif getattr(self, "_playit_active", False):
+                quality, route = "good", "PLAYIT"
+            elif getattr(self, "_tunnel_active", False):
+                quality, route = "fair", "RELAY + UDP"
+            elif getattr(self, "forwarded", False) and getattr(self, "_port_verified", None) is False:
+                quality, route = "fair", "PORT UNVERIFIED"
+            elif getattr(self, "forwarded", False):
+                quality = "good" if udp_ready else "fair"
+                route = "PUBLIC UDP" if udp_ready else "PUBLIC TCP"
+            else:
+                quality, route = "poor", "LAN ONLY"
+            pill = "HOST · %s · %d/%d" % (route, count, self.players)
+            full = "HOST  ·  %s  ·  PLAYERS %d/%d" % (route, count, self.players)
+            return pill, quality, full
+        stats = self.net_telemetry.stats()
+        udp_live = bool(getattr(self, "_udp_active", False))
+        quality = stats.get("quality", "unknown")
+        if not udp_live and quality == "good":
+            quality = "fair"
+        ping = stats.get("rtt_ms")
+        ping_txt = "--ms" if ping is None else "%dms" % int(ping)
+        kind = "UDP" if udp_live else "TCP"
+        jitter = stats.get("jitter_ms")
+        jit_txt = "--" if jitter is None else "%dms" % int(jitter)
+        pill = "%s · %s" % (kind, ping_txt)
+        full = "%s  ·  PING %s  ·  JITTER %s  ·  GAPS %d" % (
+            "P2P UDP" if udp_live else "TCP RELAY",
+            ping_txt, jit_txt, stats.get("snapshot_gaps", 0))
+        return pill, quality, full
 
     def _draw_match(self, surface):
         # Our own slot. The host is always 0; a client learns its slot from
@@ -3875,8 +6228,12 @@ class MatchScreen(object):
         round_over, round_winner = self._round_result()
         if round_over and not self._round_end_played:
             self._round_end_played = True
+            self._postmatch_since = time.monotonic()
             if self.view is not None:
-                self.view.on_round_end()
+                _title = self._round_end_title(round_winner)[0]
+                self.view.on_round_end(
+                    True if _title == "VICTORY" else
+                    False if _title == "DEFEAT" else None)
             # The payout rides this same edge. It is once per round by
             # construction, and profile_store.credit_round() refuses a key it
             # has already banked, so a card that lingers for five seconds pays
@@ -3884,6 +6241,9 @@ class MatchScreen(object):
             self._credit_round_result()
         elif not round_over:
             self._round_end_played = False
+            self._postmatch_since = 0.0
+            self._postmatch_rects = {}
+            self._last_payout_breakdown = None
             # Cleared with the round, not with the match: the next round has to
             # earn its own line on the card.
             self._last_payout = None
@@ -3910,6 +6270,24 @@ class MatchScreen(object):
         # card stays on top of everything.
         if round_card_up:
             self._draw_round_end(surface, round_winner)
+        if self._buy_open and not self.paused and not self.in_match_lobby() and self._is_defusal():
+            lid = self._local_slot()
+            st_now = (self.sim.match_state() if self.sim is not None else (self._match_state or {}))
+            df_now = st_now.get("defusal")
+            if isinstance(df_now, dict):
+                df_now = dict(df_now)
+                df_now["_util_inv"] = (st_now.get("util") or {}).get("inv") or {}
+            lteam = self._teams_table().get(lid, 0)
+            larm = (self.sim.players.get(lid, {}).get("armour", 0)
+                    if self.sim is not None else int((st_now.get("armour") or {}).get(str(lid), 0)))
+            bcan = (self.sim.defusal.can_buy(self.sim, lid)
+                    if (self.sim is not None and self.sim.defusal is not None)
+                    else bool((df_now or {}).get("buy")))
+            self._buy_rects = _dfui.draw_buy_menu(
+                surface, df_now, lid, lteam, self._local_carry(), larm, bcan,
+            )
+        else:
+            self._buy_rects = {}
         if self.paused:
             self._draw_pause(surface)
         # Tab last, above even the pause card: it was asked for on purpose, and
@@ -3953,9 +6331,15 @@ class MatchScreen(object):
             return ("LAN mode - direct UDP; players must be on your network.",
                     (120, 220, 150))
         if self._hamachi_active:
+            if tcp_tunnel.is_android_runtime():
+                return ("Overlay network ready - direct peer connection.",
+                        (120, 220, 150))
             return ("Hamachi ready - same network; allow game in Windows Firewall.",
                     (120, 220, 150))
         if self._playit_active:
+            if tcp_tunnel.is_android_runtime():
+                return ("External playit.gg TCP+UDP endpoint active.",
+                        (120, 220, 150))
             return ("playit.gg TCP+UDP tunnel - keep the playit agent running.",
                     (120, 220, 150))
         if self._tunnel_active:
@@ -3963,18 +6347,36 @@ class MatchScreen(object):
                 port = self.srv.getsockname()[1]
             except (AttributeError, OSError):
                 port = DEFAULT_PORT
-            return ("Slow relay (port %d blocked) - pick PLAYIT.GG for speed."
+            return ("Relay active (port %d blocked) - upgrades to P2P UDP on join; or pick PLAYIT.GG."
                     % port, (240, 200, 80))
+        if self.forwarded and self._port_verified is False:
+            return ("Router mapped (unverified) - if friends time out, check firewall or use PLAYIT.GG.",
+                    (240, 200, 80))
         if self.forwarded and getattr(self, "_udp_public_ok", None) is False:
             return ("Friends can join, but slower - PLAYIT.GG may be faster.",
                     (240, 200, 80))
         if self.forwarded:
+            if self._port_verified is True:
+                return ("Internet ready (port verified) - send the code to your friends.",
+                        (120, 220, 150))
             return ("Internet ready - send the code to your friends.",
                     (120, 220, 150))
         if self._tunnel_pending:
-            return ("Internet box said no; trying a free relay instead...",
+            return ("Direct port blocked; opening automatic relay tunnel...",
                     (240, 200, 80))
         if self.forward_note:
+            if tcp_tunnel.is_android_runtime():
+                if "tunnel lost" in self.forward_note:
+                    return ("Internet tunnel lost - LAN only; leave and host again.",
+                            (240, 200, 80))
+                if "unreachable from the internet" in self.forward_note or "Double NAT" in self.forward_note:
+                    return ("Same network only - port blocked (CGNAT/Double NAT); WAN relays are PC-only.",
+                            (255, 110, 96))
+                return ("Same network only - WAN relays are desktop-only; use LAN/hotspot or UPnP.",
+                        (240, 200, 80))
+            if "unreachable from the internet" in self.forward_note or "Double NAT" in self.forward_note:
+                return ("Same network only - port blocked (Double NAT/firewall) & relay failed; use PLAYIT.GG or Hamachi/Tailscale.",
+                        (255, 110, 96))
             if "8013" in self.forward_note:
                 return ("Same network only - relay failed; try PLAYIT.GG or Hamachi/Tailscale.",
                         (240, 200, 80))
@@ -3994,8 +6396,41 @@ class MatchScreen(object):
                     (240, 200, 80))
         return ("Checking how friends can reach you over the internet...", C_DIM)
 
+    def _stop_lan_broadcast(self):
+        if self._lan_broadcaster is not None:
+            self._lan_broadcaster.close()
+            self._lan_broadcaster = None
+
+    def _tick_lan_broadcast(self):
+        """Advertise this hosted room on LAN strictly while open in lobby."""
+        if (self.mode == "hosting" and self.srv is not None
+                and self._session_phase == "lobby" and self._allow_lan_broadcast):
+            if self._lan_broadcaster is None:
+                self._lan_broadcaster = _disc.LanRoomBroadcaster()
+            try:
+                port = self.srv.getsockname()[1]
+            except OSError:
+                port = DEFAULT_PORT
+            host_nick = self.player_name or "OPERATOR"
+            self._lan_broadcaster.tick(
+                name="%s // %s" % (AR.map_title(self.map_name), host_nick.upper()),
+                host_nick=host_nick,
+                map_name=self.map_name,
+                mode_name=self.mode_name,
+                cur=len(self.peers) + 1,
+                max_p=self.players,
+                port=port,
+                token=self.join_token,
+                code=self.share_code() if self.room_code_ready() else "",
+                machine=self._machine_tag,
+                phase=self._session_phase,
+            )
+        else:
+            self._stop_lan_broadcast()
+
     def _draw_waiting(self, surface):
         """Shared frozen lobby. Host authorization remains in handle_event."""
+        self._tick_lan_broadcast()
         _mp_style.draw_lobby(self, surface, pygame.Rect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H))
 
     def _draw_team_board(self, surface, board, roster, teams, my_slot, host):
@@ -4133,7 +6568,7 @@ class MatchScreen(object):
         self._blit(surface, px + pw // 2, "PAUSED", py + 52, 40, C_TEXT,
                    center=True, mono=True, bold=True)
         self._blit(surface, px + pw // 2,
-                   "DEATHMATCH  //  %s" % self.map_name.upper(),
+                   "%s  //  %s" % (self.mode_name, AR.map_title(self.map_name)),
                    py + 104, 12, C_DIM, center=True, mono=True)
         pygame.draw.rect(surface, C_ACCENT,
                          (px + pw // 2 - 100, py + 126, 200, 3))
@@ -4147,14 +6582,18 @@ class MatchScreen(object):
             surface.blit(val, (rx - val.get_width(), y - 2))
 
         row(py + 150, "PLAYERS", "%d / %d" % (len(self.peers) + 1, self.players))
-        row(py + 172, "MAP", self.map_name.upper())
+        row(py + 172, "MAP", AR.map_title(self.map_name))
         iy = py + 204
         # Same gate as the waiting card: no code is shown until the address
         # has settled, so the pause menu can never hand out a stale one.
         if self.sim is not None and self.room_code_ready():
             self._blit(surface, lx, "ROOM CODE", iy, 11, C_DIM,
                        mono=True, bold=True)
-            self._blit(surface, lx, self.share_code(), iy + 16, 20, C_ACCENT,
+            _code_txt = self.share_code()
+            _code_sz = 20 if len(_code_txt) <= 24 else (14 if len(_code_txt) <= 38 else 11)
+            _code_max_w = max(80, (rx - 142) - lx)
+            _code_shown = self._clip(_code_txt, self._font(_code_sz, True, True), _code_max_w)
+            self._blit(surface, lx, _code_shown, iy + 18, _code_sz, C_ACCENT,
                        mono=True, bold=True)
             r_copy = pygame.Rect(rx - 132, iy + 12, 132, 40)
             self._action(surface, r_copy, "COPY CODE", True)
@@ -4219,133 +6658,41 @@ class MatchScreen(object):
                    C_DIM, center=True, mono=True)
 
     def _draw_scoreboard(self, surface):
-        """Hold-Tab standings overlay.
-
-        Exists because the pause menu's table is the only full standings view in
-        a match, and reaching it means stopping: ESC pauses, which is useless as
-        an answer to "who is winning right now" mid-fight. Tab is the convention
-        for exactly this -- read the board without leaving the round.
-
-        Built on standings() rather than a second sort, so the HUD chip, the
-        pause table and this can never disagree about rank. The host publishes
-        kills-then-deaths ordering and all three read that list.
-
-        Deliberately shows no ping column. Latency is not measured or carried on
-        the match socket today, and a scoreboard with a fabricated ping column is
-        worse than one without it -- players will act on the number.
-        """
+        """Hold-Tab smoked-glass standings overlay with live Ping & Alive status."""
+        from ui import mp_hud as _mphud
         rows = self.standings()
         st = self._match_state or {}
-        w, h = surface.get_width(), surface.get_height()
-        dim = pygame.Surface((w, h), pygame.SRCALPHA)
-        dim.fill((0, 0, 0, 165))
-        surface.blit(dim, (0, 0))
-        pw = 520
-        head_h = 96
-        row_h = 19
-        teams_h = 26 if (st.get("mode") or self.mode_name) == AR.MODE_TDM else 0
-        # Every block below is counted here on purpose. The first pass sized the
-        # panel from a fixed footer allowance and let the table run into it, so
-        # the wallet line printed straight over the fourth player's row -- a bug
-        # that only appeared at four or more players, i.e. exactly the matches
-        # where a scoreboard matters.
-        foot_h = 34
-        body_h = 18 + teams_h + 16 + len(rows) * row_h
-        ph = head_h + body_h + foot_h
-        px = (w - pw) // 2
-        py = max(10, (h - ph) // 2)
-        panel = pygame.Rect(px, py, pw, ph)
-        pygame.draw.rect(surface, C_PANEL_BG, panel)
-        pygame.draw.rect(surface, C_ACCENT, (px, py, pw, 3))
-        pygame.draw.rect(surface, C_ACCENT, panel, 2)
-        for cx, cy in ((px + 10, py + 10), (px + pw - 10, py + 10),
-                       (px + 10, py + ph - 10), (px + pw - 10, py + ph - 10)):
-            dx = 1 if cx < px + pw // 2 else -1
-            dy = 1 if cy < py + ph // 2 else -1
-            pygame.draw.line(surface, C_ACCENT, (cx, cy), (cx + dx * 16, cy), 2)
-            pygame.draw.line(surface, C_ACCENT, (cx, cy), (cx, cy + dy * 16), 2)
-        lx, rx = px + 26, px + pw - 26
-        cxm = px + pw // 2
-        by = py + 20
-        pygame.draw.line(surface, C_ACCENT, (lx, by), (rx, by), 1)
-        pygame.draw.line(surface, C_ACCENT, (lx, by + 18), (rx, by + 18), 1)
-        self._blit(surface, cxm, "// KRAPNET TERMINAL - LIVE STANDINGS //",
-                   by + 4, 10, C_ACCENT, center=True, mono=True, bold=True)
         mode = st.get("mode") or self.mode_name or AR.MODE_FFA
-        title = "TEAM DEATHMATCH" if mode == AR.MODE_TDM else "DEATHMATCH"
-        self._blit(surface, cxm, title, py + 48, 26, C_TEXT, center=True,
-                   mono=True, bold=True)
-        limit = st.get("score_limit") or 0
-        clock = st.get("clock")
-        bits = [self.map_name.upper()]
-        if isinstance(clock, (int, float)) and clock >= 0:
-            bits.append("%d:%02d" % (int(clock) // 60, int(clock) % 60))
-        if limit:
-            bits.append("FIRST TO %d" % limit)
-        self._blit(surface, cxm, "  //  ".join(bits), py + 78, 11, C_DIM,
-                   center=True, mono=True)
-
-        # Team totals above the table when there are teams. This is the number
-        # a round is actually decided on -- individual kills are the breakdown.
-        y = py + head_h
-        if teams_h:
-            scores = st.get("team_scores") or {}
-            cells = []
-            for team in (AR.TEAM_IPA, AR.TEAM_KRAP):
-                got = scores.get(str(team), scores.get(team))
-                try:
-                    got = int(got)
-                except (TypeError, ValueError):
-                    got = 0
-                cells.append((AR.TEAM_NAMES[team], got, TEAM_TINTS[team]))
-            half = (rx - lx) // 2
-            for i, (name, got, tint) in enumerate(cells):
-                bx = lx + i * half
-                pygame.draw.rect(surface, (10, 16, 22),
-                                 (bx, y - 2, half - 8, 24))
-                pygame.draw.rect(surface, tint, (bx, y - 2, half - 8, 24), 1)
-                self._blit(surface, bx + 8, name, y + 2, 12, tint, mono=True,
-                           bold=True)
-                val = self._font(15, True, True).render(str(got), True, C_TEXT)
-                surface.blit(val, (bx + half - 16 - val.get_width(), y))
-            y += teams_h
-
-        self._blit(surface, rx - 26, "K", y, 10, C_DIM, mono=True, bold=True)
-        self._blit(surface, rx, "D", y, 10, C_DIM, mono=True, bold=True)
-        y += 16
-        for rank, line in enumerate(rows):
-            deaths, name, kills, mine, team = line
-            col = C_ACCENT if mine else C_TEXT
-            if mine:
-                # Behind the text: a marker that survives a monospace font
-                # substitution. Bold alone disappears on some faces, and finding
-                # yourself in an eight-row table by reading every name is not a
-                # design. Drawn first so the row's own glyphs stay crisp.
-                pygame.draw.rect(surface, (46, 32, 8),
-                                 (lx - 8, y - 3, rx - lx + 16, row_h))
-            self._blit(surface, lx, "%d." % (rank + 1), y, 12,
-                       C_DIM, mono=True)
-            self._blit(surface, lx + 26, name[:18], y, 13, col, mono=True,
-                       bold=mine)
-            if team is not None:
-                tag = AR.TEAM_NAMES.get(team, "")
-                self._blit(surface, lx + 196, tag, y, 11,
-                           TEAM_TINTS.get(team, C_DIM), mono=True)
-            val_k = self._font(13, True, True).render(str(kills), True, col)
-            surface.blit(val_k, (rx - 34 - val_k.get_width(), y - 2))
-            val_d = self._font(13, False, True).render(str(deaths), True, C_DIM)
-            surface.blit(val_d, (rx - 4 - val_d.get_width(), y - 2))
-            y += row_h
-
-        earned = getattr(self, "_last_payout", None)
-        wallet = profile_store.balance()
-        note = "ACARIBUCKS  %s" % "{:,}".format(wallet)
-        if earned:
-            note += "   THIS ROUND +%d" % int(earned[0])
-        self._blit(surface, cxm, note, py + ph - 34, 12, C_ACCENT, center=True,
-                   mono=True, bold=True)
-        self._blit(surface, cxm, "RELEASE TAB TO CLOSE", py + ph - 16, 10,
-                   C_DIM, center=True, mono=True)
+        ping_ms = None
+        if self.sim is None and getattr(self, "net_telemetry", None) is not None:
+            ping_ms = self.net_telemetry.stats().get("rtt_ms")
+        _pill, _qual, full_conn = self._connection_summary()
+        # Damage column: published telemetry (Milestone 1) keyed by slot.
+        dmg_map = {}
+        for _pid, _t in (st.get("telemetry") or {}).items():
+            try:
+                dmg_map[str(_pid)] = int((_t or {}).get("dmg", 0))
+            except (TypeError, ValueError, AttributeError):
+                pass
+        _mphud.draw_scoreboard_overlay(
+            surface,
+            mode=mode,
+            map_title=AR.map_title(self.map_name),
+            clock=st.get("clock"),
+            score_limit=st.get("score_limit") or AR.score_limit_for(mode),
+            overtime=bool(st.get("overtime") or st.get("phase") == "overtime"),
+            team_scores=st.get("team_scores") or {},
+            rows=rows,
+            assists=st.get("assists") or {},
+            damage=dmg_map,
+            dead_ids=self._down_ids(),
+            local_id=self._local_slot(),
+            defusal=st.get("defusal") if mode == AR.MODE_DEFUSAL else None,
+            ping_ms=ping_ms,
+            is_host=(self.sim is not None),
+            conn_summary=full_conn,
+            last_payout=getattr(self, "_last_payout", None),
+        )
 
     def standings(self):
         """The full ranked table as [(deaths, name, kills, is_me, team)].
@@ -4368,12 +6715,35 @@ class MatchScreen(object):
             except (TypeError, ValueError):
                 continue
             rows.append((int(deaths), self.name_of(pid), int(kills),
-                         pid == local_id, teams.get(str(pid))))
+                         pid == local_id, teams.get(str(pid)), pid))
         return rows
 
 
+    def _get_lan_scanner(self):
+        if self._lan_scanner is None:
+            was_open = _disc.has_shared_lan_scanner()
+            self._lan_scanner = _disc.shared_lan_scanner()
+            if not was_open:
+                self._owns_lan_scanner = True
+        return self._lan_scanner
+
+    def lan_rooms(self):
+        """Live LAN-discovered arena rooms for the JOIN MATCH tab."""
+        scanner = self._get_lan_scanner()
+        block_self = not _allow_self_join()
+        return scanner.rooms(
+            ignore_local=block_self,
+            ignore_machine=self._machine_tag if block_self else "",
+        )
+
     def draw_panel(self, surface):
-        """Read-only two-column operations setup; original event keys retained."""
+        """Live 3D operations panel (HOST MATCH / JOIN MATCH tabs)."""
+        if self.panel_tab == "join":
+            scanner = self._get_lan_scanner()
+            if self._prev_panel_tab != "join":
+                scanner.flush_and_probe(clear_rooms=False)
+            scanner.poll()
+        self._prev_panel_tab = self.panel_tab
         _mp_style.draw_entry(self, surface, pygame.Rect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H))
 
     def _draw_name_box(self, surface, box):
@@ -4383,10 +6753,12 @@ class MatchScreen(object):
         box with no hint teaches nothing about what belongs in it.
         """
         focused = self.selected_field == "name"
-        pygame.draw.rect(surface, C_ROW_BG, box)
-        pygame.draw.rect(surface, C_CYAN if focused else C_PANEL_EDGE, box,
-                         2 if focused else 1)
-        font = self._font(14, False, True)
+        _mp_style.glass_panel(surface, box, alpha=216,
+                              rgb=(14, 18, 24) if focused else (10, 12, 16),
+                              left_bar=C_CYAN if focused else (70, 62, 50))
+        if focused:
+            pygame.draw.rect(surface, C_CYAN, box, 1)
+        font = _mp_style.mono_font(12, "semibold" if self.player_name else "regular")
         if self.player_name:
             shown, col = self.player_name, C_TEXT
         else:
@@ -4398,9 +6770,9 @@ class MatchScreen(object):
             col = C_DIM
         blink = (_now_ms() // 500) % 2 == 0
         caret = "_" if (focused and blink) else ""
-        text = self._clip(shown + caret, font, box.w - 24)
-        self._blit(surface, box.x + 12, text, box.centery, 14, col,
-                   mono=True, middle=True)
+        shown_t = self._clip(shown + caret, font, max(24, box.w - 20))
+        s = font.render(shown_t, True, col)
+        surface.blit(s, (box.x + 10, box.centery - s.get_height() // 2))
         self._name_rect = box
 
     def _draw_addr_box(self, surface, box):
@@ -4411,10 +6783,12 @@ class MatchScreen(object):
         of being empty.
         """
         focused = self.selected_field == "address"
-        pygame.draw.rect(surface, C_ROW_BG, box)
-        pygame.draw.rect(surface, C_CYAN if focused else C_PANEL_EDGE, box,
-                         2 if focused else 1)
-        font = self._font(14, False, True)
+        _mp_style.glass_panel(surface, box, alpha=220,
+                              rgb=(14, 20, 26) if focused else (10, 13, 18),
+                              left_bar=C_CYAN if focused else (74, 90, 102))
+        if focused:
+            pygame.draw.rect(surface, C_CYAN, box, 1)
+        font = _mp_style.mono_font(13, "semibold" if self.address else "regular")
         if self.address:
             shown, col = self.address, C_TEXT
         else:
@@ -4428,27 +6802,29 @@ class MatchScreen(object):
         # Only the caret blinks; blinking the whole line read as a glitch.
         blink = (_now_ms() // 500) % 2 == 0
         caret = "_" if (focused and blink) else ""
-        text = self._clip(shown + caret, font, box.w - 24)
-        self._blit(surface, box.x + 12, text, box.centery, 14, col,
-                   mono=True, middle=True)
+        shown_t = self._clip(shown + caret, font, max(24, box.w - 20))
+        s = font.render(shown_t, True, col)
+        surface.blit(s, (box.x + 12, box.centery - s.get_height() // 2))
         self._addr_rect = box
 
     def _draw_playit_box(self, surface, box):
         """The host's playit.gg tunnel address field."""
         focused = self.selected_field == "playit"
-        pygame.draw.rect(surface, C_ROW_BG, box)
-        pygame.draw.rect(surface, C_CYAN if focused else C_PANEL_EDGE, box,
-                         2 if focused else 1)
-        font = self._font(12, False, True)
+        _mp_style.glass_panel(surface, box, alpha=216,
+                              rgb=(14, 18, 24) if focused else (10, 12, 16),
+                              left_bar=C_CYAN if focused else (70, 62, 50))
+        if focused:
+            pygame.draw.rect(surface, C_CYAN, box, 1)
+        font = _mp_style.mono_font(11)
         if self.playit_address:
             shown, col = self.playit_address, C_TEXT
         else:
             shown, col = "EMPTY - HOST MATCH SETS UP PLAYIT", C_DIM
         blink = (_now_ms() // 500) % 2 == 0
         caret = "_" if (focused and blink) else ""
-        text = self._clip(shown + caret, font, box.w - 24)
-        self._blit(surface, box.x + 10, text, box.centery, 12, col,
-                   mono=True, middle=True)
+        shown_t = self._clip(shown + caret, font, max(24, box.w - 18))
+        s = font.render(shown_t, True, col)
+        surface.blit(s, (box.x + 10, box.centery - s.get_height() // 2))
         self._playit_rect = box
 
     def _draw_host_steps(self, surface, x, y):
@@ -4478,7 +6854,8 @@ class MatchScreen(object):
         """
         font = self._font(12, False, True)
         if self.status:
-            bad = ("could not" in self.status or "closed" in self.status)
+            bad = ("could not" in self.status or "closed" in self.status
+                   or "cannot" in self.status)
             col = C_BAD if bad else C_ACCENT
             text = self._clip(self.status, font, iw - 174)
         else:
@@ -4613,20 +6990,22 @@ class MatchScreen(object):
         exactly the same requirement and getting it right in one place and not
         the other means a kicked player is told their wifi failed.
         """
-        try:
-            peer.wire.flush()
-        except Exception:
-            pass
-        for _ in range(64):
+        if peer.wire is not None:
             try:
-                if not peer.sock.recv(65536):
+                peer.wire.flush()
+            except Exception:
+                pass
+        if peer.sock is not None:
+            for _ in range(64):
+                try:
+                    if not peer.sock.recv(65536):
+                        break
+                except (BlockingIOError, OSError):
                     break
-            except (BlockingIOError, OSError):
-                break
-        try:
-            peer.sock.shutdown(socket.SHUT_WR)
-        except OSError:
-            pass
+            try:
+                peer.sock.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
         peer.close()
 
     def _end_hosted_session(self, reason):
@@ -4738,20 +7117,15 @@ class MatchScreen(object):
     def _teardown(self, announce_leave=True):
         # Intentional exits tell the host to release the temporary seat; a
         # transport failure opts out so the host can keep the player state.
-        if announce_leave and self.mode == "playing" and self.wire is not None \
+        if announce_leave and self.mode == "playing" \
                 and self.sess is not None and not self.sess.is_host:
             try:
-                self.wire._send(P.make_match_leave())
-                self.wire.flush()
-                # Closing outright lets the host's next snapshot hit a dead
-                # socket; Windows answers with RST and the host's stack throws
-                # away the unread leave, so the seat was reserved as if the
-                # link had dropped. Half-close and keep reading until the host
-                # hangs up, off the UI thread.
-                sock, self.sock = self.sock, None
-                sock.shutdown(socket.SHUT_WR)
-                threading.Thread(target=_linger_close, args=(sock,),
-                                 name="mleave", daemon=True).start()
+                self._send_reliable(P.make_match_leave())
+                if self.sock is not None:
+                    sock, self.sock = self.sock, None
+                    sock.shutdown(socket.SHUT_WR)
+                    threading.Thread(target=_linger_close, args=(sock,),
+                                     name="mleave", daemon=True).start()
             except Exception:
                 pass
         # Say goodbye BEFORE the sockets close. Every path that ends a
@@ -4768,6 +7142,12 @@ class MatchScreen(object):
             tcp_tunnel.stop_process(proc)
         self._tunnel_active = False
         self._tunnel_pending = False
+        self._stop_lan_broadcast()
+        if self._lan_scanner is not None:
+            self._lan_scanner.flush_and_probe(clear_rooms=True)
+            self._lan_scanner = None
+        self._prev_panel_tab = None
+        self._allow_lan_broadcast = True
         for p in self.peers:
             p.close()
         self.peers = []
@@ -4793,6 +7173,24 @@ class MatchScreen(object):
             except OSError:
                 pass
             self.srv = None
+        if getattr(self, "_host_udp_worker", None) is not None:
+            self._host_udp_worker.stop()
+            self._host_udp_worker = None
+        if getattr(self, "_client_udp_worker", None) is not None:
+            self._client_udp_worker.stop()
+            self._client_udp_worker = None
+        if getattr(self, "_udp_relay", None) is not None:
+            try:
+                self._udp_relay.unregister()
+            except Exception:
+                pass
+            self._udp_relay = None
+        self._relay_code_active = False
+        self._compact_share = False
+        self._relay_routes = {}
+        self._client_relay_addr = None
+        self._client_relay_rid = 0
+        self._client_relay_shim = None
         if getattr(self, "udp_srv", None) is not None:
             try:
                 self.udp_srv.close()
@@ -4818,9 +7216,31 @@ class MatchScreen(object):
         self._udp_started_at = 0.0
         self._udp_probe_sent_at = 0.0
         self._udp_fallback_until = 0.0
+        self._udp_puncher = None
+        self._client_puncher = None
+        self._udp_candidates = []
+        self._udp_punch_until = 0.0
+        self._udp_last_pong_at = 0.0
+        self._udp_sent_cands = ()
+        self._client_rudp = None
+        with self._client_rudp_lock:
+            self._client_rudp_inbox.clear()
+        self._udp_only_client = False
+        with self._udp_lock:
+            self._udp_join_queue.clear()
+        self._udp_join_seen = {}
         self.sim = None
         self.view = None
         self.sess = None
+        self._rmb_down = False
+        self._focus_lost = False
+        if self._grabbed:
+            self._grabbed = False
+            try:
+                if pygame.display.get_init() and pygame.display.get_surface() is not None:
+                    pygame.event.set_grab(False)
+            except Exception:
+                pass
         self._peer_addr = None
         self._client_tick = 0.0
         self._latest_snap_tick = None
@@ -4830,6 +7250,9 @@ class MatchScreen(object):
         self._pause_rects = {}
         self._wait_rects = {}
         self._lobby_rects = {}
+        self._buy_open = False
+        self._buy_rects = {}
+        self._spectate_idx = 0
         # Hold-Tab standings overlay. Kept as a flag set on keydown and cleared
         # on keyup rather than read from the global key state, so a Tab that was
         # already down when the window gained focus cannot leave it stuck open.
@@ -4838,6 +7261,14 @@ class MatchScreen(object):
         self._remote_firing_prev = {}
         self._want_weapon = None
         self._want_cycle = False
+        self._want_drop = False
+        self._want_pickup = False
+        self._want_throw = 0
+        self._util_sel = 0
+        self._bot_dir = None
+        self._bot_count = 0
+        self._lobby_overlay = False
+        self._df_act_client = None
         self._toast = ""
         self._toast_left = 0.0
         self._last_recv = None
@@ -4858,6 +7289,7 @@ class MatchScreen(object):
         self.share_host = ""
         self.share_port = 0
         self.forwarded = False
+        self._port_verified = None
         self.forward_note = ""
         self._udp_public_ok = None
         self._tunnel_pending = False
@@ -4867,8 +7299,36 @@ class MatchScreen(object):
         self._playit_active = False
         self._network_check_pending = False
 
+    def _is_defusal(self):
+        if self.sim is not None:
+            return self.sim.rules.mode == AR.MODE_DEFUSAL
+        return (self._match_state or {}).get("mode", self.mode_name) == AR.MODE_DEFUSAL
+
+    def _request_buy(self, item_id):
+        """Buy one item from the Defusal Buy Menu (host local or TCP to host)."""
+        if self.mode == "hosting" and self.sim is not None:
+            ok, note = self.sim.buy_item(0, item_id)
+            self._say(note, 1.4)
+            if ok:
+                self.sess.world = self.sim.snapshot_entities()
+                self.sess.broadcast()
+                self._publish_room_state(force=True)
+            return ok
+        msg = P.make_buy(item_id)
+        if msg is not None:
+            return self._send_reliable(msg)
+        return False
+
     def maps(self):
-        return sorted(AR.ARENAS)
+        return AR.maps_for_mode(self.mode_name)
+
+    def open_join_direct(self, address):
+        """Open the match screen on JOIN MATCH and connect to ``address`` immediately."""
+        self.open_panel()
+        self.panel_tab = "join"
+        self.address = str(address or "").strip()[:ADDR_MAX_CHARS]
+        self.selected_field = "address"
+        self.request_join()
 
     def close(self):
         """Leave the match and drop every socket."""
@@ -4877,5 +7337,8 @@ class MatchScreen(object):
         self._reconnect_target = None
         self._reconnect_deadline = 0.0
         self._teardown()
+        if self._owns_lan_scanner:
+            _disc.close_shared_lan_scanner()
+            self._owns_lan_scanner = False
         self.mode = "closed"
         self.status = ""

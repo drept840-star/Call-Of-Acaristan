@@ -334,16 +334,50 @@ def _build_smoke_base(warmth, variant, shade_col=(36, 36, 40)):
         return surf
 
 
+def _smoke_base(warmth, variant, shade_col=(36, 36, 40)):
+    warmth = max(0, min(4, int(warmth)))
+    variant = int(variant) % 6
+    bkey = (warmth, variant, tuple(shade_col))
+    base = _lru_get(_SMOKE_BASE, bkey)
+    if base is None:
+        base = _lru_put(_SMOKE_BASE, bkey, _build_smoke_base(warmth, variant, shade_col), 64)
+    return bkey, base
+
+
+def _bed_base(variant, pulse_q):
+    key = (variant % 6, pulse_q % 7)
+    hit = _lru_get(_BED_BASE, key)
+    if hit is None:
+        hit = _lru_put(_BED_BASE, key, _build_bed_base(*key), 48)
+    return key, hit
+
+
+_PREWARMED = [False]
+
+
+def prewarm():
+    """Eagerly bake procedural flame, smoke and coal-bed bases at load time."""
+    if _PREWARMED[0]:
+        return
+    _PREWARMED[0] = True
+    for v in range(_N_VARIANTS):
+        for f in range(_N_FRAMES):
+            _base_flame(v, f)
+    for w in range(5):
+        for v in range(6):
+            _smoke_base(w, v)
+    for v in range(6):
+        for pq in range(7):
+            _bed_base(v, pq)
+
+
 def smoke_puff_surface(warmth, variant, rad, alpha, shade_col=(36, 36, 40)):
     """Cached soft turbulent smoke puff scaled to ``(rad*2, rad*2)`` at ``alpha``."""
     warmth = max(0, min(4, int(warmth)))
     variant = int(variant) % 6
     rad = max(3, min(140, int(rad)))
     alpha = max(8, min(255, int(alpha) // 8 * 8))
-    bkey = (warmth, variant, tuple(shade_col))
-    base = _lru_get(_SMOKE_BASE, bkey)
-    if base is None:
-        base = _lru_put(_SMOKE_BASE, bkey, _build_smoke_base(warmth, variant, shade_col), 64)
+    bkey, base = _smoke_base(warmth, variant, shade_col)
     skey = (bkey, rad, alpha)
     hit = _lru_get(_SMOKE_SCALED, skey)
     if hit is not None:
@@ -570,12 +604,37 @@ def emit_flame_sprite(t_ms, seed=0, width_m=1.0, height_m=2.0, heat=1.0, drift=0
     def draw_depth(s, sx, sy, scale, z, occ_depth, limit):
         _render(s, sx, sy, scale, z, occ_depth, limit)
 
+    def _gl_surf(sx, sy, scale, z):
+        w = int(round(width_m * scale))
+        h = int(round(height_m * scale * proj_up))
+        if w < 4 or h < 5:
+            return ()
+        body0, add0 = _base_flame(variant, frame_idx)
+        bw = _qsize(w, 300)
+        bh = _qsize(h, 380)
+        dx = int(round(sx - bw * 0.5 + drift * scale * 0.15))
+        pu = max(0.30, abs(cam_up_y))
+        base_px = sy + base_off_m * scale * pu
+        dy = int(round(base_px - bh * 0.92))
+        z_bot = max(0.1, z - base_off_m * cam_fwd_y - 0.28)
+        top_dh = max(0.0, (base_px - dy) / max(1.0, scale * pu))
+        z_top = max(0.1, z + (top_dh - base_off_m) * cam_fwd_y - 0.28)
+        g_body = _clamp(eff_heat, 0.15, 1.0)
+        g_add = min(1.4, max(0.15, eff_heat))
+        vk = variant % _N_VARIANTS
+        fk = frame_idx % _N_FRAMES
+        return (
+            (("f3d_fb", vk, fk), body0, dx, dy, bw, bh, False, g_body, flip_x, z_bot, z_top),
+            (("f3d_fa", vk, fk), add0, dx, dy, bw, bh, True, g_add, flip_x, z_bot, z_top),
+        )
+
     draw.phys_occ = True
     draw.strict_occ = True
     draw.occ_bias = 0.28
     draw.bounds_m = (width_m * 0.72, height_m * 0.85)
     draw.bounds_cap_px = (300, 380)
     draw.draw_depth = draw_depth
+    draw._gl_surf = _gl_surf
     return draw
 
 
@@ -602,11 +661,15 @@ def ember_bed_sprite(rad_m, seed=0, t_ms=0.0, heat=1.0, squash=0.62):
         h = max(4, int(round(w * squash)))
         if w < 5 or h < 4:
             return ()
-        scorch, coals = _scaled_bed(variant, pulse_q, w, h, eff_heat)
-        bw, bh = scorch.get_size()
+        bkey, (scorch0, coals0) = _bed_base(variant, pulse_q)
+        bw, bh = _qsize(w, 280), _qsize(h, 240)
         dx, dy = int(round(sx - bw * 0.5)), int(round(sy - bh * 0.5))
-        return (("bed_s", variant, pulse_q, w, h, eff_heat), scorch, dx, dy, bw, bh, False), \
-               (("bed_c", variant, pulse_q, w, h, eff_heat), coals, dx, dy, bw, bh, True)
+        g = _clamp(eff_heat, 0.15, 1.2)
+        z_lim = max(0.05, z - 0.18)
+        return (
+            (("f3d_bs", bkey), scorch0, dx, dy, bw, bh, False, min(1.0, g), False, z_lim, z_lim),
+            (("f3d_bc", bkey), coals0, dx, dy, bw, bh, True, g, False, z_lim, z_lim),
+        )
 
     draw._gl_surf = _gl_surf
     draw.strict_occ = True
@@ -670,12 +733,46 @@ def emit_smoke(t_ms, seed=0, size_m=2.0, heat=1.0, compact=False,
     def draw_depth(s, sx, sy, scale, z, occ_depth, limit):
         _render(s, sx, sy, scale, z, occ_depth, limit)
 
+    def _gl_surf(sx, sy, scale, z):
+        if size_m <= 0.0 or scale < 0.4:
+            return ()
+        unit = min(40.0, size_m * scale)
+        if unit < 0.8:
+            return ()
+        puffs = [
+            ((t_ms * (0.00022 if compact else 0.00016) + i / float(n_puffs) + seed * 0.137) % 1.0, i)
+            for i in range(n_puffs)
+        ]
+        out = []
+        z_lim = max(0.05, z - 0.25)
+        for age, i in sorted(puffs, reverse=True):
+            fade_in = min(1.0, age / 0.14)
+            fade_out = (1.0 - age) ** 1.35
+            peak_a = 128.0 if compact else 156.0
+            opacity = int(peak_a * min(1.2, max(0.25, heat)) * fade_in * fade_out)
+            if opacity < 8:
+                continue
+            radius = max(4, min(72, ((int(unit * (0.34 + age * (0.85 if compact else 1.18))) + 2) // 4) * 4))
+            warmth = max(0, min(4, int((1.0 - age * 2.3) * 4.5 * min(1.0, heat))))
+            drift = (
+                age * age * (0.65 if compact else 1.05)
+                + math.sin(age * 6.0 + seed_ph) * age * 0.36
+                + math.sin(age * 11.0 + i * 2.1) * age * 0.14
+            )
+            ox = sx + unit * drift
+            oy = sy - unit * (age * rise_k + age * age * 0.35) * proj_up
+            bkey, base = _smoke_base(warmth, (int(seed) + i) % 6, shade_col)
+            out.append((("f3d_sm", bkey), base, int(ox - radius), int(oy - radius),
+                        radius * 2, radius * 2, False, opacity / 255.0, False, z_lim, z_lim))
+        return out
+
     draw.phys_occ = True
     draw.strict_occ = True
     draw.occ_bias = 0.25
     draw.bounds_m = (size_m * 1.9, size_m * (rise_k + 1.4))
     draw.bounds_cap_px = (120, 220)
     draw.draw_depth = draw_depth
+    draw._gl_surf = _gl_surf
     return draw
 
 
@@ -736,12 +833,41 @@ def embers_sprite(t_ms, seed=0, spread_m=0.7, height_m=2.4, n=10, heat=1.0,
     def draw_depth(s, sx, sy, scale, z, occ_depth, limit):
         _render(s, sx, sy, scale, z, occ_depth, limit)
 
+    def _gl_lines(sx, sy, scale, z):
+        if scale < 0.8 or heat <= 0.05:
+            return ()
+        segs = []
+        for i in range(n):
+            h1 = ((i * 7919 + seed * 104729) % 1000) / 1000.0
+            h2 = ((i * 6007 + seed * 13 + 311) % 997) / 997.0
+            cycle_ms = 1150.0 + 750.0 * h2
+            age = ((t_ms + h1 * cycle_ms) % cycle_ms) / cycle_ms
+            fade = (1.0 - age) ** 1.1 * min(1.0, age / 0.10) * min(1.0, heat)
+            if fade <= 0.08:
+                continue
+            swirl = math.sin(age * 7.5 + h1 * math.tau + seed) * (0.25 + 0.75 * age)
+            ox = ((h1 - 0.5) * 0.9 + swirl * 0.55) * spread_m * scale
+            rise_m = (0.15 + age * height_m)
+            oy = -rise_m * scale * proj_up
+            px, py = sx + ox, sy + oy
+            col = (
+                int(min(255, (185 + 70 * fade) * min(1.0, heat))),
+                int(min(255, (38 + 188 * fade * fade))),
+                int(min(255, 16 + 115 * (fade ** 3))),
+                int(min(255, 255 * fade)),
+            )
+            sz = 2.0 if (fade > 0.55 and scale > 8.0) else 1.2
+            ty = py + max(1.0, 0.05 * scale) if (fade > 0.45 and scale > 6.0) else py + sz
+            segs.append(((px, py), (px, ty), col, sz))
+        return segs
+
     draw.phys_occ = True
     draw.strict_occ = True
     draw.occ_bias = 0.22
     draw.bounds_m = (spread_m * 1.4 + 0.2, height_m * 1.15 + 0.2)
     draw.bounds_cap_px = (220, 300)
     draw.draw_depth = draw_depth
+    draw._gl_lines = _gl_lines
     return draw
 
 
@@ -762,6 +888,17 @@ def _halo_sprite(col, radius_m, t_ms, seed, intensity=0.45, max_px=96):
     draw.light_soft = True
     draw.bounds_m = (radius_m, radius_m)
     draw.bounds_cap_px = (max_px, max_px)
+    if k > 0.02:
+        draw._gl_spec = {
+            "kind": "halo",
+            "col": col,
+            "radius_m": float(radius_m),
+            "max_px": float(max_px),
+            "intensity": float(k),
+            "power": 2.3,
+            "peak": 0.85,
+            "hdr": 1.05,
+        }
     return draw
 
 
@@ -790,6 +927,14 @@ def emit_fire(r, pos, t_ms, seed=0, size=1.0, heat=1.0, smoky=True, embers=True,
 
     w_m = size * (1.28 if is_25d else 1.12)
     h_m = size * (1.85 if is_25d else 2.25) * (0.78 + 0.22 * min(heat, 1.3))
+    mob_fast = bool(getattr(r, "_mobile_fast", False))
+    p_dens = 1.0
+    if mob_fast:
+        try:
+            from game import perf_governor as _pg  # lazy: keep fire3d lightweight
+            p_dens = _pg.particle_density()
+        except Exception:
+            p_dens = 0.75
 
     if bed and y < 0.45:
         r.add_sprite(
@@ -799,7 +944,7 @@ def emit_fire(r, pos, t_ms, seed=0, size=1.0, heat=1.0, smoky=True, embers=True,
             layer=1, bias=-0.15,
         )
 
-    if smoky:
+    if smoky and (not mob_fast or p_dens >= 0.40):
         # Start inside the upper flame body so smoke grows seamlessly from tips
         r.add_sprite(
             (x, y + h_m * (0.48 if is_25d else 0.52), z),
@@ -808,8 +953,8 @@ def emit_fire(r, pos, t_ms, seed=0, size=1.0, heat=1.0, smoky=True, embers=True,
             layer=layer, bias=-0.12,
         )
 
-    # Secondary wider orange flank tongue (adds parallax depth & asymmetry)
-    if size >= 0.35:
+    # Secondary wider orange flank tongue (adds parallax depth & asymmetry; skipped on mobile to cut overdraw)
+    if size >= 0.35 and not mob_fast:
         r.add_sprite(
             (x, y + h_m * 0.34, z),
             emit_flame_sprite(t_ms, seed=seed + 19, width_m=w_m * 1.10, height_m=h_m * 0.78,
@@ -829,7 +974,7 @@ def emit_fire(r, pos, t_ms, seed=0, size=1.0, heat=1.0, smoky=True, embers=True,
         layer=layer, bias=0.14,
     )
 
-    if glow:
+    if glow and (not mob_fast or p_dens >= 0.55):
         r.add_sprite(
             (x, y + h_m * 0.42, z),
             _halo_sprite((255, 118, 32), size * 2.1, t_ms, seed=seed,
@@ -839,6 +984,8 @@ def emit_fire(r, pos, t_ms, seed=0, size=1.0, heat=1.0, smoky=True, embers=True,
 
     if embers:
         cnt = 6 if is_25d else 10
+        if mob_fast:
+            cnt = max(2, int(round(cnt * p_dens)))
         r.add_sprite(
             (x, y + size * 0.25, z),
             embers_sprite(t_ms, seed=seed + 5, spread_m=size * 0.65, height_m=h_m * 1.25,

@@ -7,9 +7,10 @@ downed helicopter, a few Guards, a rescue bird on its way in.
    visible bullet flight and visceral impact: he drops to his knees in the
    snow and gets his line before pitching forward.
 2. Retardovici takes a Guard radio, on Biribel's channel, crouched behind the
-   wreck: four lines.  Then he stands.  The game waits for the shot.
-3. The shot: flying round, hitstop, gore spray & snow pool, scope recoil.
-   The scene hands off to the epilogue.
+   wreck: three lines.  Then he stands.  The game waits for the shot.
+3. The shot: hitstop & slow-motion impact, cut down to the floodlit pad as he
+   falls beside the burning wreck, the blinking radio hissing in the crimson
+   snow, wide pull-back as the rescue bird aborts, fade into the epilogue.
 
 Scope: mouse aims, wheel / RMB cycles zoom, hold SHIFT to hold breath
 (limited, then the sway comes back worse), wind and drop are real.  If the
@@ -118,9 +119,20 @@ BOLT_S = 1.3
 BREATH_S = 4.0
 RESCUE_S = 48.0
 SLOWMO = 0.45
-FLIGHT_S = 0.22
-FLIGHT_KILL_S = 0.26
+FLIGHT_S = 0.12
+FLIGHT_KILL_S = 0.15
 LINE_S = 4.2
+LINE_GAP_S = 0.55
+# Post-kill 4-beat pad sequence (performance seconds after pres impact_t)
+PRES_CUT_PAD_S = 0.30
+PRES_CUT_RADIO_S = 2.35
+PRES_CUT_WIDE_S = 4.65
+PRES_SLAM_S = 0.88
+PRES_HISS_ON_S = 1.65
+PRES_HISS_OFF_S = 4.25
+PRES_FADE_START_S = 6.05
+PRES_FADE_DUR_S = 1.45
+PRES_END_S = 7.85
 RADIO_LINES = (
     "He always gets someone else to pull the trigger.",
     "Your friends on Route 12, now me. And he's sitting somewhere warm waiting for morning.",
@@ -208,9 +220,9 @@ _P_IMPACT = dict(POSES["stand"], spine=-24, twist=-22, head_p=-30, lsh_p=44, lsh
                  rsh_p=86, rsh_r=64, rel=14, lhip_p=-8, rkn=12)
 _P_BUCKLE = dict(POSES["slump"], spine=20, twist=-10, head_p=-10, lsh_p=52, lsh_r=-10, lel=82,
                  rsh_p=34, rsh_r=44, rel=32, lhip_p=34, lkn=62, rhip_p=42, rkn=74)
-_P_DEAD = dict(POSES["dead_back"], body_r=-10, twist=-12, head_p=6, head_y=20,
+_P_DEAD = dict(POSES["dead_back"], body_r=-6, twist=-10, head_p=6, head_y=20,
                lhip_p=2, lhip_r=10, lkn=4, rhip_p=2, rhip_r=14, rkn=6,
-               lank=18, rank=18, lsh_p=24, lsh_r=38, lel=34, rsh_p=14, rsh_r=52, rel=24)
+               lank=18, rank=18, lsh_p=0, lsh_r=22, lel=8, rsh_p=0, rsh_r=30, rel=6)
 
 
 def _blood_mist_sprite(age_s, is_head=False):
@@ -254,6 +266,21 @@ def _blood_mist_sprite(age_s, is_head=False):
             _FX_CACHE[key] = img
         s.blit(img, (int(sx - img.get_width() * 0.5), int(sy - img.get_height() * 0.5)))
 
+    def _gl_surf(sx, sy, scale, z):
+        if fade <= 0.03 or scale < 0.2:
+            return ()
+        px = max(6, min(96, int(rad_m * scale)))
+        key = ("bmist2", px // 2, int(round(fade * 10)), bool(is_head))
+        img = _FX_CACHE.get(key)
+        if img is None:
+            draw(pygame.Surface((1, 1), pygame.SRCALPHA), 0, 0, scale, z)
+            img = _FX_CACHE.get(key)
+        if img is None:
+            return ()
+        iw, ih = img.get_size()
+        return ((key, img, int(sx - iw * 0.5), int(sy - ih * 0.5), iw, ih, False),)
+
+    draw._gl_surf = _gl_surf
     draw.bounds_m = (rad_m * 1.15, rad_m * 1.15)
     draw.bounds_cap_px = (100, 100)
     return draw
@@ -311,6 +338,22 @@ def _snow_geyser_sprite(age_s, seed=0):
             _FX_CACHE[key] = img
         s.blit(img, (int(sx - img.get_width() * 0.5), int(sy - img.get_height() + 5)))
 
+    def _gl_surf(sx, sy, scale, z):
+        if fade <= 0.03 or scale < 0.2:
+            return ()
+        pw = max(6, min(88, int(w_m * scale)))
+        ph = max(8, min(120, int(h_m * scale)))
+        key = ("sgeyser2", pw // 2, ph // 2, int(round(fade * 10)))
+        img = _FX_CACHE.get(key)
+        if img is None:
+            draw(pygame.Surface((1, 1), pygame.SRCALPHA), 0, 0, scale, z)
+            img = _FX_CACHE.get(key)
+        if img is None:
+            return ()
+        iw, ih = img.get_size()
+        return ((key, img, int(sx - iw * 0.5), int(sy - ih + 5), iw, ih, False),)
+
+    draw._gl_surf = _gl_surf
     draw.bounds_m = (w_m * 1.25, h_m * 1.25)
     draw.bounds_cap_px = (96, 132)
     return draw
@@ -390,7 +433,8 @@ class RidgeScene:
         self.line_i = 0
         self.rescue = RESCUE_S
         self.fail_t = -1.0
-        self.wind = self.rng.choice((-1.0, 1.0)) * self.rng.uniform(2.0, 5.5)
+        self.wind = 0.0
+        self._snow_drift = 2.6
         self.guards = [dict(x=g[0], y=0.0, z=g[2], alive=True, dead_t=-9.0, head=False,
                             flinch_t=-9.0, yaw=_yaw_to(g, EYE))
                        for g in GUARDS]
@@ -414,7 +458,9 @@ class RidgeScene:
         self.shake_until = -1.0
         self.muzzle_flash_t = -9.0
         self._cap = None   # (t0, who, text, dur, typewriter)
+        self._cap_vo_ms = 0
         self._cap_real = 0.0
+        self._line_until_real = 0.0
         self._lb = 0.0
         self.intro_u = 0.0
         self._intro_clicked = False
@@ -433,6 +479,9 @@ class RidgeScene:
         self._breath_puffs = []
         self._silence_until = -1.0
         self._wind_only_at = -1.0
+        self._pres_slam_done = False
+        self._pres_hiss_off = False
+        self._pres_flash_t = -9.0
         self._periph_state = None
         self._u_gun_xform = None
 
@@ -633,9 +682,94 @@ class RidgeScene:
         self.phase_start = self.t
         self.phase_t = 0.0
 
-    def _set_caption(self, who, text, dur, typewriter=False):
+    def _set_caption(self, who, text, dur, typewriter=False, pad=LINE_GAP_S):
+        ms = 0
+        try:
+            from audio import voice
+            ms = voice.play_line(who, text, cut=False)
+        except Exception:
+            ms = 0
+        if ms:
+            dur = max(dur, ms / 1000.0 + pad)
         self._cap = (self._cap_real, who, text, dur, typewriter)
-        self.say(who, text, dur)
+        self._cap_vo_ms = int(ms or 0)
+        self._line_until_real = self._cap_real + dur
+        self.lines.append((self.t, who, text, dur))
+        del self.lines[:-6]
+        return dur
+
+    @staticmethod
+    def _pres_time_scale(age):
+        if age < 0.0:
+            return 1.0
+        if age < 0.85:
+            return 0.26 + 0.74 * _ease(age / 0.85)
+        return 1.0
+
+    def _pres_base_pos(self):
+        return (PRES_AT[0] + _SHOT_FWD[0] * 1.15, 0.0, PRES_AT[2] + _SHOT_FWD[1] * 1.15)
+
+    def _pres_dead_pos(self):
+        bp = self._pres_base_pos()
+        return (bp[0] + _SHOT_FWD[0] * 0.80, 0.0, bp[2] + _SHOT_FWD[1] * 0.80)
+
+    def _pres_cine_active(self):
+        return (self.phase == "pres_down" and self.impact_t is not None
+                and self._p_impact_age() >= PRES_CUT_PAD_S)
+
+    def _radio_prop(self):
+        for pr in self.dropped_props:
+            if pr["kind"] == "radio":
+                return pr
+        return None
+
+    def _pres_cine_cam(self):
+        """Return ``(eye, tgt, fov, roll)`` for the 3 post-scope pad cuts."""
+        age = self._p_impact_age()
+        dp = self._pres_dead_pos()
+
+        def wp(fwd, right, y, origin=dp):
+            return (origin[0] + _SHOT_FWD[0] * fwd + _RIGHT_XZ[0] * right,
+                    y,
+                    origin[2] + _SHOT_FWD[1] * fwd + _RIGHT_XZ[1] * right)
+
+        if age < PRES_CUT_RADIO_S:
+            # Beat 2: Low 3/4 side cut on the pad — Retardovici falls against the burning VIP chopper & truck glow.
+            u = _ease((age - PRES_CUT_PAD_S) / (PRES_CUT_RADIO_S - PRES_CUT_PAD_S))
+            e0, e1 = wp(-2.95, -3.95, 1.38), wp(-2.35, -3.15, 0.98)
+            t0, t1 = wp(0.25, 0.40, 0.96), wp(0.50, 0.35, 0.36)
+            eye = tuple(e0[i] + (e1[i] - e0[i]) * u for i in range(3))
+            tgt = tuple(t0[i] + (t1[i] - t0[i]) * u for i in range(3))
+            return eye, tgt, 50.0 - 5.0 * u, -1.4 * (1.0 - u)
+
+        if age < PRES_CUT_WIDE_S:
+            # Beat 3: Ground-level close-up on his blinking radio hissing in the crimson snow.
+            u = _ease((age - PRES_CUT_RADIO_S) / (PRES_CUT_WIDE_S - PRES_CUT_RADIO_S))
+            pr = self._radio_prop()
+            if pr is not None:
+                rp = (pr["x"], max(0.05, pr["y"]), pr["z"])
+            else:
+                rp = wp(0.25, -1.25, 0.06)
+            e0 = (rp[0] - _SHOT_FWD[0] * 0.92 - _RIGHT_XZ[0] * 1.18,
+                  0.46,
+                  rp[2] - _SHOT_FWD[1] * 0.92 - _RIGHT_XZ[1] * 1.18)
+            e1 = (rp[0] - _SHOT_FWD[0] * 0.78 - _RIGHT_XZ[0] * 1.02,
+                  0.38,
+                  rp[2] - _SHOT_FWD[1] * 0.78 - _RIGHT_XZ[1] * 1.02)
+            # Frame the blinking radio cleanly in the lower-left foreground with Retardovici & wreck fire behind.
+            t0 = (rp[0] * 0.78 + dp[0] * 0.22, 0.14, rp[2] * 0.78 + dp[2] * 0.22)
+            t1 = (rp[0] * 0.74 + dp[0] * 0.26, 0.18, rp[2] * 0.74 + dp[2] * 0.26)
+            eye = tuple(e0[i] + (e1[i] - e0[i]) * u for i in range(3))
+            tgt = tuple(t0[i] + (t1[i] - t0[i]) * u for i in range(3))
+            return eye, tgt, 40.0 - 3.0 * u, 0.8
+
+        # Beat 4: Off-axis high wide pull-back showing both fallen bodies, stunned guards, wreck fire & aborting chopper.
+        u = _ease((age - PRES_CUT_WIDE_S) / (PRES_END_S - PRES_CUT_WIDE_S))
+        e0, e1 = wp(-6.2, -10.2, 4.9), wp(-8.8, -13.6, 7.8)
+        t0, t1 = wp(-0.4, 0.4, 0.8), wp(0.2, 0.8, 1.8)
+        eye = tuple(e0[i] + (e1[i] - e0[i]) * u for i in range(3))
+        tgt = tuple(t0[i] + (t1[i] - t0[i]) * u for i in range(3))
+        return eye, tgt, 52.0 + 4.0 * u, 0.0
 
     def _bullet_pos(self, b, u):
         p0, p1 = b["p0"], b["p1"]
@@ -692,12 +826,16 @@ class RidgeScene:
                 "vyaw": 240.0, "vpitch": 380.0, "rest": False,
             })
         elif kind == "pres":
+            pp = self.pres_spot()[0]
+            # Toss the radio softly onto open floodlit snow to his left (facing the pad close-up camera).
             self.dropped_props.append({
                 "kind": "radio",
-                "x": PRES_AT[0] + 0.22, "y": 1.35, "z": PRES_AT[2] - 0.05,
-                "vx": d[0] * 1.8 + 1.1, "vy": 3.1, "vz": d[2] * 1.8 - 0.4,
-                "yaw": 40.0, "pitch": 0.0, "roll": 0.0,
-                "vyaw": 420.0, "vpitch": 620.0, "rest": False,
+                "x": pp[0] - _RIGHT_XZ[0] * 0.28, "y": 1.32, "z": pp[2] - _RIGHT_XZ[1] * 0.28,
+                "vx": _SHOT_FWD[0] * 0.45 - _RIGHT_XZ[0] * 1.45,
+                "vy": 2.45,
+                "vz": _SHOT_FWD[1] * 0.45 - _RIGHT_XZ[1] * 1.45,
+                "yaw": 38.0, "pitch": 0.0, "roll": 0.0,
+                "vyaw": 340.0, "vpitch": 520.0, "rest": False,
             })
 
     def _spawn_snow_impact(self, end, near_feet=False):
@@ -724,7 +862,8 @@ class RidgeScene:
         if b is None or b["resolved"]:
             return
         b["resolved"] = True
-        self.trails.append((self._cap_real, [self._bullet_pos(b, i / 4.0) for i in range(5)]))
+        self.trails.append((self._cap_real,
+                            [self._bullet_pos(b, u) for u in (0.18, 0.30, 0.44, 0.58, 0.72, 0.85, 0.96)]))
         name = b["kind"]
         head = b["head"]
         hit_pos = b["p1"]
@@ -741,6 +880,8 @@ class RidgeScene:
 
         self.stop_until_real = self._cap_real + 0.055
         self.shake_until = self._cap_real + 0.14
+        self.hit_mark = self._cap_real
+        self.hit_head = bool(head)
         self._spawn_gore(hit_pos, d, head, name)
         if name == "ucilev":
             self.u_headshot = bool(head)
@@ -752,20 +893,24 @@ class RidgeScene:
         elif name == "pres":
             self.p_headshot = bool(head)
             self.impact_t = self.t
-            self.slow_until = self.t + 0.42
+            self.slow_until = self.t + 0.85
             self._abort_t = self.t
-            self._snd("dead_carrier")
-            self._snd("body_hit", 6, bool(head), True, 0.92)
+            self._pres_slam_done = False
+            self._pres_hiss_off = False
+            self._pres_flash_t = self._cap_real
+            self._cap = None
+            self.stop_until_real = self._cap_real + (0.090 if head else 0.070)
+            self.shake_until = self._cap_real + 0.22
             self._snd("ridge_kill_silence")
-            self._silence_until = self._cap_real + 1.45
-            self._wind_only_at = self._cap_real + 1.45
+            self._snd("dead_carrier")
+            self._snd("body_hit", 6, bool(head), False, 0.92)
+            self._silence_until = self._cap_real + PRES_HISS_ON_S
+            self._wind_only_at = self._cap_real + PRES_HISS_OFF_S
             try:
                 audio.fade_out_music(30)
             except Exception:
                 pass
         else:
-            self.hit_mark = self._cap_real
-            self.hit_head = bool(head)
             g = self.guards[int(name[1:])]
             g["alive"] = False
             g["dead_t"] = self.t
@@ -781,7 +926,10 @@ class RidgeScene:
         if self.bullet is not None and not self.bullet["resolved"] and self._cap_real >= self.bullet["t_end"]:
             self._resolve_bullet()
         sdt = max(0.0, self._cap_real - max(prev_real, self.stop_until_real))
-        dt = sdt * (SLOWMO if self.t < self.slow_until else 1.0)
+        if self.phase == "pres_down" and self.impact_t is not None:
+            dt = sdt * self._pres_time_scale(self._p_impact_age())
+        else:
+            dt = sdt * (SLOWMO if self.t < self.slow_until else 1.0)
         self.t += dt
         self.phase_t += dt
         if self.intro_u < 1.0:
@@ -793,13 +941,20 @@ class RidgeScene:
             self._snd("exhale")
         self._intro_mist = max(0.0, self._intro_mist - raw * 0.85)
         want_lb = 1.0 if self.phase in ("u_down", "radio", "pres_down") else 0.0
-        self._lb += (want_lb - self._lb) * min(1.0, raw * 4.5)
+        self._lb += (want_lb - self._lb) * min(1.0, raw * (8.0 if self._pres_cine_active() else 4.5))
         want_hud = 1.0 if self.phase in ("ucilev", "u_down") else 0.0
         self._hud_alpha += (want_hud - self._hud_alpha) * min(1.0, raw * 1.4)
-        if self._cap_real >= self._silence_until:
-            if self.phase == "pres_down" and self._wind_only_at >= 0.0 and self._cap_real >= self._wind_only_at:
+        if self.phase == "pres_down" and self.impact_t is not None:
+            p_age_bed = self._p_impact_age()
+            if p_age_bed >= PRES_HISS_OFF_S:
+                if not self._pres_hiss_off:
+                    self._pres_hiss_off = True
+                    self._snd("dead_carrier")
                 self._snd("bed", "ridge_wind_only")
-            elif self.phase == "radio":
+            elif p_age_bed >= PRES_HISS_ON_S:
+                self._snd("bed", "ridge_standoff")
+        elif self._cap_real >= self._silence_until:
+            if self.phase == "radio":
                 self._snd("bed", "ridge_radio")
             elif self.phase == "wait":
                 self._snd("bed", "ridge_standoff")
@@ -930,21 +1085,35 @@ class RidgeScene:
                 imp_age = self._u_impact_age()
                 if imp_age > 1.05 and self.line_i == 0:
                     self.line_i = 1
-                    self._set_caption("UCILEV", UCILEV_LINE, 2.9, typewriter=True)
-                if self.t >= self.slow_until and imp_age > 4.0:
+                    self._set_caption("UCILEV", UCILEV_LINE, 3.0, typewriter=True, pad=0.65)
+                if (self.t >= self.slow_until and imp_age > 4.65
+                        and self._cap_real >= self._line_until_real):
                     self._set_phase("radio")
                     self.line_i = 0
+                    self._line_until_real = self._cap_real
         elif self.phase == "radio":
-            n = int(self.phase_t / LINE_S)
-            while self.line_i <= n and self.line_i < len(RADIO_LINES):
-                self._set_caption("RETARDOVICI", RADIO_LINES[self.line_i], LINE_S, typewriter=True)
-                self._snd("pa_squelch")
-                self.line_i += 1
-            if self.phase_t >= LINE_S * len(RADIO_LINES):
+            if self.line_i < len(RADIO_LINES):
+                if self._cap_real >= self._line_until_real:
+                    pad = 0.70 if self.line_i == len(RADIO_LINES) - 1 else 0.60
+                    min_dur = 3.6 if self.line_i == len(RADIO_LINES) - 1 else LINE_S
+                    self._set_caption("RETARDOVICI", RADIO_LINES[self.line_i], min_dur,
+                                      typewriter=True, pad=pad)
+                    self._snd("pa_squelch")
+                    self.line_i += 1
+            elif self._cap_real >= self._line_until_real:
                 self._set_phase("wait")
         elif self.phase == "pres_down":
-            if self.impact_t is not None and self.t >= self.slow_until and self._p_impact_age() > 4.0:
-                self.finish("win")
+            if self.impact_t is not None:
+                p_age = self._p_impact_age()
+                if not self._pres_slam_done and p_age >= PRES_SLAM_S:
+                    self._pres_slam_done = True
+                    if self.audio is not None:
+                        try:
+                            self.audio._one("m8_fall_heavy", 0.82)
+                        except Exception:
+                            pass
+                if p_age >= PRES_END_S:
+                    self.finish("win")
 
         if self.impacts:
             self.impacts = [x for x in self.impacts if self.t - x[0] < 1.0]
@@ -1119,14 +1288,13 @@ class RidgeScene:
                                  rad * 0.68, (108, 12, 16), 0.041, 2.2))
         p_age = self._p_impact_age()
         if self.phase == "pres_down" and self.impact_t is not None and p_age > 0.30:
-            k = clamp((p_age - 0.30) / 2.2, 0.0, 1.0)
-            rad = 0.16 + 0.74 * k
-            _w.add(r, _pool_mesh(PRES_AT[0] + _SHOT_FWD[0] * 0.65,
-                                 PRES_AT[2] + _SHOT_FWD[1] * 0.65,
-                                 rad, (58, 5, 9), 0.038, 3.7))
-            _w.add(r, _pool_mesh(PRES_AT[0] + _SHOT_FWD[0] * 0.65,
-                                 PRES_AT[2] + _SHOT_FWD[1] * 0.65,
-                                 rad * 0.66, (102, 11, 15), 0.041, 4.5))
+            k = clamp((p_age - 0.30) / 3.2, 0.0, 1.0)
+            rad = 0.16 + 0.82 * k
+            bp = self._pres_base_pos()
+            px_p = bp[0] + _SHOT_FWD[0] * 0.65
+            pz_p = bp[2] + _SHOT_FWD[1] * 0.65
+            _w.add(r, _pool_mesh(px_p, pz_p, rad, (58, 5, 9), 0.038, 3.7))
+            _w.add(r, _pool_mesh(px_p, pz_p, rad * 0.66, (102, 11, 15), 0.041, 4.5))
         for t0, pos, is_head in self.blood_bursts:
             r.add_sprite(pos, _blood_mist_sprite(self._cap_real - t0, is_head), layer=_fx.FX_LAYER)
         for t0, pos in self.snow_plumes:
@@ -1141,30 +1309,44 @@ class RidgeScene:
             m.faces = list(mesh.faces)
             _w.add(r, m)
             if pr["kind"] == "radio":
-                r.add_sprite((pr["x"], pr["y"] + 0.08, pr["z"]),
-                             _fx.beacon((255, 52, 42), 0.16, int(tm), period_ms=700.0),
-                             layer=_fx.FX_LAYER)
+                alive_tx = not (self.phase == "pres_down" and self.impact_t is not None
+                                and self._p_impact_age() >= PRES_HISS_OFF_S)
+                if alive_tx:
+                    r.add_sprite((pr["x"], pr["y"] + 0.06, pr["z"]),
+                                 _fx.beacon((255, 52, 42), 0.16, int(tm), period_ms=700.0),
+                                 layer=_fx.FX_LAYER)
 
     def _draw_bullet(self, r, tm):
         b = self.bullet
         if b is not None and not b["resolved"]:
             u = clamp((self._cap_real - b["t0"]) / max(0.01, b["dur"]), 0.0, 1.0)
-            head = self._bullet_pos(b, u)
-            tail = self._bullet_pos(b, max(0.0, u - 0.14))
-            wake = self._bullet_pos(b, max(0.0, u - 0.42))
-            r.add_line3d(wake, tail, (186, 204, 232), 1, layer=3)
-            r.add_line3d(tail, head, (255, 236, 176), 2, layer=4)
-            r.add_sprite(head, _fx.glow((255, 224, 150), 0.22, int(tm),
-                                        core=(255, 250, 220), intensity=1.1, max_px=12),
-                         layer=_fx.FX_LAYER)
-        for t0, pts in self.trails:
+            if u >= 0.10:
+                head = self._bullet_pos(b, u)
+                tail = self._bullet_pos(b, max(0.10, u - 0.11))
+                wake = self._bullet_pos(b, max(0.10, u - 0.26))
+                r.add_line3d(wake, tail, (168, 192, 226), 1, layer=2)
+                r.add_line3d(tail, head, (255, 228, 164), 2, layer=2)
+                r.add_sprite(head, _fx.glow((255, 212, 132), 0.12, int(tm),
+                                            core=(255, 252, 236), intensity=1.35, max_px=7),
+                             layer=_fx.FX_LAYER)
+                for wk_u in (max(0.14, u - 0.14), max(0.18, u - 0.24)):
+                    wp = self._bullet_pos(b, wk_u)
+                    r.add_sprite(wp, _fx.haze((196, 212, 236), 0.16, int(tm),
+                                              seed=820, intensity=0.20), layer=2)
+        drift_v = getattr(self, "_snow_drift", 2.6)
+        for ti, (t0, pts) in enumerate(self.trails):
             el = self._cap_real - t0
             if el >= 0.55:
                 continue
-            fade = (1.0 - el / 0.55) ** 1.6
-            col = (int(110 + 95 * fade), int(124 + 95 * fade), int(146 + 98 * fade))
-            for pa, pb in zip(pts, pts[1:]):
-                r.add_line3d(pa, pb, col, 1, layer=3)
+            fu = el / 0.55
+            fade = (1.0 - fu) ** 1.5
+            for pi, p in enumerate(pts):
+                vp = (p[0] + _RIGHT_XZ[0] * drift_v * el * 0.22,
+                      p[1] + el * 0.26,
+                      p[2] + _RIGHT_XZ[1] * drift_v * el * 0.22)
+                r.add_sprite(vp, _fx.haze((188, 206, 232), 0.14 + 0.34 * fu, int(tm),
+                                          seed=840 + ti * 13 + pi, intensity=0.22 * fade),
+                             layer=2)
 
     def _draw_particles_2d(self, r, surface):
         for _t0, x, y, z, vx, vy, vz, size, col in self.blood:
@@ -1194,28 +1376,29 @@ class RidgeScene:
             px = int(clamp(size * r.focal / max(depth, 0.2) * WIDTH / float(r.w), 2.0, 9.0))
             surface.fill(col, (int(sx) - px // 2, int(sy) - px // 2, px, px))
 
-    def _draw_ridge_snow(self, r, tm):
+    def _draw_ridge_snow(self, r, tm, origin=None, yaw=None):
         """Wind-driven high-altitude Carpathian snow streaks across the ridge and clearing."""
         if self._reduced_motion():
             return
-        yr = math.radians(self.yaw)
+        o = EYE if origin is None else origin
+        yr = math.radians(self.yaw if yaw is None else yaw)
         fx, fz = math.sin(yr), math.cos(yr)
         rx, rz = math.cos(yr), -math.sin(yr)
-        wind_v = self.wind * 1.2
-        col = (118, 134, 164)
+        wind_v = getattr(self, "_snow_drift", 2.6) * 1.15
+        col = (132, 148, 178)
         for i in range(24):
-            df = 6.0 + ((i * 3.3) % 36.0)
+            df = 4.0 + ((i * 2.7) % 28.0) if origin is not None else 6.0 + ((i * 3.3) % 36.0)
             ox = ((i * 53 + self.t * wind_v * 3.2) % 32.0) - 16.0
             oy = (((i * 29) % 15 - 6) - (self.t * 3.0 + i * 0.7) % 12.0) * 0.65
             p0 = (
-                EYE[0] + fx * df + rx * ox,
-                EYE[1] + oy,
-                EYE[2] + fz * df + rz * ox,
+                o[0] + fx * df + rx * ox,
+                o[1] + oy,
+                o[2] + fz * df + rz * ox,
             )
-            p1 = (p0[0] + rx * (self.wind * 0.045), p0[1] - 0.14, p0[2] + rz * (self.wind * 0.045))
+            p1 = (p0[0] + rx * (wind_v * 0.045), p0[1] - 0.14, p0[2] + rz * (wind_v * 0.045))
             r.add_line3d(p0, p1, col, 1, layer=2)
 
-    def _populate_world(self, r, tm, ie, peripheral=False):
+    def _populate_world(self, r, tm, ie, peripheral=False, cam_eye=None, cam_yaw=None):
         del _w.LAST[:]
         CS.put_helicopter(r, HELI_CRASH_AT, HELI_CRASH_YAW, 5.0, 14.0, 0.0, 0.0, burned=True)
         _f3d.emit_fire(r, (HELI_CRASH_AT[0] - 0.8, 0.65, HELI_CRASH_AT[2] + 0.5), tm, seed=19,
@@ -1277,9 +1460,18 @@ class RidgeScene:
                  and not (self.phase == "u_down" and self.impact_t is None))
         if not u_hit:
             u_hum = _w.hum("ucilev")
-            u_pose = _w.life_pose(u_pose, int(tm), 0.08, 34)
-            u_pose, r_orig, r_basis = hold_frame(u_hum, u_pose, u_pos, u_yaw,
-                                                 weapon="sniper_rifle", mode="port")
+            mob_fast = bool(getattr(r, "_mobile_fast", False))
+            # Cache Ucilev's iterative 2-arm IK hold (~8 Hz on mobile, per-frame on desktop)
+            u_bucket = int(tm // 125) if mob_fast else int(tm)
+            u_key = (u_pos, round(u_yaw, 2), u_bucket)
+            u_cached = getattr(self, "_u_hold_cache", None)
+            if u_cached is not None and u_cached[0] == u_key:
+                u_pose, r_orig, r_basis = u_cached[1]
+            else:
+                u_pose = _w.life_pose(u_pose, int(tm), 0.08, 34)
+                u_pose, r_orig, r_basis = hold_frame(u_hum, u_pose, u_pos, u_yaw,
+                                                     weapon="sniper_rifle", mode="port")
+                self._u_hold_cache = (u_key, (u_pose, r_orig, r_basis))
             self._u_gun_xform = (r_orig, r_basis)
         u_flags = ("head_wound",) if (u_hit and self.u_headshot) else ()
         _w.actor(r, "ucilev", u_pose, u_pos, u_yaw, int(tm),
@@ -1289,24 +1481,70 @@ class RidgeScene:
         if not u_hit and self._u_gun_xform is not None:
             ro, rb = self._u_gun_xform
             rm = _intro_rifle_mesh()
-            m_gun = Mesh()
-            m_gun.verts = [v_add(ro, m_apply(rb, v)) for v in rm.verts]
-            m_gun.faces = list(rm.faces)
-            _w.add(r, m_gun)
+            if hasattr(r, "add_packed") and hasattr(r, "pack"):
+                import numpy as np
+                pk = getattr(self, "_u_gun_packed", None)
+                if pk is None or pk[0] != id(r):
+                    faces = [(f[0], f[1], f[2], f[3], None, f[4]) for f in rm.faces]
+                    pk = (id(r), r.pack(rm.verts, faces))
+                    self._u_gun_packed = pk
+                arr = pk[1]
+                if arr is not None:
+                    rot = np.asarray(rb, dtype=np.float32).reshape(3, 3)
+                    out = arr.copy()
+                    out[:, 0:3] = arr[:, 0:3] @ rot.T + np.asarray(ro, dtype=np.float32)
+                    out[:, 6:9] = arr[:, 6:9] @ rot.T
+                    r.add_packed(out)
+            else:
+                m_gun = Mesh()
+                m_gun.verts = [v_add(ro, m_apply(rb, v)) for v in rm.verts]
+                m_gun.faces = list(rm.faces)
+                _w.add(r, m_gun)
 
+        p_down = (self.phase == "pres_down" and self.impact_t is not None)
+        p_age_g = self._p_impact_age() if p_down else 0.0
         for i, g in enumerate(self.guards):
             flinching = g["alive"] and 0.0 <= self.t - g["flinch_t"] < 3.5
-            pose = dict(POSES["kneel"] if flinching else POSES["ready"]) if g["alive"] else dict(POSES["dead_back"])
+            g_yaw = g["yaw"] if i != 2 else _yaw_to((g["x"], 0.0, g["z"]), self.rescue_pos())
+            if not g["alive"]:
+                pose = dict(POSES["dead_back"])
+            elif p_down:
+                # Surviving guards recoil, turn toward Retardovici, drop to a knee / glance back at the ridge.
+                to_pres = _yaw_to((g["x"], 0.0, g["z"]), p_pos)
+                to_ridge = _yaw_to((g["x"], 0.0, g["z"]), EYE)
+                turn_k = _ease((p_age_g - 0.18) / 0.55)
+                g_yaw = g_yaw + R._wrap(to_pres - g_yaw) * turn_k
+                if p_age_g < 1.65:
+                    k_drop = _ease((p_age_g - 0.25) / 0.65)
+                    base_g = dict(POSES["ready"], head_p=-6.0)
+                    kneel_g = dict(POSES["kneel"], spine=16.0, head_p=18.0)
+                    pose = _mix_pose(base_g, kneel_g, k_drop if i != 1 else k_drop * 0.45)
+                else:
+                    look_up = _ease((p_age_g - 1.95) / 0.90)
+                    if i == 1:
+                        g_yaw = to_pres + R._wrap(to_ridge - to_pres) * look_up
+                        pose = dict(POSES["ready"], spine=4.0, head_p=-14.0 * look_up)
+                    else:
+                        pose = dict(POSES["kneel"], spine=16.0 - 8.0 * look_up,
+                                    head_p=18.0 - 28.0 * look_up)
+            elif flinching:
+                pose = dict(POSES["kneel"])
+            elif i == 0:
+                pose = dict(POSES["crouch"], spine=14.0, head_y=-14.0 + 12.0 * math.sin(self.t * 0.55))
+            elif i == 1:
+                pose = dict(POSES["ready"], head_y=18.0 * math.sin(self.t * 0.42 + 1.2))
+            else:
+                pose = dict(POSES["kneel"], head_p=-16.0, head_y=-12.0)
             g_hit = not g["alive"]
-            g_amp = 0.0 if g_hit else (0.06 if self.phase == "pres_down" else 0.25)
-            _w.actor(r, ("guard", "rifle"), pose, (g["x"], 0.0, g["z"]), g["yaw"], int(tm),
+            g_amp = 0.0 if g_hit else (0.14 if p_down else 0.25)
+            _w.actor(r, ("guard", "rifle"), pose, (g["x"], 0.0, g["z"]), g_yaw, int(tm),
                      seed=300 + i, amp=g_amp, rifle_on=g["alive"],
                      hd=g_hit, wound=3 if g_hit else 0, bloody=g_hit,
                      flags=("os12", "head_wound") if (g_hit and g.get("head")) else ("os12",))
 
         for bi, (bt0, bx, by, bz) in enumerate(self._breath_puffs):
             bu = clamp((self._cap_real - bt0) / 1.35, 0.0, 1.0)
-            bpos = (bx + self.wind * 0.08 * bu, by + 0.24 * bu, bz)
+            bpos = (bx + getattr(self, "_snow_drift", 2.6) * 0.08 * bu, by + 0.24 * bu, bz)
             r.add_sprite(bpos, _fx.haze((212, 224, 242), 0.14 + 0.22 * bu, int(tm),
                                         seed=700 + bi, intensity=0.22 * (1.0 - bu)),
                          layer=_fx.FX_LAYER)
@@ -1324,7 +1562,7 @@ class RidgeScene:
 
         if not peripheral:
             self._draw_bullet(r, tm)
-        self._draw_ridge_snow(r, tm)
+        self._draw_ridge_snow(r, tm, origin=cam_eye, yaw=cam_yaw)
 
         mf_age = self._cap_real - self.muzzle_flash_t
         if 0.0 <= mf_age < 0.08:
@@ -1333,12 +1571,7 @@ class RidgeScene:
             rad_f = 0.48 if self._flash_reduction() else 0.85
             r.add_sprite(fp, _fx.flash(int(mf_age * 1000.0), (255, 224, 165), rad_f, 80), layer=_fx.FX_LAYER)
 
-        if peripheral and ie >= 0.85:
-            sy, sp = self.sway()
-            ryaw = self.yaw + sy + self.kick_yaw
-            rpitch = self.pitch + sp + self.kick
-            CS.put(r, "m8d_ridge_perch_gun", _perch_gun_mesh, EYE, ryaw, rpitch, 0.0)
-        elif ie < 0.92:
+        if not peripheral and ie < 0.72:
             sy, sp = self.sway()
             ryaw = self.yaw + sy - 10.0 * (1.0 - ie)
             rpitch = self.pitch + sp - 14.0 * (1.0 - ie)
@@ -1346,6 +1579,37 @@ class RidgeScene:
             off_l = (0.14 * (1.0 - ie), -0.14 * (1.0 - ie) - 0.04, 0.42 - 0.14 * ie)
             r_pos = v_add(EYE, m_apply(basis, off_l))
             CS.put(r, "m8d_ridge_intro_rifle", _intro_rifle_mesh, r_pos, ryaw, rpitch, 0.0)
+
+    def _dynamic_lights(self, close_cine=False):
+        """Combine pad lights with two shadow-casting volumetric spots (escort truck + rescue chopper)."""
+        mul = 0.42 if close_cine else 1.0
+        out = [dict(l, intensity=l["intensity"] * mul) for l in _pad_lights()]
+        # Volumetric headlight beam from parked Guard truck across the snowy clearing
+        t_src = CS._xf((0.0, 1.15, 2.95), TRUCK_AT, TRUCK_YAW, 0.0, 0.0)
+        tdx, tdy, tdz = PRES_AT[0] - t_src[0], 0.9 - t_src[1], PRES_AT[2] - t_src[2]
+        tdn = math.sqrt(tdx * tdx + tdy * tdy + tdz * tdz) or 1.0
+        out.insert(0, {
+            "pos": t_src, "color": (255, 222, 164), "intensity": 0.72 if close_cine else 2.35, "range": 34.0 if close_cine else 38.0,
+            "kind": "spot", "dir": (tdx / tdn, tdy / tdn, tdz / tdn), "cone": 0.82, "shadow": True,
+        })
+        # Incoming rescue helicopter downward white searchlight sweeping toward the LZ
+        rp = self.rescue_pos()
+        rdx, rdy, rdz = PAD[0] - rp[0], 0.5 - rp[1], PAD[2] - rp[2]
+        rdn = math.sqrt(rdx * rdx + rdy * rdy + rdz * rdz) or 1.0
+        out.insert(1, {
+            "pos": (rp[0], rp[1] - 0.5, rp[2]), "color": (212, 232, 255), "intensity": 0.65 if close_cine else 2.6,
+            "range": 110.0, "kind": "spot", "dir": (rdx / rdn, rdy / rdn, rdz / rdn),
+            "cone": 0.88, "shadow": True,
+        })
+        if self.phase == "pres_down" and self.impact_t is not None and self._p_impact_age() < PRES_HISS_OFF_S:
+            pr = self._radio_prop()
+            if pr is not None:
+                pulse = 0.34 if (int(self._cap_real * 1000.0) % 700) < 350 else 0.14
+                out.append({
+                    "pos": (pr["x"], max(0.09, pr["y"] + 0.05), pr["z"]),
+                    "color": (255, 42, 32), "intensity": pulse, "range": 1.15,
+                })
+        return out
 
     def draw(self, surface):
         if not self._active:
@@ -1355,34 +1619,86 @@ class RidgeScene:
         tgt = (EYE[0] + d[0] * 50.0, EYE[1] + d[1] * 50.0, EYE[2] + d[2] * 50.0)
         ie = self._optic_ease()
         cur_fov = PERIPH_FOV + (self.fov() - PERIPH_FOV) * ie
-        lights = _pad_lights()
+        lights = self._dynamic_lights()
         pools = _pad_pools()
 
-        # 1. Peripheral 1x ridge-perch render (always live on GL; throttled on software backend)
-        periph_surf = _get_surf("periph", WIDTH, HEIGHT)
+        # Post-shot 3-beat pad sequence: skip scope blur/peripheral pass for full crisp widescreen cuts.
+        if self._pres_cine_active():
+            cine_lights = self._dynamic_lights(close_cine=True)
+            cine_pools = [dict(p, intensity=p["intensity"] * 0.48) for p in pools]
+            c_eye, c_tgt, c_fov, c_roll = self._pres_cine_cam()
+            c_yaw = _yaw_to(c_eye, c_tgt)
+            r = DS.ridge_frame(PAD, c_eye, c_tgt, c_fov, t=int(tm), lights=cine_lights, pools=cine_pools, roll=c_roll)
+            r.volumetrics = 0.08
+            r.char_pop = 0.16
+            r.height_fog = (0.004, 0.0, 10.0, (10, 15, 26))
+            self._populate_world(r, tm, ie, peripheral=False, cam_eye=c_eye, cam_yaw=c_yaw)
+            DS.ridge_present(r, surface, bloom=0.18, bloom_knee=0.95)
+            self._draw_particles_2d(r, surface)
+            self._draw_pres_flash(surface)
+            draw_vignette(surface, 130)
+            fade_k = _ease((self._p_impact_age() - PRES_FADE_START_S) / PRES_FADE_DUR_S)
+            if fade_k > 0.01:
+                surface.blit(_get_veil(int(255 * fade_k)), (0, 0))
+            self._letterbox(surface)
+            self._hud(surface)
+            return
+
+        # 1. Peripheral 1x ridge-perch render (live on desktop GL; throttled + fast blur on mobile/SW)
         r_probe = DS.ridge_renderer(PAD, EYE)
         is_gl = getattr(r_probe, "backend", "") == "gl"
-        need_periph = is_gl or self._periph_state is None or (
-            abs(self.yaw - self._periph_state[0]) > 0.25
-            or abs(self.pitch - self._periph_state[1]) > 0.25
-            or (self.t - self._periph_state[2]) > 0.18
-        )
-        if need_periph:
-            r = DS.ridge_frame(PAD, EYE, tgt, PERIPH_FOV, t=int(tm), lights=lights, pools=pools)
-            self._populate_world(r, tm, ie, peripheral=True)
-            CS.present(r, periph_surf)
-            self._periph_state = (self.yaw, self.pitch, self.t)
+        mob_fast = bool(getattr(r_probe, "_mobile_fast", False))
+        if not mob_fast:
+            try:
+                from game import perf_governor as _pg
+                mob_fast = _pg.mobile_active()
+            except Exception:
+                mob_fast = False
 
-        # Creamy 2-stage optical defocus & smooth vignette dimming outside the optic
-        blur_m = _get_surf("blur_m", WIDTH // 3, HEIGHT // 3)
-        blur_q = _get_surf("blur_q", WIDTH // 6, HEIGHT // 6)
-        blur_out = _get_surf("blur_out", WIDTH, HEIGHT)
-        pygame.transform.smoothscale(periph_surf, (WIDTH // 3, HEIGHT // 3), blur_m)
-        pygame.transform.smoothscale(blur_m, (WIDTH // 6, HEIGHT // 6), blur_q)
-        pygame.transform.smoothscale(blur_q, (WIDTH, HEIGHT), blur_out)
-        surface.blit(blur_out, (0, 0))
-        periph_dim = _get_periph_tint()
-        surface.blit(periph_dim, (0, 0), special_flags=pygame.BLEND_RGB_MULT)
+        if mob_fast:
+            need_periph = self._periph_state is None or (
+                abs(self.yaw - self._periph_state[0]) > 0.9
+                or abs(self.pitch - self._periph_state[1]) > 0.9
+                or (self.t - self._periph_state[2]) > 0.12
+            )
+            blur_out = _get_surf("blur_out", WIDTH, HEIGHT)
+            if need_periph:
+                periph_small = _get_surf("periph_mob", 240, 168)
+                blur_mob = _get_surf("blur_mob", 120, 84)
+                r = DS.ridge_frame(PAD, EYE, tgt, PERIPH_FOV, t=int(tm), lights=lights, pools=pools)
+                self._populate_world(r, tm, ie, peripheral=True)
+                reset_pbo = getattr(r, "reset_pbo", None)
+                if reset_pbo is not None:
+                    reset_pbo()
+                DS.ridge_present(r, periph_small)
+                if reset_pbo is not None:
+                    reset_pbo()
+                pygame.transform.scale(periph_small, (120, 84), blur_mob)
+                pygame.transform.scale(blur_mob, (WIDTH, HEIGHT), blur_out)
+                blur_out.blit(_get_periph_tint(), (0, 0), special_flags=pygame.BLEND_RGB_MULT)
+                self._periph_state = (self.yaw, self.pitch, self.t)
+            surface.blit(blur_out, (0, 0))
+        else:
+            periph_surf = _get_surf("periph", WIDTH, HEIGHT)
+            need_periph = is_gl or self._periph_state is None or (
+                abs(self.yaw - self._periph_state[0]) > 0.25
+                or abs(self.pitch - self._periph_state[1]) > 0.25
+                or (self.t - self._periph_state[2]) > 0.18
+            )
+            if need_periph:
+                r = DS.ridge_frame(PAD, EYE, tgt, PERIPH_FOV, t=int(tm), lights=lights, pools=pools)
+                self._populate_world(r, tm, ie, peripheral=True)
+                DS.ridge_present(r, periph_surf)
+                self._periph_state = (self.yaw, self.pitch, self.t)
+
+            # Soft natural optical defocus keeping the snowy Carpathian canyon readable outside the tube
+            blur_m = _get_surf("blur_m", WIDTH // 4, HEIGHT // 4)
+            blur_out = _get_surf("blur_out", WIDTH, HEIGHT)
+            pygame.transform.smoothscale(periph_surf, (WIDTH // 4, HEIGHT // 4), blur_m)
+            pygame.transform.smoothscale(blur_m, (WIDTH, HEIGHT), blur_out)
+            surface.blit(blur_out, (0, 0))
+            periph_dim = _get_periph_tint()
+            surface.blit(periph_dim, (0, 0), special_flags=pygame.BLEND_RGB_MULT)
         if self.hold_frost > 0.02:
             veil = _get_veil(int(68 * self.hold_frost))
             surface.blit(veil, (0, 0))
@@ -1407,7 +1723,7 @@ class RidgeScene:
         scope_surf = _get_surf("scope", WIDTH, HEIGHT)
         r = DS.ridge_frame(PAD, EYE, tgt, cur_fov, t=int(tm), lights=lights, pools=pools, roll=bolt_roll)
         self._populate_world(r, tm, ie, peripheral=False)
-        CS.present(r, scope_surf)
+        DS.ridge_present(r, scope_surf)
         self._draw_particles_2d(r, scope_surf)
 
         frost = clamp(self._intro_mist * 0.75 + self.hold_frost * 0.65, 0.0, 1.0)
@@ -1417,7 +1733,7 @@ class RidgeScene:
             full_rad = int(math.hypot(WIDTH, HEIGHT) * 0.56)
             raw_rad = int(round(full_rad + (target_rad - full_rad) * ie))
             rad = target_rad if raw_rad <= target_rad + 4 else (raw_rad // 8 * 8)
-            if ie < 0.35:
+            if ie < 0.55:
                 surface.blit(scope_surf, (0, 0))
             else:
                 _blit_circular_lens(surface, scope_surf, rad, frost=frost, eye_off=eye_off)
@@ -1425,12 +1741,24 @@ class RidgeScene:
             _blit_circular_lens(surface, scope_surf, target_rad, frost=frost, eye_off=eye_off)
 
         self._scope(surface)
+        self._draw_pres_flash(surface)
         if self.phase == "pres_down" and self.impact_t is not None:
-            fade_k = _ease((self._p_impact_age() - 2.1) / 1.5)
+            fade_k = _ease((self._p_impact_age() - PRES_FADE_START_S) / PRES_FADE_DUR_S)
             if fade_k > 0.01:
                 surface.blit(_get_veil(int(255 * fade_k)), (0, 0))
         self._letterbox(surface)
         self._hud(surface)
+
+    def _draw_pres_flash(self, surface):
+        if self._flash_reduction():
+            return
+        age = self._cap_real - self._pres_flash_t
+        if not (0.0 <= age < 0.14):
+            return
+        k = (1.0 - age / 0.14) ** 1.6
+        veil = _get_veil(int(58 * k))
+        veil.fill((176, 38, 30, int(58 * k)))
+        surface.blit(veil, (0, 0))
 
     def _scope(self, surface):
         cx, cy = WIDTH // 2, HEIGHT // 2
@@ -1440,7 +1768,7 @@ class RidgeScene:
             full_rad = int(math.hypot(WIDTH, HEIGHT) * 0.56)
             raw_rad = int(round(full_rad + (target_rad - full_rad) * ie))
             rad = target_rad if raw_rad <= target_rad + 4 else (raw_rad // 8 * 8)
-            if ie < 0.38:
+            if ie < 0.72:
                 return
         else:
             rad = target_rad
@@ -1479,6 +1807,24 @@ class RidgeScene:
         pygame.draw.line(surface, chev_c, (cx - 6, cy + 6), (cx, cy), 2)
         pygame.draw.line(surface, chev_c, (cx + 6, cy + 6), (cx, cy), 2)
         surface.set_at((cx, cy), (255, 198, 128))
+        # Crisp hit-confirmation cross when a round connects
+        h_age = self._cap_real - self.hit_mark
+        if 0.0 <= h_age < 0.28:
+            hk = 1.0 - h_age / 0.28
+            r0 = int(8 + 4 * (1.0 - hk))
+            r1 = r0 + 7
+            hcol = (248, 198, 92) if self.hit_head else (232, 74, 62)
+            for sx in (-1, 1):
+                for sy in (-1, 1):
+                    pygame.draw.line(surface, hcol, (cx + sx * r0, cy + sy * r0),
+                                     (cx + sx * r1, cy + sy * r1), 2)
+        # Sleek rim bolt-cycle progress bar tucked below the lower scope bezel
+        if 0.0 <= self.t - self.last_shot < BOLT_S and self.phase in ("ucilev", "u_down"):
+            frac = clamp((self.t - self.last_shot) / BOLT_S, 0.0, 1.0)
+            bw = 96
+            bx, by = cx - bw // 2, cy + rad + 18
+            H._bar(surface, bx, by, bw, frac, H.ACCENT, h=4, back=(30, 34, 42))
+            H._text(surface, font_terminal_small, "CYCLING", H.DIM, (cx, by + 8), "midtop")
 
     def _letterbox(self, surface):
         h = int(HEIGHT * 0.095 * R._ease(clamp(self._lb, 0.0, 1.0)))
@@ -1501,7 +1847,12 @@ class RidgeScene:
         if el < 0.0 or el >= dur:
             return
         if use_tw:
-            n = max(1, min(len(text), int(el * 22.0)))
+            vo_ms = getattr(self, "_cap_vo_ms", 0)
+            if vo_ms > 0:
+                from ui import speechbox as _sb
+                n = max(1, _sb.reveal_count(text, el * 1000.0, vo_ms, False))
+            else:
+                n = max(1, min(len(text), int(el * 22.0)))
         else:
             n = len(text)
         a = min(clamp(el / 0.14, 0.0, 1.0), clamp((dur - el) / 0.45, 0.0, 1.0))
@@ -1515,6 +1866,8 @@ class RidgeScene:
         surface.blit(layer, (0, 0))
 
     def _hud(self, surface):
+        from core import subtitles_i18n as _i18n
+        from ui import tactical_hud as TH
         cx, cy = WIDTH // 2, HEIGHT // 2
         if self.fail_t >= 0.0:
             k = clamp((self.t - self.fail_t - 1.5) / 2.0, 0.0, 1.0)
@@ -1526,32 +1879,40 @@ class RidgeScene:
         if self.phase == "pres_down":
             self._draw_caption(surface)
             return
+        head = ""
         if self.phase == "wait" and self.phase_t < 2.2:
-            H.objective(surface, "Shoot anyway")
+            head = "Shoot anyway"
         elif self._hud_alpha > 0.02:
             head = {"ucilev": "Take Ucilev", "u_down": "", "radio": "Listen"}.get(self.phase, "")
-            if head:
-                H.objective(surface, head)
+        if head:
+            tr_h = _i18n.tr_objective(head).upper()
+            sw = max(148, H._render(font_terminal_small, tr_h, H.TEXT).get_width() + 34)
+            surface.blit(TH.tactical_panel_bg(sw, 28, alpha=138), (H.MARGIN - 8, H.MARGIN - 5))
+            H.objective(surface, head)
         if self._hud_alpha > 0.03:
             hud_surf = _get_hud_surf()
             hud_surf.fill((0, 0, 0, 0))
-            x, y = 28, HEIGHT - 154
+            show_hint = (self.t < 8.5 and self.phase == "ucilev")
+            card_w, card_h = (356 if show_hint else 292), (76 if show_hint else 54)
+            px_bl, py_bl = TH.HUD_MARGIN, HEIGHT - TH.HUD_MARGIN - card_h - 62
+            hud_surf.blit(TH.tactical_panel_bg(card_w, card_h, alpha=158), (px_bl, py_bl))
+            x, y = px_bl + 12, py_bl + 8
             rng = math.dist(EYE, PRES_AT)
             H._text(hud_surf, font_terminal_small, "RANGE %d M   ZOOM x%d" % (rng, int(round(72.0 / self.fov()))),
                     H.TEXT, (x, y))
-            arrow = ">" * int(abs(self.wind)) if self.wind > 0 else "<" * int(abs(self.wind))
-            H._text(hud_surf, font_terminal_small, "WIND %.1f M/S %s" % (abs(self.wind), arrow), H.TEXT, (x, y + 22))
             H._text(hud_surf, font_terminal_small, "BREATH [SHIFT]", H.DANGER if self.winded > 0 else H.TEXT,
-                    (x, y + 44))
-            H._bar(hud_surf, x + 150, y + 51, 140, self.breath / BREATH_S, H.ACCENT, h=6)
-            if self.phase in ("ucilev", "wait"):
-                H._text(hud_surf, font_terminal_small, "RESCUE BIRD  %d S" % int(math.ceil(self.rescue)),
-                        H.DANGER if self.rescue < 12 else H.TEXT, (WIDTH - 28, 22), "topright")
-            if self.t < 9.0 and self.phase == "ucilev":
+                    (x, y + 22))
+            H._bar(hud_surf, x + 146, y + 28, 128, self.breath / BREATH_S,
+                   H.DANGER if self.winded > 0 else H.ACCENT, h=5, back=(34, 38, 46))
+            if show_hint:
                 H._text(hud_surf, font_terminal_small, "[RMB / WHEEL] ZOOM   [SHIFT] BREATH   [LMB] FIRE",
-                        H.DIM, (x, y + 68))
-            if self.t - self.last_shot < BOLT_S and self.phase in ("ucilev", "u_down"):
-                H._text(hud_surf, font_terminal_small, "BOLT", H.TEXT, (cx, cy + 40), "midtop")
+                        H.DIM, (x, y + 46))
+            if self.phase in ("ucilev", "wait"):
+                rb_s = "RESCUE BIRD  %d S" % int(math.ceil(self.rescue))
+                rw = max(156, H._render(font_terminal_small, rb_s, H.TEXT).get_width() + 26)
+                hud_surf.blit(TH.tactical_panel_bg(rw, 28, alpha=146), (WIDTH - TH.HUD_MARGIN - rw, 16))
+                H._text(hud_surf, font_terminal_small, rb_s,
+                        H.DANGER if self.rescue < 12 else H.TEXT, (WIDTH - TH.HUD_MARGIN - 10, 21), "topright")
             hud_surf.set_alpha(int(255 * clamp(self._hud_alpha, 0.0, 1.0)))
             surface.blit(hud_surf, (0, 0))
         self._draw_caption(surface)
@@ -1613,12 +1974,12 @@ def _get_periph_tint():
             ys, xs = np.ogrid[:HEIGHT, :WIDTH]
             cx, cy = WIDTH * 0.5, HEIGHT * 0.5
             dist = np.hypot((xs - cx) / (HEIGHT * 0.42), (ys - cy) / (HEIGHT * 0.42))
-            # Smoothly fall from ~0.78 near scope edge to ~0.42 in far corners (readable night ridge)
+            # Smoothly fall from ~0.88 near scope edge to ~0.56 in far corners (readable moonlit gorge)
             u = np.clip((dist - 1.0) / 0.95, 0.0, 1.0)
-            k = 0.78 - 0.36 * (u * u * (3.0 - 2.0 * u))
+            k = 0.88 - 0.32 * (u * u * (3.0 - 2.0 * u))
             arr = pygame.surfarray.pixels3d(t)
-            arr[:, :, 0] = np.clip(k.T * 214.0, 0, 255).astype(np.uint8)
-            arr[:, :, 1] = np.clip(k.T * 228.0, 0, 255).astype(np.uint8)
+            arr[:, :, 0] = np.clip(k.T * 220.0, 0, 255).astype(np.uint8)
+            arr[:, :, 1] = np.clip(k.T * 234.0, 0, 255).astype(np.uint8)
             arr[:, :, 2] = np.clip(k.T * 252.0, 0, 255).astype(np.uint8)
             del arr
         except Exception:

@@ -7,11 +7,87 @@ from engine.core import LEGACY_RNG as _rng_legacy  # RPE6 R6: named 'legacy' rng
 import struct
 import io
 import array
+import sys
 import time
 import os
 
 SAMPLE_RATE = 22050
+MIXER_SAMPLE_RATE = 44100  # real studio OGG assets & voice run at 44.1 kHz
 MAX_AMP = 32767
+
+_SFX_INDEX = None
+
+
+def _sfx_use_procedural():
+    """Return True when ACA_SFX explicitly forces legacy procedural synthesis."""
+    return os.environ.get("ACA_SFX", "").strip().lower() in ("procedural", "legacy", "off")
+
+
+def _sfx_index():
+    """Map sound stem -> full file path under assets/sfx/ (scanned once)."""
+    global _SFX_INDEX
+    if _SFX_INDEX is not None:
+        return _SFX_INDEX
+    idx = {}
+    here = os.path.dirname(os.path.abspath(__file__))
+    # Scan bundled _MEIPASS base first, then EXE/CWD paths so patched files override.
+    candidates = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(os.path.join(meipass, "assets", "sfx"))
+    candidates.extend([
+        os.path.join(os.path.dirname(os.path.dirname(here)), "assets", "sfx"),
+        os.path.join(os.path.abspath("."), "assets", "sfx"),
+    ])
+    seen_dirs = set()
+    for folder in candidates:
+        norm = os.path.normcase(os.path.abspath(folder))
+        if norm in seen_dirs:
+            continue
+        seen_dirs.add(norm)
+        if os.path.isdir(folder):
+            # Prefer .ogg over .wav if both exist (or vice versa: deterministic order)
+            for fn in sorted(os.listdir(folder)):
+                low = fn.lower()
+                if not low.endswith((".ogg", ".wav", ".mp3")):
+                    continue
+                stem = os.path.splitext(fn)[0]
+                if stem not in idx or low.endswith(".ogg"):
+                    idx[stem] = os.path.join(folder, fn)
+    _SFX_INDEX = idx
+    return _SFX_INDEX
+
+
+# Studio OGGs in assets/sfx/ are mastered near full-scale (-0.3 dBFS peak,
+# -14..-19 dBFS RMS), whereas legacy procedural generators peaked much lower.
+# Trim real assets by ~-9.4 dB so SFX sit comfortably with OST and voice-over.
+SFX_ASSET_GAIN = 0.34
+
+
+def _is_real_sfx(name):
+    """True when ``name`` resolves to a real asset in assets/sfx/."""
+    if _sfx_use_procedural() or not name:
+        return False
+    base = str(name).split("~", 1)[0]
+    idx = _sfx_index()
+    if base in idx:
+        return True
+    if base in ("footstep", "footstep_walk", "type_tick"):
+        return f"{base}_1" in idx
+    return False
+
+
+def _load_sfx_asset(name):
+    """Load real recorded SFX from assets/sfx/<name>.ogg/.wav if present."""
+    if _sfx_use_procedural():
+        return None
+    path = _sfx_index().get(name)
+    if not path:
+        return None
+    try:
+        return _load_sound(path)
+    except Exception:
+        return None
 
 def _arr(n):
     return array.array("h", [0]) * n
@@ -1380,12 +1456,43 @@ LAZY_GENS = [
     ("footstep_metal_3", _gen_footstep_metal_c),
     ("footstep_grate_1", _gen_footstep_grate),
     ("footstep_grate_2", _gen_footstep_grate_b),
+    ("footstep_grate_3", _gen_footstep_grate),
     ("footstep_wet_1", _gen_footstep_wet),
     ("footstep_wet_2", _gen_footstep_wet_b),
+    ("footstep_wet_3", _gen_footstep_wet),
     ("footstep_water_1", _gen_footstep_water),
     ("footstep_water_2", _gen_footstep_water_b),
+    ("footstep_water_3", _gen_footstep_water),
     ("footstep_debris_1", _gen_footstep_debris),
     ("footstep_debris_2", _gen_footstep_debris_b),
+    ("footstep_debris_3", _gen_footstep_debris),
+    ("footstep_gravel_1", _gen_footstep_debris),
+    ("footstep_gravel_2", _gen_footstep_debris_b),
+    ("footstep_gravel_3", _gen_footstep_debris),
+    ("footstep_wood_1", _gen_footstep_walk),
+    ("footstep_wood_2", _gen_footstep_walk_b),
+    ("footstep_wood_3", _gen_footstep_walk_c),
+    ("footstep_dirt_1", _gen_footstep_debris),
+    ("footstep_dirt_2", _gen_footstep_debris_b),
+    ("footstep_dirt_3", _gen_footstep_walk_b),
+    ("footstep_grass_1", _gen_footstep_walk),
+    ("footstep_grass_2", _gen_footstep_walk_b),
+    ("footstep_grass_3", _gen_footstep_walk_c),
+    ("footstep_hay_1", _gen_footstep_debris),
+    ("footstep_hay_2", _gen_footstep_walk_c),
+    ("footstep_hay_3", _gen_footstep_debris_b),
+    ("footstep_snow_1", _gen_footstep_debris),
+    ("footstep_snow_2", _gen_footstep_debris_b),
+    ("footstep_snow_3", _gen_footstep_walk_c),
+    ("footstep_mud_1", _gen_footstep_wet),
+    ("footstep_mud_2", _gen_footstep_wet_b),
+    ("footstep_mud_3", _gen_footstep_water),
+    ("footstep_tile_1", _gen_boot_step_tile),
+    ("footstep_tile_2", _gen_footstep),
+    ("footstep_tile_3", _gen_footstep_c),
+    ("footstep_carpet_1", _gen_footstep_walk),
+    ("footstep_carpet_2", _gen_footstep_walk_b),
+    ("footstep_carpet_3", _gen_footstep_walk_c),
     ("enemy_footstep_1", _gen_enemy_footstep),
     ("enemy_footstep_2", _gen_enemy_footstep_b),
     ("enemy_footstep_3", _gen_enemy_footstep_c),
@@ -2754,6 +2861,70 @@ TRAILER_LAZY_GENS = [
 ]
 LAZY_GENS.extend(TRAILER_LAZY_GENS)
 
+
+def _gen_phone_ring():
+    """Mechanical twin-bell Eastern-Bloc rotary telephone ring (double burst)."""
+    dur_s = 0.96
+    n = int(SAMPLE_RATE * dur_s)
+    buf = _arr(n)
+    strike_n = int(SAMPLE_RATE * 0.085)
+    modes_a = [(1.0, 1.0), (2.31, 0.42), (3.85, 0.18)]
+    modes_b = [(1.0, 1.0), (2.28, 0.40), (3.79, 0.16)]
+    bell_a = _plate(strike_n, 1185.0, modes_a, 0.34, decay=32.0)
+    bell_b = _plate(strike_n, 1465.0, modes_b, 0.32, decay=34.0)
+    tick = _noise(int(SAMPLE_RATE * 0.008), 0.12)
+    _bp(tick, 1800, 4800)
+    _env_exp(tick, 1.0, 0.001, 18.0)
+
+    step = int(SAMPLE_RATE * 0.044)
+    for burst_start in (0.02, 0.50):
+        base_i = int(SAMPLE_RATE * burst_start)
+        for k in range(8):
+            off = base_i + k * step
+            _offset_mix(buf, bell_a if (k % 2 == 0) else bell_b, off, 0.85)
+            _offset_mix(buf, tick, off, 0.45)
+    _lp(buf, 5400, poles=1)
+    return _wav(_match_peak(_guard_peak(buf, 0.82), 0.72))
+
+
+def _gen_phone_pickup():
+    """Bakelite handset lift + cradle spring release click."""
+    n = int(SAMPLE_RATE * 0.14)
+    buf = _arr(n)
+    body = _sin(n, 165, 0.28)
+    _env_exp(body, 1.0, 0.001, 32.0)
+    _mix(buf, body)
+    spring = _plate(int(SAMPLE_RATE * 0.06), 1920.0, [(1.0, 1.0), (2.15, 0.4)], 0.24, decay=42.0)
+    _offset_mix(buf, spring, int(SAMPLE_RATE * 0.018), 0.8)
+    clack = _noise(int(SAMPLE_RATE * 0.022), 0.26)
+    _bp(clack, 900, 3200)
+    _env_exp(clack, 1.0, 0.001, 24.0)
+    _offset_mix(buf, clack, int(SAMPLE_RATE * 0.006), 0.9)
+    return _wav(_match_peak(_guard_peak(buf, 0.80), 0.65))
+
+
+def _gen_phone_hangup():
+    """Heavy Bakelite handset slammed back onto the cradle."""
+    n = int(SAMPLE_RATE * 0.17)
+    buf = _arr(n)
+    thud = _sine_sweep(int(SAMPLE_RATE * 0.07), 210, 88, 0.42)
+    _env_exp(thud, 1.0, 0.001, 26.0)
+    _offset_mix(buf, thud, 0, 1.0)
+    clack = _noise(int(SAMPLE_RATE * 0.03), 0.34)
+    _bp(clack, 600, 2600)
+    _env_exp(clack, 1.0, 0.001, 20.0)
+    _offset_mix(buf, clack, int(SAMPLE_RATE * 0.004), 1.0)
+    bounce = _plate(int(SAMPLE_RATE * 0.055), 1420.0, [(1.0, 1.0), (1.84, 0.45)], 0.22, decay=38.0)
+    _offset_mix(buf, bounce, int(SAMPLE_RATE * 0.052), 0.75)
+    return _wav(_match_peak(_guard_peak(buf, 0.85), 0.74))
+
+
+LAZY_GENS.extend([
+    ("phone_ring", _gen_phone_ring),
+    ("phone_pickup", _gen_phone_pickup),
+    ("phone_hangup", _gen_phone_hangup),
+])
+
 # Mission-owned sound sets (e.g. missions.m5.finale_audio) register their
 # generators at runtime through AudioManager.register_lazy_generators.
 
@@ -2928,25 +3099,87 @@ class AudioManager:
                 self._lazy[name] = gen
 
     def _ensure(self, name):
-        """Build a lazily-registered sound on first use, then cache it."""
-        s = self.sounds.get(name)
-        if s is None and name in self._lazy:
-            gen = self._lazy.pop(name)
+        """Load a recorded asset or build a lazily-registered sound on first use."""
+        if name in self.sounds:
+            return self.sounds[name]
+        s = _load_sfx_asset(name)
+        gen = self._lazy.pop(name, None)
+        if s is None and gen is not None:
             try:
                 s = _load(gen())   # generators yield WAV bytes, like the eager path
             except Exception:
                 s = None
+        if s is not None or gen is not None:
             self.sounds[name] = s
         return s
+
+    def warm(self, names=None):
+        """Pre-load recorded assets / pre-synthesize lazy sounds at load time."""
+        keys = list(self._lazy.keys()) if names is None else list(names)
+        for name in keys:
+            self._ensure(name)
 
     def _pick_footstep(self, prefix, count):
         key = f"{prefix}_{_rng_legacy.randint(1, count)}"
         return self.sounds.get(key, self.sounds.get(prefix))
-        
+
+    def play_footstep(self, material="concrete", volume=0.55, walk=False, pan=None):
+        """Play a material-matched footstep, never repeating the exact same take twice."""
+        from core.surfaces import footstep_prefix
+        prefix, count = footstep_prefix(material, walk=walk)
+        count = max(1, int(count))
+        if count > 1:
+            last = self._var_last.get(prefix, -1)
+            pick = self._var_rng.randrange(count - 1)
+            if last >= 0 and pick >= last:
+                pick += 1
+            self._var_last[prefix] = pick
+            key = f"{prefix}_{pick + 1}"
+        else:
+            key = prefix
+        s = self._ensure(key) or self._ensure(prefix) or self._ensure("footstep")
+        if s is None:
+            return None
+        gain = volume * self._var_rng.uniform(0.88, 1.0)
+        c = self.play(key if self.sounds.get(key) is not None else prefix, volume=gain)
+        if c and pan:
+            p = max(-1.0, min(1.0, float(pan)))
+            try:
+                c.set_volume(min(1.0, 1.0 - p), min(1.0, 1.0 + p))
+            except Exception:
+                pass
+        return c
+
     def _init_mixer(self):
         try:
             if not pygame.mixer.get_init():
-                pygame.mixer.init(frequency=SAMPLE_RATE, size=-16, channels=2)
+                _on_android = False
+                try:
+                    from mobile import is_android as _is_android_aud
+                    _on_android = _is_android_aud()
+                except Exception:
+                    pass
+                if _on_android:
+                    # Android OpenSLES/AAudio needs a >=2048-sample buffer (~46 ms)
+                    # to avoid crackling underruns and allowedchanges=0 so SDL2 does
+                    # not silently promote to float32 (which breaks 16-bit radio FX).
+                    try:
+                        pygame.mixer.init(
+                            frequency=MIXER_SAMPLE_RATE,
+                            size=-16,
+                            channels=2,
+                            buffer=2048,
+                            allowedchanges=0,
+                        )
+                    except TypeError:
+                        pygame.mixer.init(
+                            frequency=MIXER_SAMPLE_RATE,
+                            size=-16,
+                            channels=2,
+                            buffer=2048,
+                        )
+                else:
+                    pygame.mixer.init(frequency=MIXER_SAMPLE_RATE, size=-16, channels=2)
         except Exception:
             pass
         try:
@@ -2962,6 +3195,8 @@ class AudioManager:
     def _generate_all(self):
         gens = [
             ("gunshot", _gen_gunshot),
+            ("gunshot_rifle", _gen_gunshot),
+            ("gunshot_suppressed", _gen_gunshot_distant),
             ("gunshot_distant", _gen_gunshot_distant),
             ("shotgun_blast", _gen_shotgun_blast),
             ("shotgun_pump", _gen_shotgun_pump),
@@ -2980,6 +3215,7 @@ class AudioManager:
             ("footstep_walk_2", _gen_footstep_walk_b),
             ("footstep_walk_3", _gen_footstep_walk_c),
             ("melee_hit", _gen_melee_hit),
+            ("melee_swing", _gen_footstep_walk),
             ("bullet_impact", _gen_bullet_impact),
             ("bullet_impact_enemy", _gen_bullet_impact_enemy),
             ("door_creak", _gen_door_creak),
@@ -3021,9 +3257,17 @@ class AudioManager:
             ("crt_thunk", _gen_crt_thunk),
             ("modem_dialup", _gen_modem_dialup),
         ]
+        try:
+            from mobile import is_android as _is_android_audio
+            if _is_android_audio():
+                self.register_lazy_generators(gens)
+                return
+        except Exception:
+            pass
         for name, gen in gens:
             try:
-                self.sounds[name] = _load(gen())
+                loaded = _load_sfx_asset(name)
+                self.sounds[name] = loaded if loaded is not None else _load(gen())
             except Exception as e:
                 print(f"Audio gen failed: {name} - {e}")
 
@@ -3032,19 +3276,26 @@ class AudioManager:
         #   assets/alarm.mp3
         # relative to the game folder/current working directory.
         try:
+            alarm_candidates = [
+                os.path.join(os.path.abspath("."), "assets", "alarm.mp3"),
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "alarm.mp3"),
+                os.path.join(os.path.abspath("."), "First try", "assets", "alarm.mp3"),
+                os.path.join(os.path.abspath("."), "Call of Acaristan", "First try", "assets", "alarm.mp3"),
+                r"Call of Acaristan\First try\assets\alarm.mp3",
+            ]
+            meipass = getattr(sys, "_MEIPASS", None)
+            if meipass:
+                alarm_candidates.insert(1, os.path.join(meipass, "assets", "alarm.mp3"))
             self._load_optional_sound(
                 "mission3_alarm_loop",
-                [
-                    os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "alarm.mp3"),
-                    os.path.join(os.path.abspath("."), "assets", "alarm.mp3"),
-                    os.path.join(os.path.abspath("."), "First try", "assets", "alarm.mp3"),
-                    os.path.join(os.path.abspath("."), "Call of Acaristan", "First try", "assets", "alarm.mp3"),
-                    r"Call of Acaristan\First try\assets\alarm.mp3",
-                ],
+                alarm_candidates,
             )
         except Exception as e:
             print(f"Optional alarm.mp3 load failed: {e}")
                 
+    def _sfx_asset_trim(self, name):
+        return SFX_ASSET_GAIN if _is_real_sfx(name) else 1.0
+
     def _effective_volume(self, name, volume):
         duck = self._duck_factor if name in self._ambience_names and self._duck_frames > 0 else 1.0
         if name == "wind":
@@ -3057,6 +3308,7 @@ class AudioManager:
             volume *= 0.55
         elif name == "elec_hum":
             volume *= 0.50
+        volume *= self._sfx_asset_trim(name)
         # SFX scale applies to all sounds EXCEPT streaming music (which is
         # handled separately via pygame.mixer.music.set_volume). This is
         # what makes the Audio → SFX Volume slider actually audible.
@@ -3066,7 +3318,7 @@ class AudioManager:
         if name in ("footstep", "footstep_walk", "type_tick"):
             variant = f"{name}_{_rng_legacy.randint(1, 3)}"
             s = self._ensure(variant) or self._ensure(name)
-            if name == "type_tick":
+            if name == "type_tick" and (_sfx_use_procedural() or variant not in _sfx_index()):
                 volume = min(1.0, volume * 4.5)
         else:
             s = self._ensure(name)
@@ -3180,11 +3432,13 @@ class AudioManager:
         if dist >= max_dist:
             return None
         attenuation = max(0.0, 1.0 - (dist / max_dist))
-        final_vol = base_volume * self.master_volume * self.sfx_volume * attenuation
+        final_vol = (base_volume * self._sfx_asset_trim(name)
+                     * self.master_volume * self.sfx_volume * attenuation)
         pan = dx / max_dist
         pan = max(-1.0, min(1.0, pan))
         left_vol = final_vol * min(1.0, 1.0 - pan)
         right_vol = final_vol * min(1.0, 1.0 + pan)
+        s.set_volume(1.0)
         channel = s.play()
         if channel:
             channel.set_volume(left_vol, right_vol)
@@ -3286,8 +3540,15 @@ class AudioManager:
         if not os.path.exists(filepath):
             filepath = filename
         if not os.path.exists(filepath):
+            meipass = getattr(sys, "_MEIPASS", None)
+            if meipass:
+                cand = os.path.join(meipass, filename)
+                if os.path.exists(cand):
+                    filepath = cand
+        if not os.path.exists(filepath):
             print(f"Music file not found: {filename}")
             return False
+        filepath = os.path.abspath(filepath)
         try:
             _load_music(filepath)
             self._current_music_vol = volume

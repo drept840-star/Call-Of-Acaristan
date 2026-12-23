@@ -110,18 +110,39 @@ def features(seg, sr, n_frames):
     return [{k: float(min(1.0, v[i])) for k, v in out.items()} for i in idx]
 
 
+# track no -> (bpm, beats_per_bar), matching tools/ost/album.py so --stills/--thumbs/render
+# do not re-synthesize the full track audio just to read its tempo and meter.
+TRACK_TEMPO = {
+    1: (80, 4), 2: (72, 4), 3: (90, 4), 4: (124, 4),
+    5: (76, 4), 6: (108, 4), 7: (100, 4), 8: (66, 4),
+    9: (168, 3.5), 10: (100, 4), 11: (120, 4), 12: (72, 3),
+    13: (114, 4), 14: (68, 4), 15: (162, 6), 16: (84, 3),
+    17: (96, 4), 18: (140, 4), 19: (66, 3), 20: (114, 7),
+}
+
+
 def track_info(num):
     from ost import mv
     title, _sub, build = ALBUM[num - 1]
-    T = build()
     bar0, bars = mv.LOOPS[num]
+    if num in TRACK_TEMPO:
+        bpm, beats = TRACK_TEMPO[num]
+        spb = 60.0 / bpm
+        start = bar0 * beats * spb
+        loop_s = bars * beats * spb
+        return title, start, loop_s, spb, beats
+    T = build()
     start = T.t(bar0, 0)
     loop_s = T.t(bar0 + bars, 0) - start
-    return title, start, loop_s, T.spb
+    return title, start, loop_s, T.spb, T.beats
 
 
 # track no -> loop bar of the thumbnail frame
-THUMB_BAR = {1: 1.0, 2: 6.5, 3: 2.5, 4: 8.02, 5: 6.0, 6: 2.5, 7: 2.5, 8: 2.5}
+THUMB_BAR = {
+    1: 1.0, 2: 6.5, 3: 2.5, 4: 8.02, 5: 6.0, 6: 2.5, 7: 2.5, 8: 2.5,
+    9: 2.2, 10: 2.5, 11: 2.5, 12: 3.0, 13: 2.5, 14: 2.5, 15: 2.5,
+    16: 3.0, 17: 2.5, 18: 2.5, 19: 2.8, 20: 2.5,
+}
 
 
 def thumbnail(num):
@@ -129,11 +150,12 @@ def thumbnail(num):
     from ost import mv
     from ui.pixfont import font
     title, sub, _build = ALBUM[num - 1]
-    _t, _start, loop_s, spb = track_info(num)
+    _t, _start, loop_s, spb, beats = track_info(num)
     scene = mv.SCENES[num](title)
     scene.caption = lambda surf: None
     surf = pygame.Surface((mv.W, mv.H))
-    scene.draw(surf, mv.Frame(THUMB_BAR[num] * 4 * spb, loop_s, spb, dict(low=0.5, mid=0.4, high=0.3, kick=0.0)))
+    scene.draw(surf, mv.Frame(THUMB_BAR[num] * beats * spb, loop_s, spb,
+                              dict(low=0.5, mid=0.4, high=0.3, kick=0.0), beats))
     scene.release()
     img = pygame.transform.scale(surf, (1280, 720))
     band = pygame.Surface((1280, 220), pygame.SRCALPHA)
@@ -156,9 +178,12 @@ FADE = 1.5
 
 def render(num, stills=False, loop=False):
     from ost import mv
-    title, start, loop_s, spb = track_info(num)
+    title, start, loop_s, spb, beats = track_info(num)
     name = f"{num:02d}_{slug(title)}"
-    x, sr = read_wav(os.path.join(WAV_DIR, name + ".wav"))
+    wav_in = os.path.join(WAV_DIR, name + ".wav")
+    if not os.path.exists(wav_in):
+        sys.exit(f"missing {wav_in} -- run: python tools/build_ost.py --wav-only {num}")
+    x, sr = read_wav(wav_in)
     if loop or stills:
         seg, dur, off = loop_audio(x, sr, start, loop_s), loop_s, 0.0
     else:
@@ -171,7 +196,7 @@ def render(num, stills=False, loop=False):
         picks = [int(n * (k + 0.5) / 12) for k in range(12)]
         sheet = pygame.Surface((mv.W // 2 * 4, mv.H // 2 * 3))
         for c, i in enumerate(picks):
-            scene.draw(surf, mv.Frame(i * dur / n, loop_s, spb, feats[i]))
+            scene.draw(surf, mv.Frame(i * dur / n, loop_s, spb, feats[i], beats))
             sheet.blit(pygame.transform.smoothscale(surf, (mv.W // 2, mv.H // 2)),
                        ((c % 4) * mv.W // 2, (c // 4) * mv.H // 2))
         os.makedirs(STILL_DIR, exist_ok=True)
@@ -196,7 +221,7 @@ def render(num, stills=False, loop=False):
            "-movflags", "+faststart", out]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     for i in range(n):
-        scene.draw(surf, mv.Frame((i * dur / n - off) % loop_s, loop_s, spb, feats[i]))
+        scene.draw(surf, mv.Frame((i * dur / n - off) % loop_s, loop_s, spb, feats[i], beats))
         p.stdin.write(pygame.image.tobytes(surf, "RGB"))
     p.stdin.close()
     if p.wait():

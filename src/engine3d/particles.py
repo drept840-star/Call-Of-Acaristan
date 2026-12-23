@@ -13,6 +13,7 @@ __all__ = [
     "PKIND_SMOKE", "PKIND_SPARK", "PKIND_CASING", "PKIND_DUST",
     "PKIND_EMBER", "PKIND_DEBRIS",
     "DKIND_BLOOD", "DKIND_SCORCH", "DKIND_CRATER", "DKIND_IMPACT",
+    "DKIND_TRACK", "DKIND_TYRE", "DKIND_POCK",
     "ParticlePool", "DecalPool", "pack_dots", "pack_blood_decals",
 ]
 
@@ -27,6 +28,20 @@ DKIND_BLOOD = 0
 DKIND_SCORCH = 1
 DKIND_CRATER = 2
 DKIND_IMPACT = 3
+DKIND_TRACK = 4    # directional bootprint in snow/mud
+DKIND_TYRE = 5     # parallel twin tyre tread segment
+DKIND_POCK = 6     # bullet pockmark (concrete/wood/metal; supports wall=True)
+
+_DECAL_WALL_BIT = 16.0
+
+_POCK_COLORS = {
+    "concrete": (54, 52, 48),
+    "stone": (52, 54, 58),
+    "wood": (46, 32, 20),
+    "metal": (38, 42, 48),
+    "dirt": (44, 34, 24),
+    "snow": (118, 128, 144),
+}
 
 
 class ParticlePool:
@@ -241,7 +256,7 @@ class DecalPool:
         self._cursor = 0
 
     def add(self, kind, pos, radius, col=(82, 14, 16), yaw=0.0,
-            life=45.0, alpha=0.92, wet=0.0):
+            life=45.0, alpha=0.92, wet=0.0, wall=False):
         if self.count < self.capacity:
             i = self.count
             self.count += 1
@@ -254,8 +269,50 @@ class DecalPool:
         self.col[i] = (col[0] / 255.0, col[1] / 255.0, col[2] / 255.0, float(alpha))
         self.age[i] = 0.0
         self.life[i] = max(0.5, float(life))
-        self.kind[i] = float(kind)
+        self.kind[i] = float(kind) + (_DECAL_WALL_BIT if wall else 0.0)
         self.wet[i] = float(wet)
+
+    def add_pock(self, pos, normal_xz=None, material="concrete", radius=0.11,
+                 life=45.0, alpha=0.90):
+        """Emit a bullet pockmark on a vertical wall (when ``normal_xz`` is given) or floor."""
+        col = _POCK_COLORS.get(material, _POCK_COLORS["concrete"])
+        if normal_xz is not None:
+            nx, nz = float(normal_xz[0]), float(normal_xz[1])
+            yaw = math.atan2(nx, nz)
+            self.add(DKIND_POCK, pos, radius, col=col, yaw=yaw, life=life, alpha=alpha, wall=True)
+        else:
+            yaw = (float(pos[0]) * 3.1 + float(pos[2]) * 5.7) % math.tau
+            p = (float(pos[0]), float(pos[1]) + 0.015, float(pos[2]))
+            self.add(DKIND_POCK, p, radius, col=col, yaw=yaw, life=life, alpha=alpha, wall=False)
+
+    def add_scorch(self, pos, radius=1.25, crater=True, life=60.0):
+        """Emit a blast scorch mark (and optional inner crater pit) on the ground."""
+        p0 = (float(pos[0]), float(pos[1]) + 0.016, float(pos[2]))
+        yaw = (float(pos[0]) * 1.7 + float(pos[2]) * 2.3) % math.tau
+        self.add(DKIND_SCORCH, p0, radius, col=(22, 20, 20), yaw=yaw, life=life, alpha=0.88)
+        if crater:
+            p1 = (float(pos[0]), float(pos[1]) + 0.020, float(pos[2]))
+            self.add(DKIND_CRATER, p1, radius * 0.56, col=(42, 38, 34),
+                     yaw=yaw + 0.9, life=life, alpha=0.90)
+
+    def add_bootprint(self, pos, yaw, side=1, surface="snow", life=22.0):
+        """Emit a directional bootprint offset left/right by ``side`` (-1 or +1)."""
+        c, s = math.cos(yaw), math.sin(yaw)
+        off = 0.14 * float(side)
+        px = float(pos[0]) + c * off
+        pz = float(pos[2]) - s * off
+        py = float(pos[1]) + 0.014
+        col = (96, 108, 128) if surface == "snow" else (38, 30, 22)
+        alpha = 0.58 if surface == "snow" else 0.52
+        self.add(DKIND_TRACK, (px, py, pz), 0.18, col=col, yaw=yaw, life=life, alpha=alpha)
+
+    def add_tyre(self, pos, yaw, radius=1.05, surface="mud", life=26.0):
+        """Emit a twin parallel tyre-tread segment behind a moving vehicle."""
+        py = float(pos[1]) + 0.015
+        col = (92, 102, 118) if surface == "snow" else (34, 28, 22)
+        alpha = 0.56 if surface == "snow" else 0.48
+        self.add(DKIND_TYRE, (float(pos[0]), py, float(pos[2])), radius,
+                 col=col, yaw=yaw, life=life, alpha=alpha)
 
     def update(self, dt):
         n = self.count

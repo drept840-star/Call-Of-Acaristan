@@ -37,7 +37,11 @@ import sys
 # work, summarised in docs/engine/reports/phase10.md ("2026-10-27
 # addendum"). The Phase 10 e26ff0bd... value remains the historical
 # zero-diff proof for Mission 0's own construction.
-ENGINE_TREE_SHA = "356f0326601f3841b9f283c80cdd106c6464117b0de701951ee6f74c4774dfcb"  # 2026-10-27 ai+collision subsystems, MP/HUD sweep, ai facade
+# Re-frozen 2026-11-27 (104 files): pure engine.audio kernel added
+# (src/engine/audio/{__init__,backend,mixer,bank,spatial,music,synth}.py),
+# plus LightMap reusable scratch buffer (src/engine/lighting/lightmap.py),
+# summarised in docs/engine/reports/phase10.md ("2026-11-27 addendum").
+ENGINE_TREE_SHA = "fcf0e71a63b678a751ce21bb542717b5c062d94bd593104117899398410eaeec"  # 2026-11-27 60fps perf pass
 
 
 def engine_tree_sha(root):

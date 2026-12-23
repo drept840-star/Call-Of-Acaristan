@@ -119,12 +119,15 @@ def _hum(key):
                            brow_t=5, head_w=1.1, stubble=True, stubble_t=0.16,
                            creases=(128, 94, 76), iris=(34, 44, 62))
         elif key == "ucilev":
-            h = humanoid3d("ucilev", rifle="sniper")
+            from cutscenes.cast3d import weapon_asset
+            u_rifle = "sniper_rifle" if weapon_asset("sniper_rifle")[0] is not None else "sniper"
+            h = humanoid3d("ucilev", rifle=u_rifle)
         elif isinstance(key, tuple) and key[0] == "biribel":
             h = humanoid3d("biribel", **biribel_3d(key[1]))   # core.outfits kit
         else:
             h = humanoid3d(key)
-        h = Humanoid(dict(h.spec, articulated_hands=True))
+        from cutscenes.cast3d import third_person_rifle
+        h = third_person_rifle(Humanoid(dict(h.spec, articulated_hands=True)))
         _cache["hum"][key] = h
     return h
 
@@ -219,6 +222,8 @@ def _grade(surface, gamma=0.8, vig=0.42):
     """Film grade for every M5 3D take: lift the crushed software-render
     shadows (gamma LUT) and pull the corners down (vignette) so the eye lands
     on the actors instead of a flat dark frame."""
+    if _ps2._mobile_fast_fx():
+        return
     band = surface.subsurface((0, SAFE_TOP, WIDTH, _FILM_H))
     key = (gamma, vig)
     if key not in _GRADE:
@@ -1089,11 +1094,14 @@ def _leaves(surface, t):
                near_d0=3.0, near_ln=.24, surface=_ending.rain_surface)
     hum = _hum("ucilev")
     moving = _ending.move_weight(t, 650, 2650)
-    pose = _life_pose(_ending.patrol_carry(hum, distance, moving), t, .35, 2)
+    base = _ending.patrol_carry(hum, distance, moving)
     if reaching > 0:
-        pose = _ending.door_reach(hum, pose, pos, yaw,
+        pose = _ending.door_reach(hum, _life_pose(base, t, .35, 2), pos, yaw,
              _ending.door_handle(sx, sy, sz + _ending.ROOF_DOOR_Z, 0), reaching)
-    _life(r, hum, pose, pos, yaw, t, seed=2, amp=0, rifle_on=True)
+        _life(r, hum, pose, pos, yaw, t, seed=2, amp=0, rifle_on=True)
+    else:
+        pose = base
+        _life(r, hum, pose, pos, yaw, t, seed=2, amp=.35, rifle_on=True)
     _ending.rifle_sling(r, hum, pose, pos, yaw)
     r.flush(buf)
     _present(surface, buf)

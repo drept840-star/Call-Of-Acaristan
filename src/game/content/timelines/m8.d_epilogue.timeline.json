@@ -7,7 +7,8 @@
    "speaker": "ANCHOR",
    "text": "Interim President Vasile takes the oath this morning, on the steps of the old courthouse.",
    "hard_cut_in": true,
-   "min_ms": 5400
+   "caption_after_ms": 480,
+   "min_ms": 5800
   },
   {
    "scene": "m8d_vasile_speech",
@@ -19,13 +20,15 @@
    "scene": "m8d_crowd",
    "speaker": "",
    "text": "Biribel in the crowd. Maru beside him on crutches. Bodi and Alex a row behind.",
-   "min_ms": 5000
+   "caption_after_ms": 260,
+   "min_ms": 8000
   },
   {
    "scene": "m8d_eyes",
    "speaker": "",
    "text": "Vasile finds Biribel in the crowd. A tiny nod.",
-   "min_ms": 4200
+   "caption_after_ms": 260,
+   "min_ms": 4700
   },
   {
    "scene": "m8d_biribel_vo",
@@ -43,7 +46,7 @@
    "scene": "m8d_title_card",
    "speaker": "",
    "text": "",
-   "min_ms": 6000,
+   "min_ms": 7500,
    "quiet_ui": true
   }
  ],

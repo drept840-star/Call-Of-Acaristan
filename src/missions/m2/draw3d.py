@@ -54,29 +54,29 @@ WALL_H = {"border": 2.6, "facade": 3.2, "hut": 2.8, "booth": 2.4, "tower": DECK_
 BARRIER_H = 0.8
 SHELTER_H = 1.4
 
-ASPHALT = (34, 36, 37)
-LOT = (68, 76, 77)                 # the concrete lot round the control building
+ASPHALT = (42, 46, 50)
+LOT = (70, 78, 80)                 # the concrete lot round the control building
 GRASS = (56, 80, 48)
-LANE = (145, 130, 60)
-STOP = (150, 145, 120)
-SHOULDER = (120, 115, 90)
+LANE = (154, 138, 66)
+STOP = (158, 152, 128)
+SHOULDER = (132, 128, 104)
 GLASS = (31, 51, 56)
 LIT_GLASS = (150, 118, 66)
-FACADE = (55, 64, 69)
-FACADE_CAP = (105, 119, 121)
+FACADE = (60, 70, 76)
+FACADE_CAP = (106, 120, 122)
 FRAME = (91, 117, 121)
-WALL = (72, 70, 64)
+WALL = (76, 74, 68)
 WALL_CAP = (112, 109, 100)
-STEEL = (58, 62, 64)
+STEEL = (62, 66, 68)
 SIGN = (38, 55, 52)
 CHAR = ((26, 22, 20), 0.85)
 TANK = (150, 146, 132)
 FIRE = (255, 140, 56)
 BLAST = (255, 170, 90)
 VOID = _m1.VOID
-AMBIENT_CONTROL = (146, 158, 136)
-AMBIENT = (118, 130, 158)
-NIGHT = dict(_m1.NIGHT, ambient=0.34, diffuse=0.48, tint=(0.86, 0.92, 1.04))
+AMBIENT_CONTROL = (118, 130, 114)
+AMBIENT = (74, 86, 114)
+NIGHT = dict(_m1.NIGHT, ambient=0.42, diffuse=0.44, tint=(0.90, 0.94, 1.02))
 
 _BUILD = pygame.Rect(MISSION2_BUILDINGS[0])
 _HUT = pygame.Rect(MISSION2_BUILDINGS[1])
@@ -141,19 +141,27 @@ def render_world(surface, v):
     from cutscenes import m6fx3d as _fx
     from cutscenes import m6world3d as _w
     from engine3d import Light
+    from game import perf_governor as _pg
     r, buf = _w.rend(*td.buffer_res(CAM), hdr=True)
-    saved = (r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, getattr(r, "hdr", False))
+    saved = (r.light, r.fog, r.fog_start, r.fog_end, r.light_cap,
+             getattr(r, "light_albedo", False), getattr(r, "light_gain", 1.0),
+             getattr(r, "hdr", False))
     tm = _now_ms()
     try:
+        _pg.apply(r)
         r.light = Light(**NIGHT)
-        r.fog, r.fog_start, r.fog_end = VOID, 32.0, 64.0
+        r.fog, r.fog_start, r.fog_end = VOID, 40.0, 90.0
         r.light_cap = 64
-        r.wetness = 0.48
-        r.height_fog = (0.028, 0.0, 1.6, (14, 18, 26))
+        r.light_albedo = True
+        r.light_gain = 1.05
         v.apply(r)
         if getattr(r, "backend", "") != "gl":
             buf.fill(VOID)
         r.begin()
+        r.wetness = 0.14
+        r.rain_ripples = 0.0
+        r.ground_bounce = (0.30, 0.34, 0.42)
+        r.height_fog = (0.016, 0.0, 1.4, (14, 18, 26))
         first = _w.static_scene(r, ("m2_td3d", id(MISSION2_MAP)))
         ok = False
         try:
@@ -183,6 +191,7 @@ def render_world(surface, v):
             r.flush_to(surface, bg=VOID, post={
                 "bloom": 0.24, "bloom_knee": 0.98,
                 "grade3d": (v, _night_lights() + dyn + cone, AMBIENT_CONTROL if wing == "control" else AMBIENT),
+                "char_lift": 0.85,
             })
             return True
         r.flush(buf, bg=VOID)
@@ -192,7 +201,8 @@ def render_world(surface, v):
         td.disable()                  # next frame is the 2D painter
         return False
     finally:
-        r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, shdr = saved
+        r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, sla, slg, shdr = saved
+        r.light_albedo, r.light_gain = sla, slg
         if hasattr(r, "hdr"):
             r.hdr = shdr
     _fx.present_crisp(buf, surface)
@@ -313,11 +323,57 @@ def _build_set(r):
         _m1._lamp_fixture(r, "fl_m2", col * T + T / 2.0, row * T + T / 2.0 + 0.9 / K, col3)
 
 
-def _paint(r):
-    """Lane dashes, toll stop bars, shoulder ticks, the lot's seams."""
+def _arrow_xz(r, cx, cz, north=True, col=(165, 162, 146)):
+    """Painted highway lane arrow on the asphalt (like M6's road arrows)."""
     from cutscenes import m6world3d as _w
-    from engine3d import quad_xz
+    from engine3d import Mesh, quad_xz
+    y = 0.007
+    s = 1.0 if north else -1.0
+    m = Mesh()
+    # shaft
+    m.add(quad_xz(cx - 0.12, cz - 0.55, cx + 0.12, cz + 0.55, y, col, layer=1))
+    # triangular head
+    tip_z = cz + s * 1.10
+    base_z = cz + s * 0.48
+    pts = [(cx, y, tip_z), (cx + 0.42, y, base_z), (cx - 0.42, y, base_z)]
+    if not north:
+        pts = [pts[0], pts[2], pts[1]]
+    m.face(pts, col, layer=1, double=True)
+    _w.add(r, m)
+
+
+def _paint(r):
+    """Lane dashes, road arrows, curbs/shoulders, grates, manholes, toll stop bars, lot seams."""
+    from cutscenes import m6world3d as _w
+    from engine3d import disc_xz, quad_xz
     y = 0.006
+    # Subtle asphalt expansion joints every 2 tiles so Route 12 reads as paved slabs
+    joint = (36, 39, 43)
+    for row in range(0, MAP_H, 2):
+        for col in range(0, MAP_W, 2):
+            if _glyph(col, row) not in (".", "s", "B"):
+                continue
+            x0, y0 = col * T * K, -row * T * K
+            _w.add(r, quad_xz(x0 - 0.012, y0 - 2 * T * K, x0 + 0.012, y0, 0.003, joint, layer=1))
+            _w.add(r, quad_xz(x0, y0 - 0.012, x0 + 2 * T * K, y0 + 0.012, 0.003, joint, layer=1))
+    # Raised roadside concrete shoulders & curbs along the highway edges (cols 16-17, 53-54)
+    for col, edge_x in ((16, 17 * T * K), (54, 54 * T * K)):
+        for row in range(1, MAP_H - 1):
+            if _glyph(col, row) not in (".", "B"):
+                continue
+            x0, z0 = col * T * K, -row * T * K
+            _w.add(r, quad_xz(x0, z0 - T * K, x0 + T * K, z0, 0.004,
+                              _floor_tex(_tile_col(col, row, (62, 66, 68)), "concrete"), layer=1))
+            _w.add(r, quad_xz(edge_x - 0.07, z0 - T * K, edge_x + 0.07, z0, 0.009, (96, 98, 94), layer=1))
+    # Continuous outer highway shoulder edge lines
+    for edge_col, ox in ((17, 10), (53, 52)):
+        for row in range(1, MAP_H - 1):
+            if _glyph(edge_col, row) not in (".", "s", "d", "g"):
+                continue
+            ex = (edge_col * T + ox) * K
+            z0 = -row * T * K
+            _w.add(r, quad_xz(ex - 0.04, z0 - T * K, ex + 0.04, z0, y, SHOULDER, layer=1))
+    # Lane dashes
     for col in _LANE_COLS:
         x = col * T + 32
         for y0 in range(0, MAP_H * T, 150):
@@ -325,6 +381,13 @@ def _paint(r):
             if _glyph(col, row) not in (".", "s", "d", "g"):
                 continue
             _w.add(r, quad_xz((x - 2.5) * K, -(y0 + 72) * K, (x + 2.5) * K, -y0 * K, y, LANE, layer=1))
+    # Highway lane arrows approaching and leaving the toll plaza
+    for row, north in ((23, True), (41, True), (54, True), (65, True)):
+        for col in (24, 32, 40, 48):
+            if _glyph(col, row) == ".":
+                cx, _, cz = _tc(col, row)
+                _arrow_xz(r, cx, cz, north=north)
+    # Toll stop bars across the lanes
     for row in (31, 36):
         for col in range(20, 54):
             if _glyph(col, row) != ".":
@@ -336,13 +399,27 @@ def _paint(r):
             if row % 2 == odd and _glyph(col, row) == ".":
                 x0, y0 = col * T + ox, row * T + oy
                 _w.add(r, quad_xz(x0 * K, -(y0 + 34) * K, (x0 + 3) * K, -y0 * K, y, SHOULDER, layer=1))
+    # Manholes & storm grates along the roadway
+    for row in range(8, MAP_H - 4, 9):
+        for col in (22, 34, 46):
+            if _glyph(col, row) == "." and _hash(col, row, 3) == 0:
+                mx, _, mz = _tc(col, row)
+                _w.add(r, disc_xz(mx, mz, 0.34, 0.005, (30, 32, 34), n=12, layer=1))
+                _w.add(r, disc_xz(mx, mz, 0.28, 0.006, (44, 46, 48), n=12, layer=1))
+        for col in (18, 52):
+            if _glyph(col, row) == ".":
+                gx, _, gz = _tc(col, row)
+                _w.add(r, quad_xz(gx - 0.24, gz - 0.36, gx + 0.24, gz + 0.36, 0.005, (26, 28, 30), layer=1))
+                for sl in (-0.18, -0.06, 0.06, 0.18):
+                    _w.add(r, quad_xz(gx - 0.18, gz + sl - 0.02, gx + 0.18, gz + sl + 0.02,
+                                      0.006, (16, 18, 20), layer=1))
     for col in range(_PATH.left, _PATH.right + 1):     # garden path slabs, one per tile
         _w.add(r, quad_xz(col * T * K - 0.015, -_PATH.bottom * T * K, col * T * K + 0.015,
                           -_PATH.top * T * K, y, (84, 84, 80), layer=1))
     for row in range(_PATH.top, _PATH.bottom + 1):
         _w.add(r, quad_xz(_PATH.left * T * K, -row * T * K - 0.015, _PATH.right * T * K,
                           -row * T * K + 0.015, y, (84, 84, 80), layer=1))
-    seam = (51, 60, 62)
+    seam = (56, 65, 67)
     for row in range(MAP_H):
         for col in range(MAP_W):
             if _glyph(col, row) != "O" or col % 2 or row % 2:
@@ -355,14 +432,22 @@ def _paint(r):
 def _barrier(r, col, row):
     """Jersey barrier on the 2D collision rect (x+4, y+12, 56, 40)."""
     from cutscenes import m6world3d as _w
-    from engine3d import box, tex
+    from engine3d import box, quad_xz, tex
     x, _, z = to3(col * T + 32, row * T + 32)
     w, d = 56 * K, 40 * K
-    shade = 60 + _hash(col, row, 34)
+    shade = 82 + _hash(col, row, 26)
     body = tex("concrete", like=(shade, shade, shade - 4))
+    _w.add(r, quad_xz(x - w * 0.56, z - d * 0.62, x + w * 0.56, z + d * 0.62, 0.004, (24, 26, 28), layer=1))
     _w.add(r, box(w, 0.3, d, body, center=(x, 0.15, z)))
     _w.add(r, box(w, BARRIER_H - 0.3, d * 0.55, body, center=(x, 0.3 + (BARRIER_H - 0.3) / 2.0, z),
-                  cols={"top": (98, 96, 88)}))
+                  cols={"top": (126, 124, 114)}))
+    if col not in (16, 54):
+        # Weathered red/white checkpoint hazard stripes on the barrier crown
+        seg_w = w / 5.0
+        for si in range(5):
+            sc = (176, 54, 46) if (si + col) % 2 == 0 else (188, 184, 174)
+            _w.add(r, box(seg_w * 0.92, 0.14, d * 0.57, sc,
+                          center=(x - w * 0.5 + (si + 0.5) * seg_w, BARRIER_H - 0.12, z)))
     if col in (16, 54):
         _w.add(r, box(0.2, 1.1, 0.2, (40, 42, 40), center=(x, 0.55, z)))
         ref = (200, 60, 50) if row % 2 else (220, 220, 210)
@@ -749,75 +834,53 @@ def _fx_layer():
     return _fx.FX_LAYER
 
 
-def _tanker_mesh(inspected_led=False):
-    """IPA fuel tanker, nose west like the 2D sprite: a cab on the west 18%
-    of the rect and an octagonal tank on a chassis."""
-    from engine3d import Mesh, box, prism, rot_y
+def _tanker_mesh(inspected_led=False, inspected=None):
+    """Weathered Eastern-bloc IPA fuel tanker, nose west like the 2D sprite."""
+    from game import tanker3d
     tk = STATE.mission2_tanker_rect
     L, W = tk.w * K, tk.h * K * 0.62
-    m = Mesh()
-    cab_l = L * 0.18
-    x_cab = -L / 2.0 + cab_l / 2.0
-    m.add(box(L, 0.35, W * 0.8, (28, 28, 30), center=(0.0, 0.55, 0.0)))
-    m.add(box(cab_l, 1.9, W, (96, 72, 56), center=(x_cab, 1.25, 0.0),
-              cols={"top": (100, 78, 64)}))
-    m.add(box(0.04, 0.6, W * 0.8, GLASS, center=(-L / 2.0 - 0.01, 1.7, 0.0)))
-    rad = W * 0.5
-    ring = [(math.cos(a) * rad, math.sin(a) * rad) for a in
-            [math.pi / 8 + i * math.pi / 4 for i in range(8)]]
-    tank_l = L - cab_l - 0.3
-    tank = prism([(x, y + 0.8 + rad) for x, y in ring], tank_l, TANK,
-                 z0=-tank_l / 2.0, cols={"front": (96, 94, 88), "back": (96, 94, 88)})
-    m.add(tank, m=rot_y(90.0), t=(cab_l / 2.0 + 0.15, 0.0, 0.0))
-    for i in range(4):
-        m.add(box(0.08, rad * 2 + 0.06, W + 0.04, (80, 78, 72),
-                  center=(-L / 2.0 + cab_l + 0.6 + i * (tank_l - 0.9) / 3.0, 0.8 + rad, 0.0),
-                  skip=("bottom",)))
-    m.add(box(1.4, 0.5, 0.01, (220, 160, 60), center=(cab_l / 2.0, 0.8 + rad, -W / 2.0 - 0.03)))
-    for wx in (-L / 2.0 + cab_l * 0.5, L * 0.12, L * 0.36):
-        for side in (-1, 1):
-            m.add(box(0.8, 0.8, 0.3, (16, 16, 18), center=(wx, 0.4, side * (W * 0.42))))
-    if inspected_led:
-        m.add(box(0.1, 0.1, 0.02, (90, 255, 120), center=(x_cab + 0.3, 1.5, -W / 2.0 - 0.02),
-                  emissive=True))
-    return m
+    insp = bool(inspected_led) if inspected is None else bool(inspected or inspected_led)
+    return tanker3d.build_intact(L, W, inspected=insp, led_on=bool(inspected_led), headlights=True)
 
 
 def _wreck_mesh():
-    """The burnt-out tanker: chassis, split lower shell, ribs standing up
-    from ``mission2_tanker_wreckage_ribs``."""
-    from engine3d import Mesh, box
+    """The blast-ruptured tanker: peeled hull petals, sheared baffle rings, gutted cab."""
+    from game import tanker3d
     tk = STATE.mission2_tanker_rect
     L, W = tk.w * K, tk.h * K * 0.62
-    m = Mesh()
-    black, rust = (24, 21, 19), (60, 34, 24)
-    m.add(box(L * 0.95, 0.35, W * 0.8, black, center=(0.0, 0.45, 0.0)))
-    m.add(box(L * 0.16, 1.1, W * 0.9, (34, 28, 24), center=(-L * 0.4, 0.95, 0.0)))
-    for side in (-1, 1):
-        m.add(box(L * 0.66, 0.6, 0.12, rust, center=(L * 0.1, 0.95, side * W * 0.42)))
-    ribs = getattr(STATE, "mission2_tanker_wreckage_ribs", ()) or [(0, 4)] * 8
-    for i, (dx, top) in enumerate(ribs):
-        x = -L * 0.22 + i * (L * 0.66) / max(1, len(ribs) - 1) + dx * K
-        h = 0.8 + top * 0.12
-        for side in (-1, 1):
-            m.add(box(0.1, h, 0.1, td.mix(black, rust, (i % 3) / 3.0),
-                      center=(x, 0.6 + h / 2.0, side * W * 0.36)))
-        m.add(box(0.1, 0.1, W * 0.72, black, center=(x, 0.6 + h, 0.0)))
-    return m
+    ribs = getattr(STATE, "mission2_tanker_wreckage_ribs", ())
+    seed = int(ribs[0][0]) if (ribs and len(ribs[0]) >= 1) else 0
+    return tanker3d.build_wreck(L, W, weathered=False, embers=True, seed=seed)
 
 
 def _draw_tanker(r, flashes, tm):
+    from game import tanker3d
     tk = STATE.mission2_tanker_rect
     x, _, z = to3(tk.centerx, tk.centery)
+    L, W = tk.w * K, tk.h * K * 0.62
     if getattr(STATE, "mission2_tanker_destroyed", False) or getattr(STATE, "mission2_tanker_exploded", False):
         _put(r, _mesh(("wreck", id(getattr(STATE, "mission2_tanker_wreckage_ribs", None))), _wreck_mesh),
              (x, 0.0, z))
         return
     if tk not in STATE.walls:
         return
-    r.add_sprite((x, 0.02, z), td.shadow(tk.w * K / 2.0, tk.h * K * 0.36, 150), layer=0)
-    led = (getattr(STATE, "mission2_tanker_inspected", False) and (tm // 400) % 2 == 0)
-    _put(r, _mesh(("tanker", led), lambda: _tanker_mesh(led)), (x, 0.0, z))
+    r.add_sprite((x, 0.02, z), td.shadow(L * 0.50, W * 0.54, 155), layer=0)
+    pool_step = min(8, int(getattr(STATE, "mission2_timer", 0)) // 40)
+    _put(r, _mesh(("tanker_pool", round(L, 2), round(W, 2), pool_step),
+                  lambda: tanker3d.build_fuel_pool(L, W, pool_step / 8.0)), (x, 0.0, z))
+    inspected = bool(getattr(STATE, "mission2_tanker_inspected", False))
+    led = inspected and (tm // 380) % 2 == 0
+    _put(r, _mesh(("tanker", inspected, led), lambda: _tanker_mesh(led, inspected=inspected)),
+         (x, 0.0, z))
+    if led:
+        lx, ly, lz = tanker3d.detonator_led_pos(L, W)
+        r.add_sprite((x + lx, ly, z + lz - 0.04),
+                     _glow((255, 42, 32), 0.16, tm, 1.0, 14, core=(255, 196, 168)),
+                     layer=_fx_layer())
+    for hx, hy, hz in tanker3d.headlight_positions(L, W):
+        r.add_sprite((x + hx - 0.04, hy, z + hz),
+                     _glow((255, 234, 182), 0.14, tm, 0.72, 12, core=(255, 250, 226)),
+                     layer=_fx_layer())
 
 
 # ── tanker blast ───────────────────────────────────────────────────────
@@ -1451,7 +1514,8 @@ def _lamp_head(col, row, key):
     """World position of the light of a ``_M2_LAMPS`` entry."""
     x, _, z = _tc(col, row)
     if key.startswith("st_"):
-        return (x, 3.45, z)
+        hx = x + (-0.7 if col == 17 else 0.7 if col == 53 else 0.0)
+        return (hx, 3.45, z)
     if key.startswith("toll") or key == "shl":
         return (x, 4.0, z - 0.9 + 0.9)
     if key.startswith("grd"):
@@ -1519,14 +1583,11 @@ def _night_lights():
         out.append(("pool", (hx, 0.0, hz), color, reach * 0.72, _POOL_K.get(fam, 0.45)))
         if fam in ("st", "toll", "shl", "grd", "nest", "win", "term"):
             out.append(("glow", (hx, hy, hz), color, 0.7, 0.55))
-        if fam in ("st", "toll"):
-            out.append(("reflect", (hx, 0.0, hz - 0.3), color, 0.74, 0.46))
     hx, _, hz = to3(49 * T + 32, 32 * T + 32)
     for i in range(1, 5):
         out.append(("pool", (hx + i * 1.2, 0.0, hz), (255, 230, 170), 0.6 + i * 0.35, 0.32 - i * 0.04))
     for side in (-0.5, 0.5):
         out.append(("glow", (hx, 0.9, hz + side), (255, 230, 170), 0.35, 0.6))
-    out.append(("reflect", (hx + 0.6, 0.0, hz), (255, 230, 170), 0.48, 0.30))
     _cache["night"] = (vis, out)
     return out
 

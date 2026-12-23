@@ -99,6 +99,22 @@ class _Wrapped:
         return len(self._base)
 
 
+_SENSOR_JOY_TOKENS = ("accelerometer", "sensor", "gyro", "gravity", "orientation")
+
+
+def _is_sensor_joystick(joy) -> bool:
+    """True for Android/mobile motion sensors exposed as SDL joysticks."""
+    try:
+        name = str(joy.get_name() or "").lower()
+        if any(tok in name for tok in _SENSOR_JOY_TOKENS):
+            return True
+        if joy.get_numbuttons() <= 0:
+            return True
+    except Exception:
+        return True
+    return False
+
+
 def _pad_canonicals() -> set:
     global _joy, _joy_tried
     if _joy is None:
@@ -106,9 +122,18 @@ def _pad_canonicals() -> set:
             return set()
         _joy_tried = True
         try:
-            if pygame.joystick.get_count() > 0:
-                _joy = pygame.joystick.Joystick(0)
-                _joy.init()
+            count = pygame.joystick.get_count()
+            for idx in range(count):
+                cand = pygame.joystick.Joystick(idx)
+                cand.init()
+                if _is_sensor_joystick(cand):
+                    try:
+                        cand.quit()
+                    except Exception:
+                        pass
+                    continue
+                _joy = cand
+                break
         except Exception:
             return set()
         if _joy is None:
@@ -137,6 +162,12 @@ def apply(keys):
         forced.update(_codes(name))
     for name in _pad_canonicals():
         forced.update(_codes(name))
+    try:
+        from mobile import is_mobile as _is_mobile, overlay as _mobile_overlay
+        if _is_mobile():
+            forced.update(_mobile_overlay().forced_keys())
+    except Exception:
+        pass
     # Only canonicals the raw snapshot does not already report matter.
     forced = {c for c in forced if not keys[c]}
     if not forced:

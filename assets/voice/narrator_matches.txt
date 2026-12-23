@@ -9,3 +9,6 @@ VO_023	Generated Audio October 07, 2026 - 11_41PM.ogg	8.7	Today, one of their op
 VO_024	Generated Audio October 07, 2026 - 11_41PM(1).ogg	9.4	The KRAP van cut east through the rain. / Inside, Captain Vasile finally opened the file.
 VO_051	Generated Audio October 07, 2026 - 11_42PM.ogg	7.0	By 22:07, every screen in Acaristan was reading the Vostral.
 VO_078	Generated Audio October 07, 2026 - 11_42PM(1).ogg	8.9	Forty-eight hours after the Vostral, the address is still / reading on every screen in the capital.
+
+EXTRA FILES (not used - retakes/duplicates?):
+	Generated Audio November 27, 2026 - 12_27AM.wav	100.3

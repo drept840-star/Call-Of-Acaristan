@@ -1073,6 +1073,11 @@ def _h_trough():
 def _h_hay():
     _S["crate"] = True
     STATE.m7_crate = True
+    try:
+        from core.save_system import record_campaign_choice
+        record_campaign_choice("m7_crate", True)
+    except Exception:
+        pass
     _snd().hay()
     _snd().crate()
     _say([
@@ -1091,6 +1096,11 @@ def _picked(kind):
         return False
     _S["preps"].append(kind)
     STATE.m7_preps = list(_S["preps"])
+    try:
+        from core.save_system import record_campaign_choice
+        record_campaign_choice("m7_preps", list(_S["preps"]))
+    except Exception:
+        pass
     _make_walls()
 
     _S["near"] = None
@@ -1365,7 +1375,12 @@ def _move_player(keys, dt):
         phase = int(_S["step"] / math.pi)
         if phase != _S["step_ph"]:
             _S["step_ph"] = phase
-            _snd().step(phase)
+            from core.surfaces import m7_farm_material
+            fc = max(0, min(M.COLS - 1, rect.centerx // T))
+            fr = max(0, min(M.ROWS - 1, rect.centery // T))
+            ch = M.FARM_GRID[fr][fc] if fr < len(M.FARM_GRID) and fc < len(M.FARM_GRID[fr]) else "."
+            mat = m7_farm_material(_ground_kind(fc, fr, ch))
+            _snd().step(phase, mat)
 
 
 def update(keys):
@@ -1381,15 +1396,22 @@ def update(keys):
     _S["last_update"] = now
     _S["now"] = now
 
+    STATE.m7_farm_dialogue_active = bool(_S["lines"])
+    tap_adv = False
+    if getattr(STATE, "_m7_tap_advance", False):
+        STATE._m7_tap_advance = False
+        tap_adv = True
     advance = (
         _down(keys, pygame.K_SPACE)
         or _down(keys, pygame.K_RETURN)
+        or (bool(_S["lines"]) and _down(keys, pygame.K_e))
     )
-    fresh_advance = advance and not _S["prev_adv"]
+    fresh_advance = (advance and not _S["prev_adv"]) or tap_adv
     _S["prev_adv"] = advance
 
     if fresh_advance and _S["lines"]:
         _advance_line()
+        STATE.m7_farm_dialogue_active = bool(_S["lines"])
         return (0, 0)
 
     if _S["lines"] or _S["finished"]:

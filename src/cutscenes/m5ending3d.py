@@ -100,6 +100,16 @@ def solve_hand(hum, pose, side, target):
     return hold.solve_arm_safe(hum, pose, (0.0, 0.0, 0.0), 0.0, side, world)
 
 
+def _support_grip(hum, frac=0.5):
+    """Gun-space support-hand offset along the rig's actual guard..fore segment."""
+    from engine3d import hold
+    g = hold.GRIPS[hold.weapon_of(hum)]
+    a = g["guard"]
+    b = g["fore"] or a
+    gp = g["grip"]
+    return tuple((a[i] + (b[i] - a[i]) * frac) - gp[i] for i in range(3))
+
+
 def rifle_pose(hum, pitch, d=0.0, moving=0.0, t=None):
     """Bladed stance: stock outside the chest, both grips reachable.
 
@@ -119,7 +129,7 @@ def rifle_pose(hum, pitch, d=0.0, moving=0.0, t=None):
     trigger = (.28, .56-.25*k, .26)   # clear of the twisted chest (tools/ae_hold_check.py)
     pose = solve_hand(hum, pose, 'r', trigger)
     _, joints, R, _ = hum.placements(pose)
-    target = tuple(a+b for a,b in zip(joints['rhand'], m_apply(R, (0, -.025, .24))))
+    target = tuple(a+b for a,b in zip(joints['rhand'], m_apply(R, _support_grip(hum, 0.25))))
     return solve_hand(hum, pose, 'l', target)
 
 
@@ -141,7 +151,7 @@ def patrol_carry(hum, d=0.0, moving=0.0):
     grip = (0.26, 0.46, 0.22)   # tuned: slanted across the chest, stock clear (_carry_tune)
     pose = solve_hand(hum, pose, 'r', grip)
     _, joints, R, _ = hum.placements(pose)
-    guard = tuple(a + b for a, b in zip(joints['rhand'], m_apply(R, (0, -0.03, 0.34))))
+    guard = tuple(a + b for a, b in zip(joints['rhand'], m_apply(R, _support_grip(hum, 0.90))))
     return solve_hand(hum, pose, 'l', guard)
 
 
@@ -164,7 +174,8 @@ def reveal_pose(hum, t):
     _, joints, R, _ = hum.placements(pose)
     # the blend of two clean holds can fold the trigger elbow into the vest
     pose = solve_hand(hum, pose, 'r', joints['rhand'])
-    grip = (0, -.025 - .005 * fold, .24 + .10 * fold)
+    _, joints, R, _ = hum.placements(pose)
+    grip = _support_grip(hum, 0.25 + 0.65 * fold)
     target = tuple(a+b for a,b in zip(joints['rhand'], m_apply(R, grip)))
     return solve_hand(hum, pose, 'l', target)
 

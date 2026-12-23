@@ -16,6 +16,7 @@ from .presets import PRESET_SCHEMA, PresetError
 from .presets import load_library as load_preset_library
 from .presets import resolve as resolve_lighting
 from .presets import blend as blend_lighting
+from .blast_sprites import fireball_sprite, flash_sprite, ground_flash_sprite, prewarm
 from .vehicle_destruction import (
     CookoffSpec,
     FireMount,
@@ -32,4 +33,5 @@ __all__ = ["SCHEMA", "Scene3D", "Set3DError", "build", "from_dict", "load_set3d"
            "PRESET_SCHEMA", "PresetError", "load_preset_library", "resolve_lighting", "blend_lighting",
            "PartSpec", "CookoffSpec", "FireMount", "VehicleDestructionProfile",
            "VEHICLE_PROFILES", "get_vehicle_profile", "PartBody",
-           "VehicleDestruction", "VehicleDestructionManager"]
+           "VehicleDestruction", "VehicleDestructionManager",
+           "fireball_sprite", "flash_sprite", "ground_flash_sprite", "prewarm"]

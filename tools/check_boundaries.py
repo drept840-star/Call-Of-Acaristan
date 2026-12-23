@@ -32,7 +32,18 @@ RENDER3D_EXT_OK = {"moderngl"}
 # Later 3D UI scenes/cutscenes (arena_view3d, credits_football,
 # mission_complete_3d, intro3d, flight3d/chase_set) brought shared->mission
 # edges to 89 (all lazy UI/cutscene renderers, 0 engine violations).
-BASELINE_W1 = 89
+# 93 with the direct-3D multiplayer arena: its OTS/FP renderer (arena_view3d)
+# and viewmodel rig (arena_fp3d) lazily reuse M6's FX/world/HUD helpers.
+# 94 with arena_gore3d's lazy M6 FX import for exact 3D bullet holes.
+# 99 with the five-handcrafted-arena set kit: arena_set3d reuses missions.arena
+# geometry and lazily reuses M6's world/actor kit for baked 3D setpieces.
+# 101 with the real-only KRAPNET monitor: arena_set3d gains lazy m6world3d
+# preview helpers (static bake + preview sky) and ui.mp reads missions.arena
+# for LAN room theatre titles.
+# 106 with Bomb Defusal: ui.defusal_ui reads arena/defusal/defusal_maps,
+# ui.match_screen reads missions.defusal, and arena_set3d reads defusal_maps
+# for site-floor beacons.
+BASELINE_W1 = 106
 
 
 def collect():

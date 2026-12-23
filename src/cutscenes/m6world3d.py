@@ -25,7 +25,9 @@ The film buffer is rendered at 0.6x of the SAFE_TOP..SAFE_BOT band and
 smooth-scaled up; captions stay property of the CutscenePlayer.
 """
 import math
+import os
 import random
+import sys
 
 import pygame
 
@@ -44,6 +46,9 @@ RW, RH = int(WIDTH * RES), int(FILM_H * RES)
 RES_PS2 = 0.64
 PW, PH = int(WIDTH * RES_PS2), int(FILM_H * RES_PS2)
 PS2_LIGHT_CAP = 8
+# Crisp high-res GL HDR + bloom path for the post-yard Signal Box & extraction
+# cinematics: native film band on GL (zero smoothscale blur, zero CPU readback).
+CW, CH = WIDTH, FILM_H
 
 SNOW = (176, 188, 206)
 SNOW_DARK = (44, 54, 70)
@@ -58,8 +63,9 @@ _cache = {"r": {}, "hum": {}, "grade": {}, "puff": {}, "err": None}
 LAST = []
 
 __all__ = [
-    "SAFE_TOP", "SAFE_BOT", "FILM_H", "RW", "RH", "SNOW", "NIGHT", "WARM",
-    "COLD", "SODIUM", "rend", "present", "rend_ps2", "present_ps2", "PW", "PH", "cam", "add", "film_xy", "project_xy",
+    "SAFE_TOP", "SAFE_BOT", "FILM_H", "RW", "RH", "CW", "CH", "SNOW", "NIGHT", "WARM",
+    "COLD", "SODIUM", "rend", "present", "rend_ps2", "present_ps2",
+    "rend_cine", "present_cine", "PW", "PH", "cam", "add", "film_xy", "project_xy",
     "grade", "finish", "hum", "actor", "air_actor", "life_pose", "yaw_to",
     "current_shot", "speaker", "talking", "snow3d", "breath", "hills",
     "terrain", "height_at", "crossing_far", "LZ", "LZ_Y", "border_compound", "helicopter",
@@ -75,10 +81,82 @@ __all__ = [
 ]
 
 
+def _mobile_3d_fast():
+    env = os.environ.get("ACA_MOBILE_3D_FAST", "").strip().lower()
+    if env in ("0", "false", "off"):
+        return False
+    if env in ("1", "true", "on"):
+        return True
+    return bool(
+        sys.platform == "android"
+        or os.environ.get("ANDROID_ARGUMENT")
+        or os.environ.get("ANDROID_PRIVATE")
+        or os.environ.get("P4A_BOOTSTRAP")
+    )
+
+
+def _fast_2d():
+    return os.environ.get("ACA_FAST_2D", "").strip() == "1"
+
+
+def trim_caches(keep_max_renderers=1):
+    """Release excess cached 3D renderers and scratch surfaces to curb mobile RAM."""
+    rmap = _cache.get("r")
+    if isinstance(rmap, dict) and len(rmap) > keep_max_renderers:
+        last_r = _cache.get("last_r")
+        keep_keys = []
+        if keep_max_renderers > 0 and last_r is not None:
+            for k, pair in rmap.items():
+                if pair[0] is last_r:
+                    keep_keys.append(k)
+                    break
+        for k in list(rmap.keys()):
+            if k in keep_keys:
+                continue
+            if len(rmap) <= keep_max_renderers:
+                break
+            pair = rmap.pop(k, None)
+            if pair is not None:
+                rel = getattr(pair[0], "release", None)
+                if callable(rel):
+                    try:
+                        rel()
+                    except Exception:
+                        pass
+    if keep_max_renderers <= 0:
+        _cache["last_r"] = None
+    for sub in ("puff", "grade"):
+        d = _cache.get(sub)
+        if isinstance(d, dict):
+            d.clear()
+
+
 # ── plumbing ───────────────────────────────────────────────────────────────
 def rend(w=RW, h=RH, hdr=True):
-    key = (int(w), int(h))
+    rw, rh = int(w), int(h)
+    if _mobile_3d_fast() and rw > 360:
+        # Cap cutscene FBO / CPU buffer on mobile to eliminate fillrate and
+        # readback stalls (448/416 px wide on GLES, 360 px wide on SoftwareRenderer).
+        try:
+            from engine3d import gl_available as _gl_avail
+            cap_w = 448 if _gl_avail() else 360
+            if cap_w == 448:
+                try:
+                    from mobile import is_low_ram as _is_lr_w
+                    if _is_lr_w():
+                        cap_w = 416
+                except Exception:
+                    pass
+        except Exception:
+            cap_w = 360
+        if rw > cap_w:
+            scale = cap_w / float(rw)
+            rw = max(160, (int(round(rw * scale)) // 2) * 2)
+            rh = max(90, (int(round(rh * scale)) // 2) * 2)
+    key = (rw, rh)
     if key not in _cache["r"]:
+        if _mobile_3d_fast() and len(_cache["r"]) >= 1:
+            trim_caches(keep_max_renderers=0)
         from engine3d import Renderer  # lazy: the 2D fallback owns import errors
         rr = Renderer(key[0], key[1])
         _cache["r"][key] = (rr, pygame.Surface(key))
@@ -86,6 +164,11 @@ def rend(w=RW, h=RH, hdr=True):
     r = _cache["r"][key][0]
     if getattr(r, "backend", "") == "gl":
         r.hdr = bool(hdr)
+        try:
+            from game import perf_governor as _pg  # lazy: keep cutscenes acyclic
+            _pg.apply(r, resize=False)
+        except Exception:
+            pass
     # pools persist on the renderer and the films share it: a shot that
     # lights the snow must not leave its pools on the next shot's set
     r.pools = []
@@ -96,6 +179,10 @@ def rend(w=RW, h=RH, hdr=True):
 def present(surface, buf, x=0, w=WIDTH):
     """Gamma-grade the small buffer before the upscale: the LUT runs on
     ~165k pixels instead of ~460k, and the vignette stays at full res."""
+    if _fast_2d() or _mobile_3d_fast():
+        dst = surface.subsurface((x, SAFE_TOP, w, FILM_H))
+        pygame.transform.scale(buf, (w, FILM_H), dst)
+        return
     key = (0.82, 0.40)
     entry = _cache["grade"].get(key)
     if entry is not None:
@@ -125,6 +212,45 @@ def present_ps2(surface, buf, x=0, w=WIDTH):
     the small buffer, then a crisp nearest-x2 + box upscale into the film."""
     _fx.grade_cine(buf)
     _fx.present_crisp(buf, surface.subsurface((x, SAFE_TOP, w, FILM_H)))
+
+
+def rend_cine(w=CW, h=CH):
+    """Crisp high-res GL HDR + bloom cinematic renderer (zero smoothscale blur).
+
+    Returns ``(r, r.surface)`` on GL so ``night(..., gpu=True)`` activates the
+    hardware GPU sky pass (which checks ``buf is r.surface``).
+    """
+    r, buf = rend(w, h, hdr=True)
+    r.light_cap = 32
+    r.light_albedo = True
+    r.light_gain = 1.65
+    r.glitter = 0.65
+    if getattr(r, "backend", "") == "gl":
+        return r, r.surface
+    return r, buf
+
+
+def present_cine(surface, r, buf, *, bg=None, bloom=0.30, bloom_knee=0.88,
+                 x=0, w=WIDTH):
+    """Flush ``r`` directly into the film band with GPU HDR bloom + cine LUT.
+
+    On GL: zero CPU readback, crisp native resolution, full GPU bloom.
+    On Software: grades with ``grade_cine`` and presents crisply.
+    """
+    dst = surface.subsurface((x, SAFE_TOP, w, FILM_H))
+    if getattr(r, "backend", "") == "gl":
+        if bg is not None and hasattr(r, "set_sky"):
+            r.set_sky(None)
+        r.flush_to(dst, bg=bg, post={
+            "bloom": bloom, "bloom_knee": bloom_knee,
+            "lut": _fx.cine_curve(), "dither_step": 0,
+        })
+    else:
+        if bg is not None:
+            buf.fill(bg)
+        r.flush(buf)
+        _fx.grade_cine(buf)
+        _fx.present_crisp(buf, dst)
 
 
 def film_xy(p, x0=0, w=WIDTH, rw=RW):
@@ -211,6 +337,9 @@ def pack_memo(r, key):
         _PACK_MEMO["rows"] = []
         _PACK_MEMO["chunk"] = None
         _PACK_MEMO["chunks"] = []
+        reset_pbo = getattr(r, "reset_pbo", None)
+        if reset_pbo:
+            reset_pbo()
     _PACK_MEMO["i"] = 0
     _PACK_MEMO["on"] = True
 
@@ -524,12 +653,15 @@ def _hd_extra(key, wound=0, bloody=False, flags=()):
     return extra
 
 
-def _k9_rig_mesh():
+def _k9_rig_mesh(with_mag=True):
     """The K-9 Biribel carries in the yard, as the rig's rifle: its pistol grip
     at the hand joint, +z muzzle."""
     from engine3d.core import Mesh
-    from missions.m6.yard3d import K9_GRIP, _k9_asset
-    src, _muzzle = _k9_asset()
+    from missions.m6.yard3d import K9_GRIP, _k9_asset, _k9_split_asset
+    if with_mag:
+        src, _muzzle = _k9_asset()
+    else:
+        src, _mag, _muzzle, _ma, _mg = _k9_split_asset()
     m = Mesh()
     m.verts = [(x - K9_GRIP[0], y - K9_GRIP[1], z - K9_GRIP[2]) for x, y, z in src.verts]
     m.faces = src.faces
@@ -583,11 +715,16 @@ def hum(key, hd=False, wound=0, bloody=False, flags=()):
             kw = dict(biribel_3d(key[1]))
             kw.update(extra)
             h = humanoid3d("biribel", **kw)
-            if "rifle" in flags and not hd:
-                h._rifle = _k9_rig_mesh()
+            if "rifle" in flags:
+                from missions.m6.yard3d import K9_GRIP, _k9_asset
+                no_mag = ("nomag" in flags)
+                h._rifle = _k9_rig_mesh(with_mag=not no_mag)
                 h._weapon = "k9"
+                _, _k9_muzzle = _k9_asset()
+                h._muzzle_z = float(_k9_muzzle[2]) - K9_GRIP[2]
                 # GL caches rig VBOs by spec repr; the K9 needs its own.
-                h._gl_spec_key = repr(sorted(h.spec.items())) + "|k9"
+                h._gl_spec_key = (repr(sorted(h.spec.items()))
+                                  + ("|k9_nomag" if no_mag else "|k9"))
             elif "lmg" in flags and not hd and _gun_mesh("lmg")[0] is not None:
                 mesh, muzzle = _gun_mesh("lmg")
                 h._rifle = mesh
@@ -674,7 +811,9 @@ def hum(key, hd=False, wound=0, bloody=False, flags=()):
             else:
                 h = third_person_rifle(Humanoid(spec3d(_base_guard_spec(), rifle="rifle", **extra)))
         elif key == "ucilev":
-            h = humanoid3d("ucilev", rifle="sniper", **extra)
+            from cutscenes.cast3d import weapon_asset
+            u_rifle = "sniper_rifle" if weapon_asset("sniper_rifle")[0] is not None else "sniper"
+            h = humanoid3d("ucilev", rifle=u_rifle, **extra)
         elif key == "president" and "bare_sleeve" in flags:
             h = humanoid3d("president", armband=None, **extra)
         elif key == "maru" and "suit" in flags:
@@ -1248,6 +1387,7 @@ def snow3d(r, t, seed=0, n=130, spread=18.0, height=14.0, speed=1.5,
     a = t * 0.001 * speed
     batch = getattr(r, "add_lines3d", None)
     segs = [] if batch is not None else None
+    is_gl = getattr(r, "backend", "") == "gl"
     for i in range(n):
         u, v, w = _u(i, seed, 1), _u(i, seed, 2), _u(i, seed, 3)
         x = cx + (u * 2 - 1) * spread
@@ -1258,14 +1398,28 @@ def snow3d(r, t, seed=0, n=130, spread=18.0, height=14.0, speed=1.5,
         ln = 0.045 + 0.06 * w            # a flake, not a streak
         c = col if w > near else (int(col[0] * .6), int(col[1] * .65), int(col[2] * .7))
         tail = (x - 0.55 * ln, y - 0.8 * ln, z + 0.3 * ln)
-        if depth:
+        if depth and not is_gl:
             flake_sprite(r, (x, y, z), tail, c)
         elif segs is not None:
             segs.append(((x, y, z), tail, c, 1))
         else:
             r.add_line3d((x, y, z), tail, c, 1, layer=4)
     if segs:
-        batch(segs, layer=4, depth_test=False)
+        batch(segs, layer=4, depth_test=bool(depth and is_gl))
+
+
+def _breath_puff_surf(aq):
+    key = ("gl_breath", int(aq))
+    img = _cache["puff"].get(key)
+    if img is None:
+        rr = 20
+        img = pygame.Surface((rr * 2, rr * 2), pygame.SRCALPHA)
+        mul = max(0.0, min(1.0, aq / 255.0))
+        for k in range(rr, 0, -1):
+            f = (1 - k / rr) ** 1.7
+            pygame.draw.circle(img, (188, 196, 208, int(70 * f * mul)), (rr, rr), k)
+        _cache["puff"][key] = img
+    return img
 
 
 def breath(pos, t, seed=0, intensity=0.22):
@@ -1299,6 +1453,28 @@ def breath(pos, t, seed=0, intensity=0.22):
             img.set_alpha(min(255, a))
             s.blit(img, (int(sx - rad), int(sy - rad * 1.2 - age * 10)))
 
+    def _gl_surf(sx, sy, scale, z):
+        if scale < 1.2 or scale > 2000.0:
+            return ()
+        life = 1400.0
+        out = []
+        for ph, sp in puffs:
+            age = ((t + ph * life) % life) / life
+            if age < 0.03:
+                continue
+            rad = (0.035 + 0.11 * age) * scale * (0.8 + sp * 0.4)
+            if rad < 1.0:
+                continue
+            a = int(90 * intensity / 0.22 * (1 - age) ** 1.5)
+            if a < 3:
+                continue
+            aq = max(12, min(255, (min(255, a) // 12) * 12))
+            sz = min(140, max(2, int(rad * 2)))
+            out.append((("m6_breath", aq), _breath_puff_surf(aq),
+                        int(sx - rad), int(sy - rad * 1.2 - age * 10), sz, sz, False))
+        return out
+
+    draw._gl_surf = _gl_surf
     draw.bounds_m = (0.32, 0.40)
     return draw
 
@@ -1459,9 +1635,8 @@ def terrain(r, t, lights=True):
                 add(r, box(0.08, 4.6, 0.08, (28, 30, 36), center=(x, y + 2.3, z)))
                 add(r, box(0.16, 0.2, 0.16, _fx.SODIUM_PALE,
                            center=(x, y + 4.5, z), emissive=True))
-                add(r, quad_xz(x - 2.2, z - 1.8, x + 2.2, z + 1.8, 0.04,
-                               (92, 72, 48), seg=2))
     if lights:
+        r.set_pools(terrain_lamp_pools())
         for i, x in enumerate((-26, -13, 0, 13, 26)):
             z = 15.4
             y = height_at(x, z)
@@ -1469,6 +1644,18 @@ def terrain(r, t, lights=True):
                          _fx.sodium_lamp(t, seed=i, radius_m=1.6, intensity=0.6),
                          layer=_fx.FX_LAYER)
     snow3d(r, t, seed=11, n=56, spread=26, height=18, speed=1.1)
+
+
+def terrain_lamp_pools():
+    """Soft sodium ground pools for the border road lamp posts."""
+    pools = []
+    for x in (-26, -13, 0, 13, 26):
+        z = 15.4
+        y = height_at(x, z)
+        pools.append({"pos": (x, y + 4.5, z), "range": 4.2,
+                      "color": (240, 176, 98), "hot": (255, 232, 180),
+                      "intensity": 0.85})
+    return pools
 
 
 def hills(r, t, lights=True):
@@ -1567,7 +1754,7 @@ def border_compound(r, t, warm=1.0):
             add(r, box(0.14, 5.6, 0.14, (40, 42, 48), center=(x, 2.8, 7.6)))
             add(r, box(0.5, 0.22, 0.34, _fx.SODIUM_PALE, center=(x, 5.62, 7.55),
                        emissive=True))
-            add(r, quad_xz(x - 3.4, 9.0, x + 3.4, 13.0, 0.04, (84, 68, 48), seg=4))
+    r.set_pools(compound_lamp_pools(warm=warm))
     r.add_sprite((6.2, 1.55, 7.9), _fx.window_glow(_fx.SODIUM, 0.8, 0.6,
                                                   intensity=0.55 * warm),
                  layer=_fx.FX_LAYER)
@@ -1576,6 +1763,13 @@ def border_compound(r, t, warm=1.0):
                                                     intensity=0.85),
                      layer=_fx.FX_LAYER)
     snow3d(r, t, seed=21, n=64, spread=22, height=16, speed=1.4)
+
+
+def compound_lamp_pools(warm=1.0):
+    """Soft sodium ground pools under the customs compound work lamps."""
+    return [{"pos": (x, 5.5, 9.8), "range": 5.4,
+             "color": (240, 176, 98), "hot": (255, 232, 180),
+             "intensity": 0.85 * warm} for x in (-4.4, 4.4)]
 
 
 def crossing_far(r, t, warm=1.0):
@@ -2525,11 +2719,15 @@ def rail_platform(r, t, train=True, snow=1.0, train_offset=0.0):
                seg=3))
     add(r, box(2.2, 1.6, 2.0, tex("metal_rib", like=(54, 56, 60), tint=True),
                center=(18, 7.8, 8.5), seg=3))
-    add(r, box(1.2, 0.7, 0.06, (255, 203, 109), center=(18, 7.8, 7.45),
+    # Framed cabin window with mullions and dim interior glow (no blinding slab)
+    add(r, box(1.20, 0.70, 0.04, (132, 96, 52), center=(18.0, 7.8, 7.47),
                emissive=True))
-    # Ladder up the near face, roof rail and a red beacon: without them the
-    # tower shot is a featureless box and the removed scope glint leaves
-    # nothing to read.
+    for fy in (7.43, 8.17):
+        add(r, box(1.30, 0.06, 0.08, (26, 28, 34), center=(18.0, fy, 7.45)))
+    for fx in (17.38, 17.79, 18.21, 18.62):
+        add(r, box(0.05, 0.76, 0.08, (26, 28, 34), center=(fx, 7.8, 7.45)))
+    add(r, box(1.24, 0.04, 0.07, (26, 28, 34), center=(18.0, 7.84, 7.45)))
+    # Ladder up the near face, parapet safety rail and a red aviation beacon
     for ry in range(8):
         add(r, box(0.50, 0.04, 0.04, (62, 66, 74),
                    center=(18.0, 0.9 + ry * 0.78, 7.86)))
@@ -2538,10 +2736,13 @@ def rail_platform(r, t, train=True, snow=1.0, train_offset=0.0):
                    center=(rx, 3.6, 7.86)))
     for px, pz in ((16.95, 7.55), (19.05, 7.55),
                    (16.95, 9.45), (19.05, 9.45)):
-        add(r, box(0.05, 0.50, 0.05, (58, 62, 70),
-                   center=(px, 8.85, pz)))
-    add(r, box(2.20, 0.04, 0.04, (58, 62, 70), center=(18, 9.05, 7.55)))
-    add(r, box(2.20, 0.04, 0.04, (58, 62, 70), center=(18, 9.05, 9.45)))
+        add(r, box(0.05, 0.56, 0.05, (58, 62, 70),
+                   center=(px, 8.88, pz)))
+    for ry in (8.82, 9.10):
+        add(r, box(2.20, 0.04, 0.04, (58, 62, 70), center=(18, ry, 7.55)))
+        add(r, box(2.20, 0.04, 0.04, (58, 62, 70), center=(18, ry, 9.45)))
+        add(r, box(0.04, 0.04, 1.96, (58, 62, 70), center=(16.95, ry, 8.50)))
+        add(r, box(0.04, 0.04, 1.96, (58, 62, 70), center=(19.05, ry, 8.50)))
     add(r, box(0.12, 0.12, 0.12, (228, 56, 42),
                center=(19.0, 8.72, 7.9), emissive=True))
     r.add_sprite((19.0, 8.72, 7.9), _fx.beacon((240, 70, 50), 0.25, t,
@@ -2563,8 +2764,29 @@ def rail_platform(r, t, train=True, snow=1.0, train_offset=0.0):
 
 
 def window_snow3d(r, t, center, hw, hh, seed=0, n=46):
-    """Snow beyond a window plane facing -z, as a depth-masked sprite: anyone
-    standing in front of the glass occludes it (``window_snow`` cannot)."""
+    """Snow beyond a window plane facing -z.
+
+    On GL: uses hardware-depth-tested ``add_lines3d`` (zero CPU sprites, so
+    GPU HDR bloom stays enabled and foreground actors still occlude the glass).
+    On Software: falls back to the depth-masked sprite callback.
+    """
+    rng = random.Random(seed + 31)
+    dots = [(rng.random(), rng.random()) for _ in range(n)]
+    if getattr(r, "backend", "") == "gl" and hasattr(r, "add_lines3d"):
+        segs = []
+        cx, cy, cz = center
+        for i, (u, v) in enumerate(dots):
+            w = 1.0 - ((v + t * 0.00006 * (0.5 + u)) % 1.0)
+            px = cx + (u * 2.0 - 1.0) * hw
+            py = cy + (w * 2.0 - 1.0) * hh
+            pz = cz - 0.03
+            a = 120 + int(95 * u)
+            col = (min(255, 198 * a // 255), min(255, 210 * a // 255),
+                   min(255, 232 * a // 255))
+            ln = 0.035 + 0.03 * (i % 3) * 0.5
+            segs.append(((px, py, pz), (px - ln * 0.5, py - ln, pz), col, 1))
+        r.add_lines3d(segs, layer=4, depth_test=True)
+        return
     corners = []
     for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
         q = r.project((center[0] + sx * hw, center[1] + sy * hh, center[2]))
@@ -2572,8 +2794,6 @@ def window_snow3d(r, t, center, hw, hh, seed=0, n=46):
             return
         corners.append((q[0], q[1]))
     (blx, bly), (brx, bry), (tlx, tly), (trx, try_) = corners
-    rng = random.Random(seed + 31)
-    dots = [(rng.random(), rng.random()) for _ in range(n)]
 
     def draw(s, sx, sy, scale, z):
         for i, (u, v) in enumerate(dots):
@@ -2606,81 +2826,133 @@ def _handset_rest(m):
 
 
 def terminal_office(r, t, lamp=1.0, radio=True, crt=True, handset=True, voice=0.0):
-    """Guard signal office: desk, CRT, cabinets, window onto snow."""
-    from engine3d.core import Mesh, box, quad_xz
+    """Rail Yard Signal Box interior: brick/plaster shell, paned window onto
+    snow, real pc_zarya + monitor_crt workstation, telephone_base/handset
+    radio desk, filing cabinets, corkboard, medkit, and warm desk lamp."""
+    from engine3d import tex
+    from engine3d.core import Mesh, box, quad_xz, rot_y
     m = Mesh()
-    m.add(quad_xz(-7, -7, 7, 5, 0.0, (36, 34, 32), seg=4))
-    m.add(box(14, 3.2, 0.16, (40, 38, 36), center=(0, 1.6, 4.2), seg=6))
-    m.add(box(14, 0.2, 10, (28, 27, 26), center=(0, 3.2, 0), seg=6))
+    # Floor, brick/plaster walls, ceiling beams, baseboard trim
+    m.add(quad_xz(-7, -7, 7, 5, 0.0, tex("concrete", like=(46, 44, 42)), seg=4))
+    m.add(box(14, 3.2, 0.16, tex("brick", like=(54, 48, 44)), center=(0, 1.6, 4.2), seg=6))
+    m.add(box(14, 0.92, 0.04, (40, 38, 36), center=(0, 0.46, 4.10), seg=4))
+    m.add(box(14, 0.2, 10, (30, 29, 28), center=(0, 3.2, 0), seg=6))
+    for bx in (-4.0, -1.2, 1.6, 4.4):
+        m.add(box(0.18, 0.20, 10.0, (24, 24, 24), center=(bx, 3.02, 0.0)))
     for x in (-6.6, 5.4):
-        m.add(box(0.16, 3.2, 11.0, (34, 33, 31), center=(x, 1.6, -1.3), seg=6))
-    m.add(box(1.1, 0.8, 0.03, (52, 50, 44), center=(5.31, 1.6, 0.2), seg=2))
+        m.add(box(0.16, 3.2, 11.0, tex("concrete", like=(44, 42, 40)),
+                  center=(x, 1.6, -1.3), seg=6))
+    # Corkboard with pinned Route 12 / rail schedule notices on the back-left & right walls
+    m.add(box(1.35, 0.90, 0.04, (96, 70, 44), center=(-1.55, 1.95, 4.09)))
+    m.add(box(1.42, 0.96, 0.02, (42, 34, 26), center=(-1.55, 1.95, 4.11)))
+    for dx_p, dy_p, col_p in ((-0.38, 0.16, (194, 188, 170)),
+                              (0.06, -0.08, (176, 170, 152)),
+                              (0.36, 0.14, (206, 198, 180)),
+                              (-0.08, 0.18, (186, 74, 62))):
+        m.add(box(0.24, 0.28, 0.015, col_p, center=(-1.55 + dx_p, 1.95 + dy_p, 4.06)))
+    m.add(box(1.1, 0.8, 0.03, (88, 66, 42), center=(5.31, 1.6, 0.2), seg=2))
     for i, (dy, dz) in enumerate(((0.18, -0.25), (-0.10, 0.05), (0.12, 0.38))):
         m.add(box(0.02, 0.22, 0.17, (170 - i * 18, 164 - i * 14, 146),
                    center=(5.29, 1.6 + dy, 0.2 + dz)))
-    # window: night snow beyond, warm reflection band
-    m.add(box(3.4, 1.5, 0.06, (18, 26, 40), center=(2.4, 1.85, 4.10),
-               emissive=True))
-    m.add(box(3.6, 0.10, 0.10, (66, 62, 58), center=(2.4, 1.05, 4.05)))
-    m.add(box(3.6, 0.10, 0.10, (66, 62, 58), center=(2.4, 2.65, 4.05)))
-    for x in (0.9, 2.4, 3.9):
-        m.add(box(0.08, 1.7, 0.10, (66, 62, 58), center=(x, 1.85, 4.05)))
+    # Paned rail-yard window: cold night sky + distant yard sodium + mullions + drifting snow
+    m.add(box(3.4, 1.5, 0.06, (16, 26, 44), center=(2.4, 1.85, 4.10), emissive=True))
+    m.add(box(3.4, 0.34, 0.05, (42, 36, 32), center=(2.4, 1.26, 4.08), emissive=True))
+    m.add(box(3.6, 0.12, 0.14, (66, 62, 58), center=(2.4, 1.05, 4.04)))
+    m.add(box(3.6, 0.10, 0.12, (66, 62, 58), center=(2.4, 2.65, 4.04)))
+    m.add(box(3.4, 0.06, 0.08, (54, 52, 48), center=(2.4, 1.85, 4.04)))
+    for x in (0.72, 1.56, 2.40, 3.24, 4.08):
+        m.add(box(0.07, 1.7, 0.10, (66, 62, 58), center=(x, 1.85, 4.04)))
     window_snow3d(r, t, (2.4, 1.85, 4.06), 1.6, 0.72, seed=5)
-    m.add(box(0.9, 2.0, 0.8, (42, 40, 38), center=(-4.6, 1.0, 3.4), seg=3))
-    m.add(box(0.9, 2.0, 0.8, (42, 40, 38), center=(-3.3, 1.0, 3.4), seg=3))
-    # desk
-    m.add(box(4.6, 0.12, 1.5, (58, 48, 38), center=(-0.4, 0.82, 1.9), seg=4))
+    # Filing cabinets with drawer pulls & medkit shelf
+    for fx in (-4.6, -3.5):
+        m.add(box(0.86, 1.95, 0.78, (52, 56, 60), center=(fx, 0.975, 3.45), seg=2))
+        for dr in range(4):
+            m.add(box(0.24, 0.04, 0.04, (124, 128, 132),
+                      center=(fx, 0.36 + dr * 0.44, 3.04)))
+    # Operations desk (heavy timber desktop + steel frame)
+    m.add(box(4.6, 0.12, 1.5, tex("crate", like=(74, 58, 44), tint=True),
+              center=(-0.4, 0.82, 1.9), seg=4))
     m.add(box(4.4, 0.76, 0.1, (46, 38, 30), center=(-0.4, 0.41, 2.6)))
     m.add(box(0.12, 0.78, 1.3, (46, 38, 30), center=(-2.6, 0.39, 1.9)))
     m.add(box(0.12, 0.78, 1.3, (46, 38, 30), center=(1.8, 0.39, 1.9)))
-    # CRT terminal
+    # Real baked pc_zarya + monitor_crt workstation (facing -z toward Biribel/camera)
+    crt_center = (-0.900, 1.553, 1.440)
     if crt:
-        m.add(box(0.9, 0.72, 0.76, (64, 62, 56), center=(-0.9, 1.26, 1.75),
-                   seg=2))
-        m.add(box(0.74, 0.52, 0.04, (28, 54, 38), center=(-0.9, 1.30, 1.35),
-                   emissive=True))
-        m.add(box(0.9, 0.10, 0.66, (74, 70, 62), center=(-0.9, 0.90, 1.78)))
-        m.add(box(0.72, 0.06, 0.30, (54, 50, 44), center=(-0.9, 0.88, 1.28)))
-        r.add_sprite((-0.9, 1.30, 1.30),
-                     _fx.crt_bloom(t, (120, 190, 140), 0.55, 0.4, 0.5),
+        ws = None
+        try:
+            from game import scenery3d as _sc  # lazy
+            ws = _sc.workstation("pc_zarya", "monitor_crt", live=False)
+        except Exception:
+            ws = None
+        if ws is not None:
+            sc_ws = 1.48
+            m.add(ws, tuple(c * sc_ws for c in rot_y(180.0)), (-0.90, 0.88, 1.74))
+        else:
+            m.add(box(0.9, 0.72, 0.76, (64, 62, 56), center=(-0.9, 1.26, 1.75), seg=2))
+            m.add(box(0.74, 0.52, 0.04, (28, 54, 38), center=(-0.9, 1.30, 1.35), emissive=True))
+            m.add(box(0.9, 0.10, 0.66, (74, 70, 62), center=(-0.9, 0.90, 1.78)))
+            m.add(box(0.72, 0.06, 0.30, (54, 50, 44), center=(-0.9, 0.88, 1.28)))
+            crt_center = (-0.9, 1.30, 1.35)
+        r.add_sprite((crt_center[0], crt_center[1], crt_center[2] - 0.05),
+                     _fx.crt_bloom(t, (108, 210, 144), 0.46, 0.34, 0.42),
                      layer=_fx.FX_LAYER)
-    # radio set
+    # Radio transceiver + real baked telephone_base / telephone_handset
     if radio:
-        m.add(box(0.62, 0.30, 0.42, (38, 40, 38), center=(0.75, 0.99, 1.70)))
-        # front panel: speaker grille, tuning scale with a needle, knobs, meter
+        m.add(box(0.62, 0.30, 0.42, (38, 42, 40), center=(0.75, 0.99, 1.74)))
         for i in range(5):
-            m.add(box(0.13, 0.012, 0.008, (26, 28, 26),
-                       center=(0.585, 1.030 - i * 0.026, 1.484)))
-        m.add(box(0.42, 0.054, 0.008, (148, 136, 102),
-                   center=(0.74, 1.100, 1.484), emissive=True))
+            m.add(box(0.13, 0.012, 0.008, (24, 26, 24),
+                       center=(0.585, 1.030 - i * 0.026, 1.524)))
+        m.add(box(0.42, 0.054, 0.008, (164, 152, 112),
+                   center=(0.74, 1.100, 1.524), emissive=True))
         for i in range(7):
             m.add(box(0.005, 0.030, 0.006, (52, 48, 38),
-                       center=(0.560 + i * 0.060, 1.100, 1.478)))
+                       center=(0.560 + i * 0.060, 1.100, 1.518)))
         v = max(0.0, min(1.0, voice))
         nx = 0.580 + 0.32 * (0.15 + 0.8 * v) + 0.008 * math.sin(t * 0.013)
-        m.add(box(0.007, 0.046, 0.006, (208, 64, 48),
-                   center=(nx, 1.100, 1.476)))
+        m.add(box(0.007, 0.046, 0.006, (220, 66, 50),
+                   center=(nx, 1.100, 1.516)))
         for x in (0.88, 0.97):
             m.add(box(0.052, 0.052, 0.020, (30, 32, 30),
-                       center=(x, 0.945, 1.486)))
-            m.add(box(0.020, 0.040, 0.014, (120, 116, 100),
-                       center=(x, 0.945, 1.478)))
+                       center=(x, 0.945, 1.526)))
+            m.add(box(0.020, 0.040, 0.014, (128, 124, 108),
+                       center=(x, 0.945, 1.518)))
         for i in range(5):
             lit = i < int(0.5 + v * 5)
-            col = ((96, 190, 110) if i < 3 else
-                   (222, 168, 70) if i == 3 else (204, 72, 56))
+            col = ((96, 206, 118) if i < 3 else
+                   (236, 178, 72) if i == 3 else (220, 72, 56))
             m.add(box(0.026, 0.030, 0.008, col if lit else (38, 44, 40),
-                       center=(0.700 + i * 0.030, 0.945, 1.482), emissive=lit))
-        m.add(box(0.05, 0.05, 0.02, (60, 62, 58), center=(0.50, 1.00, 1.48)))
-        if handset:
-            _handset_rest(m)
-    # desk lamp, far end of the desk
-    m.add(box(0.06, 0.34, 0.06, (44, 42, 36), center=(-2.1, 1.02, 1.9)))
-    m.add(box(0.22, 0.10, 0.18, _fx.SODIUM_PALE, center=(-2.1, 1.22, 1.9),
+                       center=(0.700 + i * 0.030, 0.945, 1.522), emissive=lit))
+        m.add(box(0.05, 0.05, 0.02, (64, 66, 62), center=(0.50, 1.00, 1.52)))
+        # Baked telephone_base beside the transceiver (+ handset when cradled)
+        try:
+            from game import scenery3d as _sc  # lazy
+            pbase = _sc.prop("telephone_base", None)
+            phand = _sc.prop("telephone_handset", None)
+            if pbase is not None:
+                m.add(pbase, tuple(c * 1.28 for c in rot_y(168.0)), (1.28, 0.88, 1.56))
+                if handset and phand is not None:
+                    m.add(phand, tuple(c * 1.28 for c in rot_y(168.0)), (1.28, 1.02, 1.54))
+            elif handset:
+                _handset_rest(m)
+        except Exception:
+            if handset:
+                _handset_rest(m)
+    # Medkit + medical supplies on the right corner of the desk
+    try:
+        from game import scenery3d as _sc  # lazy
+        med = _sc.medical_supplies()
+        if med is not None:
+            m.add(med, rot_y(-165.0), (-2.18, 0.88, 2.22))
+    except Exception:
+        pass
+    # Brass desk lamp, far left end of the desk
+    m.add(box(0.18, 0.03, 0.18, (64, 56, 42), center=(-2.1, 0.895, 1.82)))
+    m.add(box(0.05, 0.36, 0.05, (74, 64, 46), center=(-2.1, 1.08, 1.82)))
+    m.add(box(0.26, 0.12, 0.20, _fx.SODIUM_PALE, center=(-2.05, 1.28, 1.78),
                emissive=True))
     if lamp:
-        warm_lamp(r, (-2.1, 1.20, 1.9), t, seed=8, radius_m=1.1,
-                  intensity=0.6 * lamp)
+        warm_lamp(r, (-2.05, 1.26, 1.78), t, seed=8, radius_m=1.1,
+                  intensity=0.65 * lamp)
     # chair, pushed out from the CRT and left empty
     S = SOLIDS["terminal"]
     _mesh_solid(m, S["chair_seat"], (34, 32, 30))
@@ -2689,33 +2961,71 @@ def terminal_office(r, t, lamp=1.0, radio=True, crt=True, handset=True, voice=0.
     m.add(box(0.46, 0.03, 0.06, (26, 26, 26), center=(-0.85, 0.03, 0.45)))
     m.add(box(0.06, 0.03, 0.46, (26, 26, 26), center=(-0.85, 0.03, 0.45)))
     add(r, m)
-    return (-0.9, 1.30, 1.35)
+    return crt_center
 
 
 def vasile_office(r, t):
-    """The empty office: desk, chair, blinds, cold city light."""
-    from engine3d.core import Mesh, box, quad_xz
+    """Vasile's HQ office: panelled walls, blinds + snowy night capital window,
+    mahogany desk with real Zarya/CRT workstation, banker's lamp & filing credenza."""
+    from engine3d import tex
+    from engine3d.core import Mesh, box, quad_xz, rot_y
     m = Mesh()
-    m.add(quad_xz(-8, -8, 8, 6, 0.0, (30, 28, 28), seg=4))
-    m.add(box(16, 3.6, 0.16, (34, 32, 32), center=(0, 1.8, 4.6), seg=6))
-    for i in range(8):
-        m.add(box(2.0, 0.07, 0.02, (118, 104, 76),
-                   center=(-2.4, 1.45 + i * 0.17, 4.50), emissive=True))
-    m.add(box(0.10, 3.4, 0.10, (44, 42, 40), center=(-3.5, 1.7, 4.4)))
-    m.add(box(0.10, 3.4, 0.10, (44, 42, 40), center=(-1.3, 1.7, 4.4)))
-    # desk + empty chair
-    m.add(box(3.8, 0.12, 1.6, (48, 36, 26), center=(0.2, 0.82, 1.4), seg=4))
-    m.add(box(3.6, 0.76, 0.1, (38, 30, 22), center=(0.2, 0.41, 2.12)))
-    m.add(box(0.1, 0.78, 1.4, (38, 30, 22), center=(-1.5, 0.39, 1.4)))
-    m.add(box(0.1, 0.78, 1.4, (38, 30, 22), center=(1.9, 0.39, 1.4)))
-    m.add(box(0.62, 0.12, 0.60, (26, 24, 24), center=(0.2, 0.50, -0.2)))
-    m.add(box(0.62, 1.05, 0.10, (26, 24, 24), center=(0.2, 1.02, -0.52)))
+    # Floor, dark crimson runner carpet, wood-panelled walls & ceiling
+    m.add(quad_xz(-8, -8, 8, 6, 0.0, tex("concrete", like=(34, 30, 28)), seg=4))
+    m.add(quad_xz(-2.6, -1.6, 3.0, 3.6, 0.008, (54, 24, 24), seg=2))
+    m.add(box(16, 3.6, 0.16, tex("concrete", like=(40, 36, 34)), center=(0, 1.8, 4.6), seg=6))
+    m.add(box(16, 1.05, 0.06, (48, 34, 24), center=(0, 0.525, 4.48), seg=6))
+    m.add(box(16, 0.10, 0.08, (64, 46, 32), center=(0, 1.08, 4.46), seg=6))
+    m.add(box(16, 0.20, 14.0, (24, 22, 22), center=(0, 3.6, -1.0), seg=4))
+    for wx in (-5.6, 5.6):
+        m.add(box(0.16, 3.6, 12.0, (34, 31, 30), center=(wx, 1.8, -0.5), seg=4))
+    # Tall HQ window with venetian blinds & cold capital glow + snow outside
+    m.add(box(2.3, 2.2, 0.06, (18, 28, 48), center=(-2.4, 2.1, 4.54), emissive=True))
+    m.add(box(2.3, 0.55, 0.05, (58, 44, 34), center=(-2.4, 1.32, 4.52), emissive=True))
+    for i in range(11):
+        m.add(box(2.15, 0.065, 0.03, (124, 114, 92) if i % 2 else (92, 86, 72),
+                   center=(-2.4, 1.24 + i * 0.17, 4.46), emissive=(i < 7)))
+    m.add(box(0.12, 3.4, 0.14, (54, 44, 36), center=(-3.55, 1.7, 4.44)))
+    m.add(box(0.12, 3.4, 0.14, (54, 44, 36), center=(-1.25, 1.7, 4.44)))
+    m.add(box(2.44, 0.12, 0.14, (54, 44, 36), center=(-2.4, 3.16, 4.44)))
+    window_snow3d(r, t, (-2.4, 2.1, 4.44), 1.05, 0.95, seed=19, n=36)
+    # Second window on the right behind Vasile (cold rim)
+    m.add(box(2.0, 2.0, 0.06, (18, 28, 48), center=(2.8, 2.0, 4.54), emissive=True))
+    for i in range(9):
+        m.add(box(1.9, 0.055, 0.03, (88, 98, 122),
+                   center=(2.8, 1.25 + i * 0.19, 4.47), emissive=(i < 5)))
+    m.add(box(0.10, 2.2, 0.12, (50, 42, 36), center=(1.8, 2.0, 4.45)))
+    m.add(box(0.10, 2.2, 0.12, (50, 42, 36), center=(3.8, 2.0, 4.45)))
+    # Framed Acaristan sector wall map centered between the windows
+    m.add(box(1.95, 1.25, 0.05, (32, 26, 22), center=(0.25, 2.15, 4.48)))
+    m.add(box(1.78, 1.08, 0.02, (82, 86, 74), center=(0.25, 2.15, 4.44)))
+    m.add(box(1.40, 0.03, 0.015, (164, 52, 44), center=(0.25, 2.22, 4.42)))
+    # Credenza / bookcase along the back wall
+    m.add(box(2.4, 0.85, 0.55, (44, 32, 24), center=(0.25, 0.425, 4.12)))
+    # Executive mahogany desk + high-backed chair
+    m.add(box(3.8, 0.12, 1.6, tex("crate", like=(62, 44, 30), tint=True),
+              center=(0.2, 0.82, 1.4), seg=4))
+    m.add(box(3.6, 0.76, 0.1, (42, 32, 24), center=(0.2, 0.41, 2.12)))
+    m.add(box(0.12, 0.78, 1.4, (42, 32, 24), center=(-1.5, 0.39, 1.4)))
+    m.add(box(0.12, 0.78, 1.4, (42, 32, 24), center=(1.9, 0.39, 1.4)))
+    m.add(box(0.62, 0.12, 0.60, (28, 24, 24), center=(0.2, 0.50, -0.2)))
+    m.add(box(0.62, 1.05, 0.10, (28, 24, 24), center=(0.2, 1.02, -0.52)))
     m.add(box(0.10, 0.48, 0.10, (20, 20, 20), center=(0.2, 0.24, -0.2)))
-    m.add(box(0.5, 0.9, 0.5, (30, 28, 26), center=(0.2, 0.95, -0.2)))
-    m.add(box(0.30, 0.06, 0.30, _fx.SODIUM_PALE, center=(1.0, 0.90, 1.1),
+    # Real baked pc_zarya + monitor_crt workstation on the left wing of Vasile's desk
+    try:
+        from game import scenery3d as _sc  # lazy
+        ws = _sc.workstation("pc_zarya", "monitor_crt", live=False)
+        if ws is not None:
+            m.add(ws, tuple(c * 1.15 for c in rot_y(145.0)), (-1.05, 0.88, 1.48))
+    except Exception:
+        pass
+    # Brass banker's lamp on the right wing of the desk
+    m.add(box(0.18, 0.04, 0.18, (88, 72, 42), center=(1.0, 0.90, 1.1)))
+    m.add(box(0.05, 0.26, 0.05, (96, 78, 46), center=(1.0, 1.04, 1.1)))
+    m.add(box(0.32, 0.10, 0.18, _fx.SODIUM_PALE, center=(1.0, 1.20, 1.1),
                emissive=True))
     add(r, m)
-    warm_lamp(r, (1.0, 0.93, 1.1), t, seed=12, radius_m=1.2, intensity=0.5)
+    warm_lamp(r, (1.0, 1.22, 1.1), t, seed=12, radius_m=1.2, intensity=0.55)
     add(r, box(0.4, 0.02, 0.3, (206, 202, 190), center=(0.1, 0.90, 1.5)))
-    r.add_sprite((2.8, 1.6, 4.4), _fx.window_glow((70, 84, 110), 2.4, 2.2, 0.22),
+    r.add_sprite((2.8, 1.6, 4.35), _fx.window_glow((74, 96, 136), 2.2, 2.0, 0.22),
                  layer=_fx.FX_LAYER)

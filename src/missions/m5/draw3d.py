@@ -57,12 +57,12 @@ WET = (24, 27, 32)
 CURB = (96, 95, 90)
 TUBE = (236, 236, 226)
 
-_NIGHT = {"hq": dict(_m1.NIGHT, ambient=0.34, diffuse=0.40, tint=(1.06, 1.0, 0.9)),
-          "quarter": dict(_m1.NIGHT, ambient=0.30, diffuse=0.42, tint=(0.88, 0.95, 1.08)),
-          "print": dict(_m1.NIGHT, ambient=0.34, diffuse=0.40, tint=(1.05, 1.0, 0.94)),
-          "tunnel": dict(_m1.NIGHT, ambient=0.30, diffuse=0.38, tint=(0.92, 1.0, 1.0))}
-_AMBIENT = {"hq": (136, 132, 126), "quarter": (84, 100, 138), "print": (114, 112, 108),
-            "raid": (114, 98, 96), "tunnel": (78, 94, 106)}
+_NIGHT = {"hq": dict(_m1.NIGHT, ambient=0.46, diffuse=0.42, tint=(1.04, 1.0, 0.94)),
+          "quarter": dict(_m1.NIGHT, ambient=0.48, diffuse=0.44, tint=(0.92, 0.96, 1.04)),
+          "print": dict(_m1.NIGHT, ambient=0.46, diffuse=0.42, tint=(1.04, 1.0, 0.96)),
+          "tunnel": dict(_m1.NIGHT, ambient=0.46, diffuse=0.42, tint=(0.94, 1.0, 1.0))}
+_AMBIENT = {"hq": (156, 154, 148), "quarter": (146, 158, 188), "print": (142, 140, 136),
+            "raid": (142, 126, 124), "tunnel": (134, 148, 160)}
 
 _FLOORS = {
     "hq": {"O": ((62, 68, 74), "m7_tile"), "L": ((66, 64, 58), "m7_tile"),
@@ -143,21 +143,30 @@ def render_world(surface, v):
     from cutscenes import m6fx3d as _fx
     from cutscenes import m6world3d as _w
     from engine3d import Light
+    from game import perf_governor as _pg
     r, buf = _w.rend(*td.buffer_res(CAM), hdr=True)
-    saved = (r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, getattr(r, "hdr", False))
+    saved = (r.light, r.fog, r.fog_start, r.fog_end, r.light_cap,
+             getattr(r, "light_albedo", False), getattr(r, "light_gain", 1.0),
+             getattr(r, "hdr", False))
     tm = _now_ms()
     kind = _kind()
     try:
+        _pg.apply(r)
         r.light = Light(**_NIGHT[kind])
-        r.fog, r.fog_start, r.fog_end = VOID, 32.0, 64.0
+        r.fog, r.fog_start, r.fog_end = VOID, 40.0, 90.0
         r.light_cap = 64
-        r.wetness = 0.78 if kind in ("quarter", "tunnel") else 0.16
-        r.height_fog = ((0.042, 0.0, 1.6, (14, 18, 28)) if kind in ("quarter", "tunnel")
-                        else (0.014, 0.0, 1.4, (16, 16, 18)))
+        r.light_albedo = True
+        r.light_gain = 1.1
         v.apply(r)
         if getattr(r, "backend", "") != "gl":
             buf.fill(VOID)
         r.begin()
+        r.wetness = 0.56 if kind in ("quarter", "tunnel") else 0.12
+        r.rain_ripples = 0.65 if kind == "quarter" else 0.0
+        r.lens_rain = 0.24 if kind == "quarter" else 0.0
+        r.ground_bounce = (0.28, 0.32, 0.42) if kind in ("quarter", "tunnel") else (0.34, 0.32, 0.30)
+        r.height_fog = ((0.024, 0.0, 1.4, (14, 18, 28)) if kind in ("quarter", "tunnel")
+                        else (0.012, 0.0, 1.4, (16, 16, 18)))
         first = _w.static_scene(r, ("m5_td3d", kind, id(_grid())))
         ok = False
         try:
@@ -181,7 +190,9 @@ def render_world(surface, v):
             r.flush_to(surface, bg=VOID, post={
                 "bloom": 0.24, "bloom_knee": 0.98,
                 "grade3d": (v, grade + dyn, _AMBIENT[_ambient_key(kind)]),
+                "char_lift": 0.85,
             })
+            _pg.observe("m5_td3d")
             return True
         r.flush(buf, bg=VOID)
     except Exception:
@@ -190,7 +201,8 @@ def render_world(surface, v):
         td.disable()                  # next frame is the 2D painter
         return False
     finally:
-        r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, shdr = saved
+        r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, sla, slg, shdr = saved
+        r.light_albedo, r.light_gain = sla, slg
         if hasattr(r, "hdr"):
             r.hdr = shdr
     _fx.present_crisp(buf, surface)
@@ -332,7 +344,9 @@ def _floor_at(col, row):
 
 def _build_set(r):
     from cutscenes import m6world3d as _w
+    from cutscenes import fire3d as _fire3d
     from engine3d import quad_xz
+    _fire3d.prewarm()
     mw, mh = _dims()
     kind = _kind()
     for row in range(mh):
@@ -1285,9 +1299,17 @@ def _rim_mesh(sc, sr, sw, sh, hgt, full):
     return _mesh(("rim", id(_grid()), sc, sr, sw, sh, round(hgt, 3)), build)
 
 
+_CUT_DIRTY = set()
+
+
 def _cut(zone, snap, c, row):
     k = _m1._cut_level(("m5", c, row), _m1._hides(zone, c * T, row * T, (c + 1) * T, (row + 1) * T), snap)
-    return round(k * 8) / 8.0
+    k = round(k * 8) / 8.0
+    if k < 1.0:
+        _CUT_DIRTY.add((c, row))
+    else:
+        _CUT_DIRTY.discard((c, row))
+    return k
 
 
 def _draw_walls(r):
@@ -1296,12 +1318,22 @@ def _draw_walls(r):
     zone = _m1._cut_zone()
     snap = _m1._cut_snap()
     quarter = _kind() == "quarter"
+    dirty = _CUT_DIRTY
     for c0, r0, w, h, kind in _wall_boxes():
+        full = _height(kind)
+        has_dirty = bool(dirty) and any((c0 + dx, r0 + dy) in dirty for dx in range(w) for dy in range(h))
+        if not has_dirty and not _m1._hides(zone, c0 * T, r0 * T, (c0 + w) * T, (r0 + h) * T):
+            cx, _, cz = to3((c0 + w / 2.0) * T, (r0 + h / 2.0) * T)
+            if quarter:
+                _put(r, _outer_wall_mesh(kind, c0, r0, w, h, full), (cx, 0.0, cz))
+            else:
+                _put(r, _inner_wall_mesh(w * S, h * S, full, full), (cx, 0.0, cz))
+                _put(r, _rim_mesh(c0, r0, w, h, full, full), (cx, 0.0, cz))
+            continue
         along_x = w >= h
         n = w if along_x else h
         levels = [min(_cut(zone, snap, c0 + i, r0 + j) for j in range(h)) if along_x else
                   min(_cut(zone, snap, c0 + j, r0 + i) for j in range(w)) for i in range(n)]
-        full = _height(kind)
         i = 0
         while i < n:
             j = i
@@ -1694,8 +1726,6 @@ def _lamp_lights(r, v, flashes, tm):
                      {"pos": head, "color": color, "intensity": 0.45 * k, "range": reach}))
         grade.append(("pool", (head[0], 0.0, head[2]), color, reach * 0.72, 0.5 * k))
         grade.append(("glow", head, color, 0.7 if lamp["fam"] == "tube" else 0.6, 0.55 * k))
-        if wet and lamp["fam"] in ("post", "door"):
-            grade.append(("reflect", (head[0], 0.0, head[2] - 0.4), color, 0.74, 0.48 * k))
     p = STATE.player
     if p is not None:
         use_torch = kind_ in ("quarter", "print", "tunnel") and not getattr(STATE, "player_disarmed", False) and not STATE.player_dead

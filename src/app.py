@@ -1,9 +1,11 @@
+import os
 import random
 from engine.core import LEGACY_RNG as _rng_legacy  # RPE6 R6: named 'legacy' rng stream
 import sys
 import math
 import pygame
-from core.config import (C_KRAP_BLUE, C_ORANGE, C_VASILE, GRAIN_VARIANTS, HEIGHT, LETTER_H, TILE_SIZE, WIDTH, audio, clock, draw_letterbox, draw_rain, draw_scanlines, draw_vignette, font_btn, font_dialogue, font_location, font_prompt, font_terminal, font_terminal_small, font_title, get_scaled_mouse, grain_frame, grain_idx, present, screen)
+from core import config
+from core.config import (C_KRAP_BLUE, C_ORANGE, C_VASILE, GRAIN_VARIANTS, HEIGHT, LETTER_H, TILE_SIZE, WIDTH, audio, clock, draw_letterbox, draw_rain, draw_scanlines, draw_vignette, font_btn, font_dialogue, font_location, font_prompt, font_terminal, font_terminal_small, font_title, get_mouse_pressed, get_scaled_mouse, grain_frame, grain_idx, present, screen)
 from audio import voice  # VO stop/pause on skip, pause menu, quit
 from core.state import STATE
 import ui as menu
@@ -119,9 +121,16 @@ flash_reduction = _settings["flash_reduction"]
 text_speed = _settings["text_speed"]
 display_mode = _settings["display_mode"]
 res_idx = _settings["resolution_idx"]
+mobile_fill_mode = _settings["mobile_fill_mode"]
+mobile_perf_hud = _settings["mobile_perf_hud"]
+mobile_quality = _settings["mobile_quality"]
+mobile_res_scale = _settings["mobile_res_scale"]
+mobile_fps_cap = _settings["mobile_fps_cap"]
+mobile_perf_mode = _settings["mobile_perf_mode"]
 master_volume = _settings["master_volume"]
 music_volume = _settings["music_volume"]
 sfx_volume = _settings["sfx_volume"]
+voice_volume = _settings["voice_volume"]
 mute_on_focus_loss = _settings["mute_on_focus_loss"]
 dynamic_music = _settings["dynamic_music"]
 score.enabled = dynamic_music
@@ -130,6 +139,7 @@ crosshair_size = _settings["crosshair_size"]
 auto_reload = _settings["auto_reload"]
 aim_assist = _settings["aim_assist"]
 subtitles = _settings["subtitles"]
+subtitle_lang = _settings["subtitle_lang"]
 radio_text_size = _settings["radio_text_size"]
 radio_speaker_names = _settings["radio_speaker_names"]
 brightness = _settings["brightness"]
@@ -140,8 +150,14 @@ mouse_sensitivity = _settings["mouse_sensitivity"]
 invert_mouse = _settings["invert_mouse"]
 colorblind_mode = _settings["colorblind_mode"]
 quality_3d = _settings["quality_3d"]
+gfx_volumetrics = _settings["gfx_volumetrics"]
+gfx_ssr = _settings["gfx_ssr"]
+gfx_aa = _settings["gfx_aa"]
+gfx_shadows = _settings["gfx_shadows"]
+gfx_camera_fx = _settings["gfx_camera_fx"]
 
 settings_active_tab = 0
+settings_jump_group = 0
 _binding_capture = None   # RPE6 P9: action awaiting a keypress in CONTROLS, or None
 _settings_return_to = "MENU"
 _settings_saved = None
@@ -158,15 +174,25 @@ _shop_return_to = "MENU"
 # (PAUSED, DEATH, NOTEBOOK_INSPECT, SETTINGS-from-pause).
 _frozen_cx = 0
 _frozen_cy = 0
+_prev_frozen_cx = 0
+_prev_frozen_cy = 0
+_cam_interp_ready = False
 
 
 def _current_settings_dict():
     return {
         "display_mode": display_mode,
         "resolution_idx": res_idx,
+        "mobile_fill_mode": mobile_fill_mode,
+        "mobile_perf_hud": mobile_perf_hud,
+        "mobile_quality": mobile_quality,
+        "mobile_res_scale": mobile_res_scale,
+        "mobile_fps_cap": mobile_fps_cap,
+        "mobile_perf_mode": mobile_perf_mode,
         "master_volume": master_volume,
         "music_volume": music_volume,
         "sfx_volume": sfx_volume,
+        "voice_volume": voice_volume,
         "mute_on_focus_loss": mute_on_focus_loss,
         "dynamic_music": dynamic_music,
         "crosshair": crosshair,
@@ -174,6 +200,7 @@ def _current_settings_dict():
         "auto_reload": auto_reload,
         "aim_assist": aim_assist,
         "subtitles": subtitles,
+        "subtitle_lang": subtitle_lang,
         "radio_text_size": radio_text_size,
         "radio_speaker_names": radio_speaker_names,
         "brightness": brightness,
@@ -188,6 +215,11 @@ def _current_settings_dict():
         "text_speed": text_speed,
         "colorblind_mode": colorblind_mode,
         "quality_3d": quality_3d,
+        "gfx_volumetrics": gfx_volumetrics,
+        "gfx_ssr": gfx_ssr,
+        "gfx_aa": gfx_aa,
+        "gfx_shadows": gfx_shadows,
+        "gfx_camera_fx": gfx_camera_fx,
         "bindings": _input_adapter.bindings_dict(),   # RPE6 P9: non-default bindings only
     }
 
@@ -196,12 +228,38 @@ def _apply_audio_settings():
     audio.set_master_volume(master_volume)
     audio.set_music_scale(music_volume / 70.0)   # 70 (default) = each track's authored level
     audio.set_sfx_volume(sfx_volume / 100.0)
+    voice.sync_volume()
 
 
 def _push_live_settings():
+    prev_q = getattr(SETTINGS, "quality_3d", None)
+    prev_pm = getattr(SETTINGS, "mobile_perf_mode", False)
     SETTINGS.push_from_raw(_current_settings_dict())
+    if (
+        (prev_q is not None and getattr(SETTINGS, "quality_3d", None) != prev_q)
+        or (prev_pm and not getattr(SETTINGS, "mobile_perf_mode", False))
+    ):
+        try:
+            from game import topdown3d as _td_set
+            _td_set.reset_perf_fallback()
+        except Exception:
+            pass
+    try:
+        from game import perf_governor as _pg_set
+        _pg_set.governor().sync_quality_preset()
+    except Exception:
+        pass
+    _pacer_ref = globals().get("_pacer")
+    if _pacer_ref is not None:
+        try:
+            from mobile import is_mobile as _is_mob_p
+            _pacer_ref.set_target_fps(SETTINGS.mobile_fps_cap if _is_mob_p() else 60)
+        except Exception:
+            pass
     from ui import radio as _radio_ui
     _radio_ui.apply_settings(_current_settings_dict())
+    from core import subtitles_i18n as _sub_i18n
+    _sub_i18n.set_language(subtitle_lang)
     _apply_audio_settings()
 
 
@@ -238,11 +296,17 @@ _bright_dark = pygame.Surface((WIDTH, HEIGHT))
 _bright_dark.fill((0, 0, 0))
 _bright_light = pygame.Surface((WIDTH, HEIGHT))
 _bright_light.fill((255, 245, 220))
+try:
+    if pygame.display.get_surface() is not None:
+        _bright_dark = _bright_dark.convert()
+        _bright_light = _bright_light.convert()
+except Exception:
+    pass
 
 
 def _advance_grain():
     global grain_frame, grain_idx
-    if not SETTINGS.film_grain:
+    if not SETTINGS.film_grain or os.environ.get("ACA_FAST_2D", "").strip() == "1":
         return None
     grain_frame += 1
     if grain_frame >= 3:
@@ -252,32 +316,72 @@ def _advance_grain():
 
 
 # Hang watchdog: a frozen main loop (Windows "not responding") leaves no
-# Python traceback, so the crash handler never sees it. faulthandler's C
-# watchdog thread runs without the GIL; it is re-armed after every flip and
-# dumps all thread stacks to crash_reports/hang-*.txt if a frame takes over
-# HANG_WATCH_S. An empty file is removed on a clean exit.
+# Python traceback, so the crash handler never sees it. Calling
+# faulthandler.dump_traceback_later() on every frame (60x/s) contends on the
+# C watchdog mutex and causes 16-50 ms frame spikes on Windows. Instead, the
+# main loop bumps a lock-free integer heartbeat once per frame (~0.1 us) and a
+# single daemon thread re-arms faulthandler every ~4 s while the heartbeat
+# advances; if the main loop freezes (in Python OR holding the GIL in C),
+# faulthandler's GIL-free C timer fires and dumps all stacks to
+# crash_reports/hang-*.txt. An empty file is removed on a clean exit.
 HANG_WATCH_S = 10
 _hang_file = None
+_hang_beat = 0
+_hang_stop = None
+_hang_thread = None
+
+
+def _hang_watch_loop(stop_ev, fh):
+    import faulthandler
+    last_beat = -1
+    interval = max(1.0, HANG_WATCH_S * 0.4)
+    faulthandler.dump_traceback_later(HANG_WATCH_S, repeat=True, file=fh)
+    while not stop_ev.wait(interval):
+        beat = _hang_beat
+        if beat != last_beat:
+            last_beat = beat
+            faulthandler.dump_traceback_later(HANG_WATCH_S, repeat=True, file=fh)
 
 
 def _hang_watch():
-    global _hang_file
-    import faulthandler
+    global _hang_file, _hang_beat, _hang_stop, _hang_thread
+    try:
+        from mobile import is_android as _is_android_hw
+        if _is_android_hw():
+            return
+    except Exception:
+        pass
+    _hang_beat += 1
     if _hang_file is None:
-        import os as _os_h, time as _time_h
+        import os as _os_h, threading as _thr_h, time as _time_h
         _os_h.makedirs("crash_reports", exist_ok=True)
         _hang_file = open(_os_h.path.join(
             "crash_reports", _time_h.strftime("hang-%Y%m%d-%H%M%S.txt")), "w")
-    faulthandler.dump_traceback_later(HANG_WATCH_S, repeat=True, file=_hang_file)
+        _hang_stop = _thr_h.Event()
+        _hang_thread = _thr_h.Thread(
+            target=_hang_watch_loop, args=(_hang_stop, _hang_file),
+            name="hang-watch", daemon=True)
+        _hang_thread.start()
 
 
 def _hang_watch_close():
+    global _hang_file, _hang_stop, _hang_thread
+    if _hang_file is None and _hang_thread is None:
+        return
     import faulthandler, os as _os_h
+    if _hang_stop is not None:
+        _hang_stop.set()
+    if _hang_thread is not None:
+        _hang_thread.join(timeout=0.05)
+        _hang_thread = None
+    _hang_stop = None
     faulthandler.cancel_dump_traceback_later()
     if _hang_file is not None:
+        name = _hang_file.name
         _hang_file.close()
-        if _os_h.path.getsize(_hang_file.name) == 0:
-            _os_h.remove(_hang_file.name)
+        _hang_file = None
+        if _os_h.path.exists(name) and _os_h.path.getsize(name) == 0:
+            _os_h.remove(name)
 
 
 def _apply_postprocess():
@@ -306,14 +410,17 @@ def _present_frame():
 
 
 def handle_settings_event(event):
-    global settings_active_tab, _settings_drag_bar, _binding_capture
-    global display_mode, res_idx
-    global master_volume, music_volume, sfx_volume, mute_on_focus_loss, dynamic_music
-    global crosshair, crosshair_size, auto_reload, aim_assist, subtitles
+    global settings_active_tab, settings_jump_group, _settings_drag_bar, _binding_capture
+    global display_mode, res_idx, mobile_fill_mode, mobile_perf_hud
+    global mobile_quality, mobile_res_scale, mobile_fps_cap, mobile_perf_mode
+    global _settings_status, _settings_save_failed
+    global master_volume, music_volume, sfx_volume, voice_volume, mute_on_focus_loss, dynamic_music
+    global crosshair, crosshair_size, auto_reload, aim_assist, subtitles, subtitle_lang
     global radio_text_size, radio_speaker_names
     global brightness, scanlines_enabled, grain_enabled, particle_density
     global mouse_sensitivity, invert_mouse, colorblind_mode
     global shake_scale, flash_reduction, text_speed, quality_3d
+    global gfx_volumetrics, gfx_ssr, gfx_aa, gfx_shadows, gfx_camera_fx
 
     if event.type == pygame.KEYDOWN:
         if _binding_capture is not None:
@@ -326,7 +433,7 @@ def handle_settings_event(event):
             delta = -1 if getattr(event, "mod", 0) & pygame.KMOD_SHIFT else 1
             settings_active_tab = (settings_active_tab + delta) % len(menu.SETTINGS_TABS)
             _settings_drag_bar = None
-        elif pygame.K_1 <= event.key <= pygame.K_6:
+        elif pygame.K_1 <= event.key < pygame.K_1 + len(menu.SETTINGS_TABS):
             settings_active_tab = event.key - pygame.K_1
             _settings_drag_bar = None
         elif event.key == pygame.K_s and getattr(event, "mod", 0) & pygame.KMOD_CTRL:
@@ -337,17 +444,29 @@ def handle_settings_event(event):
     slider_specs = {
         1: [(menu.settings_master_bar_rect, "master_volume"),
             (menu.settings_music_bar_rect, "music_volume"),
-            (menu.settings_sfx_bar_rect, "sfx_volume")],
+            (menu.settings_sfx_bar_rect, "sfx_volume"),
+            (menu.settings_voice_bar_rect, "voice_volume")],
         3: [(menu.settings_brightness_bar, "brightness"),
             (menu.settings_particles_bar, "particle_density")],
     }
+    try:
+        from mobile import is_mobile as _is_mob_sl
+        if _is_mob_sl():
+            slider_specs[0] = [(menu.settings_mobile_res_bar, "mobile_res_scale")]
+            slider_specs[4] = [(menu.settings_mouse_sens_bar, "mouse_sensitivity")]
+    except Exception:
+        pass
     if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
         _settings_drag_bar = None
         return None
     if event.type == pygame.MOUSEMOTION:
         if _settings_drag_bar is not None and getattr(event, "buttons", (0, 0, 0))[0]:
             rect, key = _settings_drag_bar
-            globals()[key] = max(0, min(100, round((mp[0] - rect.x) * 100 / (rect.width - 1))))
+            raw_pct = max(0, min(100, round((mp[0] - rect.x) * 100 / (rect.width - 1))))
+            if key == "mobile_res_scale":
+                globals()[key] = max(50, min(100, int(round(raw_pct / 5.0) * 5)))
+            else:
+                globals()[key] = raw_pct
             _preview_settings()
         else:
             _settings_drag_bar = None
@@ -364,12 +483,17 @@ def handle_settings_event(event):
 
     if menu.settings_back_btn.rect.collidepoint(mp):
         _settings_drag_bar = None
-        return "back" if _persist_settings() else None
+        _persist_settings()
+        return "back"
 
     for rect, key in slider_specs.get(settings_active_tab, []):
         if rect.inflate(0, 24).collidepoint(mp):
             _settings_drag_bar = (rect, key)
-            globals()[key] = max(0, min(100, round((mp[0] - rect.x) * 100 / (rect.width - 1))))
+            raw_pct = max(0, min(100, round((mp[0] - rect.x) * 100 / (rect.width - 1))))
+            if key == "mobile_res_scale":
+                globals()[key] = max(50, min(100, int(round(raw_pct / 5.0) * 5)))
+            else:
+                globals()[key] = raw_pct
             _preview_settings()
             return None
 
@@ -388,15 +512,65 @@ def handle_settings_event(event):
 
     if settings_active_tab == 0:
         mode_changed = False
-        if menu.settings_display_left_rect.collidepoint(mp):
-            display_mode = (display_mode - 1) % len(menu.DISPLAY_MODES)
-            mode_changed = True
-        elif menu.settings_display_right_rect.collidepoint(mp):
-            display_mode = (display_mode + 1) % len(menu.DISPLAY_MODES)
-            mode_changed = True
-        if mode_changed:
+        mob_changed = False
+        _is_mob_s = False
+        try:
+            from mobile import is_mobile as _is_mob_set
+            _is_mob_s = _is_mob_set()
+        except Exception:
+            pass
+        if _is_mob_s:
+            if menu.settings_mobile_fill_left.collidepoint(mp):
+                mobile_fill_mode = (mobile_fill_mode - 1) % len(menu.MOBILE_FILL_LABELS)
+                mob_changed = True
+            elif menu.settings_mobile_fill_right.collidepoint(mp):
+                mobile_fill_mode = (mobile_fill_mode + 1) % len(menu.MOBILE_FILL_LABELS)
+                mob_changed = True
+            elif menu.settings_mobile_quality_left.collidepoint(mp):
+                mobile_quality = (mobile_quality - 1) % len(menu.MOBILE_QUALITY_LABELS)
+                mob_changed = True
+            elif menu.settings_mobile_quality_right.collidepoint(mp):
+                mobile_quality = (mobile_quality + 1) % len(menu.MOBILE_QUALITY_LABELS)
+                mob_changed = True
+            elif menu.settings_mobile_res_left.collidepoint(mp):
+                mobile_res_scale = max(50, mobile_res_scale - 5)
+                mob_changed = True
+            elif menu.settings_mobile_res_right.collidepoint(mp):
+                mobile_res_scale = min(100, mobile_res_scale + 5)
+                mob_changed = True
+            elif menu.settings_mobile_fps_left.collidepoint(mp) or menu.settings_mobile_fps_right.collidepoint(mp):
+                mobile_fps_cap = 30 if mobile_fps_cap >= 60 else 60
+                mob_changed = True
+            elif menu.settings_mobile_perf_mode_rect.collidepoint(mp):
+                mobile_perf_mode = not mobile_perf_mode
+                mob_changed = True
+            elif menu.settings_mobile_perf_rect.collidepoint(mp):
+                mobile_perf_hud = not mobile_perf_hud
+                mob_changed = True
+            elif menu.settings_mobile_diag_btn.collidepoint(mp):
+                try:
+                    from mobile import diagnostics as _mob_diag
+                    _disp = pygame.display.get_surface()
+                    _dsz = _disp.get_size() if _disp is not None else None
+                    _rep = _mob_diag.export_report(display_size=_dsz)
+                    _settings_save_failed = False
+                    _settings_status = f"REPORT SAVED: {_rep.name}"
+                except Exception as _de:
+                    _settings_save_failed = True
+                    _settings_status = f"REPORT FAILED: {_de}"
+                audio.play("menu_click", volume=0.4)
+        else:
+            if menu.settings_display_left_rect.collidepoint(mp):
+                display_mode = (display_mode - 1) % len(menu.DISPLAY_MODES)
+                mode_changed = True
+            elif menu.settings_display_right_rect.collidepoint(mp):
+                display_mode = (display_mode + 1) % len(menu.DISPLAY_MODES)
+                mode_changed = True
+        if mode_changed or mob_changed:
             if mode_changed:
                 apply_display_mode(display_mode, menu.SETTINGS_RESOLUTIONS[res_idx])
+            if mob_changed:
+                config.reset_present_cache()
             _preview_settings()
             audio.play("menu_click", volume=0.4)
 
@@ -420,6 +594,12 @@ def handle_settings_event(event):
             sfx_volume = min(100, sfx_volume + step); changed = True
         elif menu.settings_sfx_bar_rect.collidepoint(mp):
             sfx_volume = _bar_value(menu.settings_sfx_bar_rect); changed = True
+        elif menu.settings_voice_left_rect.collidepoint(mp):
+            voice_volume = max(0, voice_volume - step); changed = True
+        elif menu.settings_voice_right_rect.collidepoint(mp):
+            voice_volume = min(100, voice_volume + step); changed = True
+        elif menu.settings_voice_bar_rect.collidepoint(mp):
+            voice_volume = _bar_value(menu.settings_voice_bar_rect); changed = True
         elif menu.settings_mute_rect.collidepoint(mp):
             mute_on_focus_loss = not mute_on_focus_loss; changed = True
         elif menu.settings_dyn_music_rect.collidepoint(mp):
@@ -449,6 +629,12 @@ def handle_settings_event(event):
             text_speed = (text_speed - 1) % 3; changed = True
         elif menu.settings_text_speed_right.collidepoint(mp):
             text_speed = (text_speed + 1) % 3; changed = True
+        elif menu.settings_subtitle_lang_left.collidepoint(mp):
+            _li = menu.SUBTITLE_LANG_CODES.index(subtitle_lang) if subtitle_lang in menu.SUBTITLE_LANG_CODES else 0
+            subtitle_lang = menu.SUBTITLE_LANG_CODES[(_li - 1) % len(menu.SUBTITLE_LANG_CODES)]; changed = True
+        elif menu.settings_subtitle_lang_right.collidepoint(mp):
+            _li = menu.SUBTITLE_LANG_CODES.index(subtitle_lang) if subtitle_lang in menu.SUBTITLE_LANG_CODES else 0
+            subtitle_lang = menu.SUBTITLE_LANG_CODES[(_li + 1) % len(menu.SUBTITLE_LANG_CODES)]; changed = True
         if changed:
             _preview_settings()
             audio.play("menu_click", volume=0.3)
@@ -474,26 +660,61 @@ def handle_settings_event(event):
         elif menu.settings_quality_3d_left.collidepoint(mp):
             quality_3d = max(0, quality_3d - 1); changed = True
         elif menu.settings_quality_3d_right.collidepoint(mp):
-            quality_3d = min(2, quality_3d + 1); changed = True
+            quality_3d = min(3, quality_3d + 1); changed = True
+        else:
+            _is_mob_tab3 = False
+            try:
+                from mobile import is_mobile as _is_mob_tab3_fn
+                _is_mob_tab3 = _is_mob_tab3_fn()
+            except Exception:
+                pass
+            if not _is_mob_tab3:
+                if menu.settings_gfx_volumetrics_rect.collidepoint(mp):
+                    gfx_volumetrics = not gfx_volumetrics; changed = True
+                elif menu.settings_gfx_ssr_rect.collidepoint(mp):
+                    gfx_ssr = not gfx_ssr; changed = True
+                elif menu.settings_gfx_aa_rect.collidepoint(mp):
+                    gfx_aa = not gfx_aa; changed = True
+                elif menu.settings_gfx_shadows_rect.collidepoint(mp):
+                    gfx_shadows = not gfx_shadows; changed = True
+                elif menu.settings_gfx_camera_fx_rect.collidepoint(mp):
+                    gfx_camera_fx = not gfx_camera_fx; changed = True
         if changed:
             _preview_settings()
             audio.play("menu_click", volume=0.3)
 
     elif settings_active_tab == 4:
         changed = False
-        for action, rect in menu.settings_binding_rects.items():
-            if rect.collidepoint(mp):
-                _binding_capture = action
-                changed = True
-                break
+        _is_mob_tab4 = False
+        try:
+            from mobile import is_mobile as _is_mob_tab4_fn
+            _is_mob_tab4 = _is_mob_tab4_fn()
+        except Exception:
+            pass
+        if _is_mob_tab4:
+            if menu.settings_mouse_sens_left.collidepoint(mp):
+                mouse_sensitivity = max(10, mouse_sensitivity - step); changed = True
+            elif menu.settings_mouse_sens_right.collidepoint(mp):
+                mouse_sensitivity = min(100, mouse_sensitivity + step); changed = True
+            elif menu.settings_mouse_sens_bar.collidepoint(mp):
+                mouse_sensitivity = max(10, _bar_value(menu.settings_mouse_sens_bar)); changed = True
+            elif menu.settings_mobile_aim_assist_rect.collidepoint(mp):
+                aim_assist = not aim_assist; changed = True
         else:
-            if menu.settings_binding_reset_rect.collidepoint(mp):
-                _input_adapter.reset_bindings()
-                changed = True
+            for action, rect in menu.settings_binding_rects.items():
+                if rect.collidepoint(mp):
+                    _binding_capture = action
+                    changed = True
+                    break
+            else:
+                if menu.settings_binding_reset_rect.collidepoint(mp):
+                    _input_adapter.reset_bindings()
+                    changed = True
         if changed:
             _preview_settings()
+            audio.play("menu_click", volume=0.3)
 
-    else:
+    elif settings_active_tab == 5:
         changed = False
         if menu.settings_reduced_motion_rect.collidepoint(mp):
             STATE.reduced_motion = not STATE.reduced_motion; changed = True
@@ -517,6 +738,22 @@ def handle_settings_event(event):
         if changed:
             _preview_settings()
             audio.play("menu_click", volume=0.3)
+
+    elif settings_active_tab == 6:
+        for gi, grect in enumerate(menu.settings_jump_group_rects):
+            if grect.collidepoint(mp):
+                settings_jump_group = gi
+                audio.play("menu_click", volume=0.3)
+                return None
+        for jrect, jkey in menu.settings_jump_item_rects:
+            if jrect.collidepoint(mp):
+                if not menu.is_jump_unlocked(jkey, save_system.get_unlocked_missions()):
+                    audio.play("menu_click", volume=0.15)
+                    return None
+                audio.play("menu_click", volume=0.5)
+                if _run_settings_jump(jkey):
+                    return "jumped"
+                return None
 
     return None
 
@@ -626,7 +863,10 @@ def _start_m6_cutscene(shots, after_state):
     safe = _safe_m6_shots(shots)
     if safe:
         start_cutscene(safe, after_state, use_fades=True)
-        trigger_transition("CUTSCENE")
+        if safe[0].get("hard_cut_in"):
+            gsm.transition("CUTSCENE")
+        else:
+            trigger_transition("CUTSCENE")
         return True
     if after_state == "MISSION6":
         gc.start_mission6(preserve_timer=True)
@@ -779,6 +1019,12 @@ def start_cutscene(shots, after_state, use_fades=True):
     if any(str(s.get("scene", "")).startswith("m8_") for s in shots):
         from missions.m8 import m8_audio as _m8_audio  # lazy: registers the film cues' sounds
         _m8_audio.instance(audio)
+    if any(s.get("scene") == "m8d_inauguration" for s in shots):
+        from cutscenes import m8dutyfilms  # lazy: M8 Duty epilogue warmup
+        m8dutyfilms.prepare_epilogue()
+    if any(s.get("scene") == "m8_epi_title" for s in shots):
+        from cutscenes import m8viaduct3d  # lazy: M8 Revenge finale viaduct warmup
+        m8viaduct3d.prepare()
     for shot in shots:
         for _, name, _ in shot.get("cues", ()):
             audio.get_sound(name)
@@ -872,6 +1118,14 @@ def apply_display_mode(mode, resolution_str=None):
     # `screen` is a fixed offscreen canvas (config.present() letterboxes it
     # onto the window), so a display-mode switch never invalidates any
     # module's `screen` reference -- the old rebinding dance is gone.
+    try:
+        from mobile import is_android as _is_android_disp
+        if _is_android_disp():
+            display_mode = 1
+            _applied_display_mode = 1
+            return True
+    except Exception:
+        pass
     from core import config
     if mode == 1:
         # Borderless at the desktop size; the presenter pillarboxes the
@@ -965,139 +1219,207 @@ def _mission_report_data(success=True):
 # SLOT SELECT
 # ─────────────────────────────────────────────
 
-def draw_slot_select_screen():
-    """Draw save-slot selection on the shared KRAPNET kit.
+_SLOT_BACK_RECT = pygame.Rect(WIDTH - 56 - 116, 98, 116, 30)
 
-    Header plaque, three operation-file cards, key-hint footer, toast. Same
-    click rectangles / save logic as before - hit rects cover the hover lift
-    so they match what's drawn.
+def draw_slot_select_screen():
+    """Draw cohesive Cinematic Noir operation-dossier selection over the 3D desk.
+
+    Pans the live 3D KRAPNET safehouse camera smoothly over the physical
+    operation folders on the desk (shifting gently per hovered/selected slot),
+    and layers three smoked-glass dossier cards with an 8-mission campaign
+    progress track. Same click rectangles / save logic as before.
     """
     global _slot_rects, _slot_focus, menu_notice, menu_notice_timer
-
-    menu.draw_menu_background()
 
     data = save_system.load_data()
     mouse = get_scaled_mouse()
     current_idx = data.get("current_slot", 0)
     new = slot_select_purpose == "new"
-    title_text = "SELECT SAVE SLOT" if new else "CONTINUE CAMPAIGN"
-    sub_text = ("Choose a file for the new operation. Occupied files will be overwritten."
-                if new else "Choose an active operation record to continue.")
 
-    plaque = pygame.Rect(40, 44, WIDTH - 80, 118)
-    _kit.panel(screen, plaque)
-    _kit.header(screen, plaque, _T("app.krapnet_archive_save_management"), title_text,
-                tag="%d FILES" % save_system.SLOT_COUNT, sub=sub_text)
+    # Live 3D safehouse desk view, tracking the focused physical dossier folder
+    menu.draw_menu_background(station="slot_select", slot_focus=_slot_focus, dim=116)
 
+    # Soft top & bottom noir framing veils so floating header/footer stay crisp
+    top_veil = pygame.Surface((WIDTH, 168), pygame.SRCALPHA)
+    for vy in range(168):
+        a = int(172 * ((1.0 - vy / 167.0) ** 1.5))
+        pygame.draw.line(top_veil, (6, 8, 12, a), (0, vy), (WIDTH, vy))
+    screen.blit(top_veil, (0, 0))
+    bot_veil = pygame.Surface((WIDTH, 110), pygame.SRCALPHA)
+    for vy in range(110):
+        a = int(182 * ((vy / 109.0) ** 1.6))
+        pygame.draw.line(bot_veil, (5, 7, 10, a), (0, vy), (WIDTH, vy))
+    screen.blit(bot_veil, (0, HEIGHT - 110))
+
+    # ── Floating Cinematic Header ──
+    title_text = "SELECT OPERATION FILE" if new else "CONTINUE CAMPAIGN"
+    sub_text = ("Choose a file for the new deployment. Occupied dossiers will be overwritten."
+                if new else "Choose an active operation dossier to resume deployment.")
+    hx, hy = 56, 44
+    _kit.text(screen, "KRAPNET  //  OPERATION ARCHIVE", hx, hy, 10, _kit.AMBER, "bold")
+    tf = _kit.font(46, "display")
+    screen.blit(tf.render(title_text, True, (0, 0, 0)), (hx + 2, hy + 18))
+    screen.blit(tf.render(title_text, True, (240, 236, 224)), (hx, hy + 16))
+    _kit.text(screen, _kit.fit(sub_text, 12, WIDTH - 260), hx, hy + 72, 12, (186, 180, 168))
+
+    # Top-right subtle mode chip
+    mode_tag = "NEW DEPLOYMENT" if new else "RESUME RECORD"
+    tw = _kit.font(10, "bold").size(mode_tag)[0] + 22
+    mchip = pygame.Rect(WIDTH - 56 - tw, hy + 20, tw, 24)
+    mcs = pygame.Surface(mchip.size, pygame.SRCALPHA)
+    mcs.fill((16, 18, 22, 196))
+    screen.blit(mcs, mchip.topleft)
+    pygame.draw.rect(screen, _kit.EDGE_HI, mchip, 1)
+    pygame.draw.rect(screen, _kit.ORANGE if not new else _kit.AMBER, (mchip.x, mchip.y, 3, mchip.h))
+    _kit.text(screen, mode_tag, mchip.centerx + 1, mchip.y + 6, 10, _kit.AMBER, "bold", "center")
+
+    # Clickable BACK button (for touchscreens and mouse users)
+    back_hot = _SLOT_BACK_RECT.collidepoint(mouse)
+    if back_hot:
+        menu.note_hover()
+    _kit.button(screen, _SLOT_BACK_RECT, "< BACK", hot=back_hot, primary=False)
+
+    # Crisp hairline divider under header
+    pygame.draw.line(screen, (72, 60, 46), (hx, hy + 98), (WIDTH - 56, hy + 98), 1)
+    pygame.draw.rect(screen, _kit.ORANGE, (hx, hy + 97, 84, 3))
+
+    # ── Three Smoked-Glass Operation Dossier Cards ──
     _slot_rects = []
-    card_w, card_h = 286, 290
-    gap = 21
+    card_w, card_h = 280, 344
+    gap = 24
     start_x = WIDTH // 2 - (card_w * 3 + gap * 2) // 2
-    y = 196
+    y = 186
 
     for i in range(3):
         x = start_x + i * (card_w + gap)
-        # Hit rect covers the -6px hover lift so visual and hitbox match.
-        rect = pygame.Rect(x, y - 6, card_w, card_h + 6)
+        # Hit rect covers the -8px hover lift so visual and hitbox match.
+        rect = pygame.Rect(x, y - 8, card_w, card_h + 8)
         _slot_rects.append(rect)
         slot = data["slots"][i]
         occupied = bool(slot.get("occupied"))
         selectable = new or occupied
         hovered = rect.collidepoint(mouse) and selectable
-        if hovered and _slot_focus != i:
-            _slot_focus = i
-            audio.play("menu_hover", volume=0.25)
+        if hovered:
+            menu.note_hover()
+            if _slot_focus != i:
+                _slot_focus = i
+                audio.play("menu_hover", volume=0.25)
         active = hovered or (selectable and _slot_focus == i)
 
-        card = pygame.Rect(x, y - (6 if active else 0), card_w, card_h)
-        _kit.panel(screen, card, alpha=240 if selectable else 190, spine=False)
-        if active:
-            pygame.draw.rect(screen, _kit.ORANGE, card, 1)
-        pygame.draw.rect(screen, _kit.ORANGE if active else (_kit.STEEL if occupied else _kit.EDGE_HI),
-                         (card.x, card.y, 4, card.h))
+        card = pygame.Rect(x, y - (8 if active else 0), card_w, card_h)
+        # Soft drop shadow + smoked translucent glass plate
+        sh = pygame.Surface(card.size, pygame.SRCALPHA)
+        sh.fill((0, 0, 0, 140 if active else 100))
+        screen.blit(sh, (card.x + 6, card.y + 8))
+
+        plate = pygame.Surface(card.size, pygame.SRCALPHA)
+        plate.fill((12, 14, 18, 224 if active else (196 if selectable else 148)))
+        screen.blit(plate, card.topleft)
+
+        # Warm top highlight bar & hairline frame
+        border_col = _kit.ORANGE if active else ((84, 70, 52) if selectable else (42, 40, 38))
+        pygame.draw.rect(screen, border_col, card, 1)
+        accent = _kit.ORANGE if active else (_kit.STEEL if occupied else (66, 62, 56))
+        pygame.draw.rect(screen, accent, (card.x, card.y, card.w, 3))
+        _kit.ticks(screen, card, color=_kit.AMBER if active else (92, 74, 52), size=9, width=1)
+
         cx = card.x + 22
+        done, eyebrow, headline, route_tag = menu.slot_progress_info(slot)
 
-        # File header: small label + big Oswald slot number.
-        _kit.text(screen, _T("app.file_n", n=i + 1), cx, card.y + 16, 11, _kit.STEEL, "bold")
-        num = _kit.font(46, "display").render("%02d" % (i + 1), True,
-                                              _kit.AMBER if active else (_kit.TEXT if selectable else _kit.MUTED))
-        screen.blit(num, (card.right - 20 - num.get_width(), card.y + 2))
-        _kit.text(screen, _T("app.save_slot", n=i + 1), cx, card.y + 34, 15,
-                  _kit.AMBER if active else _kit.TEXT, "bold")
+        # File header + sculpted Oswald slot numeral
+        _kit.text(screen, _T("app.file_n", n=i + 1), cx, card.y + 18, 10,
+                  _kit.AMBER if active else _kit.STEEL, "bold")
+        num_col = _kit.AMBER if active else ((220, 214, 200) if selectable else (84, 80, 74))
+        num = _kit.font(54, "display").render("%02d" % (i + 1), True, num_col)
+        screen.blit(num, (card.right - 20 - num.get_width(), card.y + 4))
+        _kit.text(screen, _T("app.save_slot", n=i + 1), cx, card.y + 36, 15,
+                  (244, 238, 224) if active else (_kit.TEXT if selectable else _kit.MUTED), "bold")
 
-        # Status chips: file state, and CURRENT on the persisted active slot.
-        chip_label, chip_col = ("ACTIVE FILE", _kit.GOOD) if occupied else ("EMPTY FILE", _kit.DIM)
-        chip = pygame.Rect(cx, card.y + 74, _kit.font(11, "bold").size(chip_label)[0] + 20, 22)
-        pygame.draw.rect(screen, _kit.PLATE_HI, chip)
+        # Status chips (ACTIVE / EMPTY + CURRENT / ROUTE)
+        chip_label, chip_col = ("ACTIVE", _kit.GOOD) if occupied else ("EMPTY", _kit.DIM)
+        chip = pygame.Rect(cx, card.y + 72, _kit.font(10, "bold").size(chip_label)[0] + 16, 20)
+        pygame.draw.rect(screen, (20, 22, 26), chip)
         pygame.draw.rect(screen, chip_col, chip, 1)
-        _kit.text(screen, chip_label, chip.x + 10, chip.y + 4, 11, chip_col, "bold")
+        _kit.text(screen, chip_label, chip.centerx, chip.y + 4, 10, chip_col, "bold", "center")
+
+        next_x = chip.right + 8
         if occupied and i == current_idx:
-            cur = pygame.Rect(chip.right + 8, chip.y, _kit.font(11, "bold").size("CURRENT")[0] + 20, 22)
-            pygame.draw.rect(screen, (46, 26, 8), cur)
+            cur = pygame.Rect(next_x, chip.y, _kit.font(10, "bold").size("CURRENT")[0] + 16, 20)
+            pygame.draw.rect(screen, (42, 24, 10), cur)
             pygame.draw.rect(screen, _kit.ORANGE, cur, 1)
-            _kit.text(screen, "CURRENT", cur.x + 10, cur.y + 4, 11, _kit.AMBER, "bold")
+            _kit.text(screen, "CURRENT", cur.centerx, cur.y + 4, 10, _kit.AMBER, "bold", "center")
+            next_x = cur.right + 8
+        if route_tag and next_x + 88 < card.right - 14:
+            rc = pygame.Rect(next_x, chip.y, _kit.font(10, "bold").size(route_tag)[0] + 14, 20)
+            pygame.draw.rect(screen, (20, 26, 36), rc)
+            pygame.draw.rect(screen, _kit.STEEL, rc, 1)
+            _kit.text(screen, route_tag, rc.centerx, rc.y + 4, 10, _kit.STEEL, "bold", "center")
 
-        pygame.draw.line(screen, _kit.EDGE, (cx, card.y + 110), (card.right - 22, card.y + 110))
+        pygame.draw.line(screen, (52, 44, 34), (cx, card.y + 106), (card.right - 22, card.y + 106))
 
-        # Mission data.
+        # 8-mission campaign progress track
+        _kit.text(screen, "CAMPAIGN PROGRESS", cx, card.y + 118, 10, _kit.MUTED, "bold")
+        _kit.text(screen, f"{done}/8", card.right - 22, card.y + 118, 10,
+                  _kit.AMBER if occupied else _kit.MUTED, "bold", "right")
+        bar_y = card.y + 136
+        seg_w = (card_w - 44 - 7 * 4) // 8
+        for m_i in range(8):
+            sr = pygame.Rect(cx + m_i * (seg_w + 4), bar_y, seg_w, 6)
+            if m_i < done:
+                pygame.draw.rect(screen, _kit.AMBER, sr)
+            elif occupied and m_i == done:
+                pygame.draw.rect(screen, _kit.STEEL, sr)
+            else:
+                pygame.draw.rect(screen, (34, 34, 38), sr)
+
+        # Mission headline & dossier metadata
         if occupied:
-            l1 = "LAST COMPLETED" if slot.get("last_completed_mission") else "IN PROGRESS"
-            mission = slot.get("last_completed_label", "Campaign record" if slot.get("last_completed_mission")
-                               else "Campaign started")
-            m3_cp = save_system.m3_checkpoint_label(slot)
-            if m3_cp:
-                l1, mission = "IN PROGRESS", m3_cp
-            rows = (("TOTAL TIME", slot.get("total_time", "00:00")),
-                    ("UPDATED", save_system.format_timestamp(slot.get("updated_at"))))
+            l1 = eyebrow
+            mission = headline
+            rows = (("PLAYTIME", slot.get("total_time", "00:00")),
+                    ("LAST SAVED", save_system.format_timestamp(slot.get("updated_at"))))
         else:
-            l1 = "NEW CAMPAIGN" if new else "NO SAVE DATA"
-            mission = ("Begins at Mission 1" if new
-                       else "No record in this file")
-            rows = (("TOTAL TIME", "--:--"), ("UPDATED", "never"))
-        _kit.text(screen, l1, cx, card.y + 122, 11, _kit.AMBER_DIM, "bold")
-        # Width-based truncation so long labels never overrun the card.
-        _kit.text(screen, _kit.fit(mission, 13, card_w - 44, "semibold"), cx, card.y + 140, 13,
-                  _kit.TEXT if occupied else _kit.DIM, "semibold")
-        for n, (k, v) in enumerate(rows):
-            ry = card.y + 172 + n * 22
-            _kit.text(screen, k, cx, ry, 11, _kit.MUTED)
-            _kit.text(screen, v, card.right - 22, ry, 12, _kit.DIM if occupied else _kit.MUTED, "bold", "right")
+            l1 = "NEW OPERATION" if new else "NO SAVE DATA"
+            mission = "Begins at Route 12 Arrival" if new else "No record in this dossier"
+            rows = (("PLAYTIME", "--:--"), ("LAST SAVED", "never"))
 
-        # Action strip - reads as a button affordance.
-        strip = pygame.Rect(card.x + 14, card.bottom - 50, card_w - 28, 36)
+        _kit.text(screen, l1, cx, card.y + 158, 10, _kit.AMBER_DIM, "bold")
+        _kit.text(screen, _kit.fit(mission, 13, card_w - 44, "semibold"), cx, card.y + 176, 13,
+                  _kit.TEXT if occupied else _kit.DIM, "semibold")
+
+        for n, (k, v) in enumerate(rows):
+            ry = card.y + 214 + n * 24
+            _kit.text(screen, k, cx, ry, 10, _kit.MUTED)
+            _kit.text(screen, v, card.right - 22, ry, 11,
+                      _kit.DIM if occupied else _kit.MUTED, "bold", "right")
+
+        # Action button strip at bottom of card
+        strip = pygame.Rect(card.x + 18, card.bottom - 52, card_w - 36, 36)
         if new:
-            action = "OVERWRITE FILE" if occupied else "CREATE FILE"
+            action = "OVERWRITE DOSSIER" if occupied else "CREATE DOSSIER"
         else:
-            action = "LOAD FILE" if occupied else "NO DATA"
+            action = "RESUME OPERATION" if occupied else "NO DATA"
+
         if selectable:
             _kit.button(screen, strip, action, hot=active, primary=False)
             if new and occupied:
-                # Overwrite is destructive: red edge so it never reads as LOAD.
                 pygame.draw.rect(screen, _kit.BAD, strip, 1)
         else:
-            pygame.draw.rect(screen, _kit.PLATE, strip)
-            pygame.draw.rect(screen, _kit.EDGE, strip, 1)
-            _kit.text(screen, action, strip.centerx, strip.y + 10, 13, _kit.MUTED, "bold", "center")
+            pygame.draw.rect(screen, (16, 17, 20), strip)
+            pygame.draw.rect(screen, (44, 42, 40), strip, 1)
+            _kit.text(screen, action, strip.centerx, strip.y + 10, 12, _kit.MUTED, "bold", "center")
 
-    # Footer: purpose line + key hints, on the menu's ticker band.
-    band = pygame.Rect(0, HEIGHT - 70, WIDTH, 70)
-    pygame.draw.rect(screen, _kit.INK, band)
-    pygame.draw.line(screen, _kit.EDGE, band.topleft, band.topright)
-    footer_text = ("New campaign writes to the selected file. Occupied files will be overwritten."
-                   if new else "Only active files can be continued.")
-    _kit.text(screen, _kit.fit(footer_text, 12, WIDTH - 80), 40, band.y + 14, 12,
-              (196, 142, 96) if new else _kit.DIM)
-    _kit.text(screen, _kit.fit(_T("app.press_esc_to_return_save_data_js"), 11, 420), 40, band.y + 40, 11,
-              _kit.MUTED)
-    _kit.key_hints(screen, [("ARROWS", "SELECT"), ("ENTER", "OPEN"), ("ESC", "BACK")],
-                   WIDTH - 40, band.y + 38)
+    # ── Floating Minimal Footer ──
+    footer_text = ("Starting a new campaign overwrites any existing record in the chosen file."
+                   if new else "Select an occupied operation dossier to continue.")
+    _kit.text(screen, _kit.fit(footer_text, 11, 560), 56, HEIGHT - 34, 11,
+              (196, 148, 102) if new else (142, 138, 130))
+    _kit.key_hints(screen, [("A/D", "SELECT"), ("ENTER", "OPEN"), ("ESC", "BACK")],
+                   WIDTH - 56, HEIGHT - 37, color=(136, 132, 124))
 
-    # Toast notices (e.g. deny feedback on empty slots) - same pill as the menu.
     if menu_notice_timer > 0:
-        _kit.toast(screen, menu_notice, HEIGHT - 116)
+        _kit.toast(screen, menu_notice, HEIGHT - 96)
         menu_notice_timer -= 1
-
-    _kit.finish(screen)
 
 
 # ─────────────────────────────────────────────
@@ -1169,7 +1491,8 @@ def draw_briefing_screen():
     blit_alpha(eyebrow, panel_x + 24, panel_y + 20, boot_alpha)
     stamp = font_terminal_small.render(_T("app.field_copy_unverified"), True, (190, 80, 60))
     blit_alpha(stamp, panel_x + panel_w - stamp.get_width() - 22, panel_y + 20, boot_alpha)
-    title_text = "MISSION BRIEFING"
+    from core import subtitles_i18n as _i18n
+    title_text = _i18n.tr_briefing("MISSION BRIEFING")
     title_chars = min(len(title_text), max(0, (t - 28) // 2))
     if title_chars > _last_briefing_title_chars:
         ch = title_text[title_chars - 1]
@@ -1179,9 +1502,9 @@ def draw_briefing_screen():
     blit_alpha(title, panel_x + 36, panel_y + 86, 255)
     loc_alpha = min(255, max(0, (t - 62) * 6))
     lines = [
-        ("OPERATION", "BLACK NOTEBOOK"),
-        ("LOCATION", "KILEMENO HARBOR DISTRICT / WAREHOUSE ROW"),
-        ("STATUS", "OFFSHORE RIGS DESTROYED - UNKNOWN ATTACK CRAFT CONFIRMED"),
+        (_i18n.tr_briefing("OPERATION"), _i18n.tr_briefing("BLACK NOTEBOOK")),
+        (_i18n.tr_briefing("LOCATION"), _i18n.tr_briefing("KILEMENO HARBOR DISTRICT / WAREHOUSE ROW")),
+        (_i18n.tr_briefing("STATUS"), _i18n.tr_briefing("OFFSHORE RIGS DESTROYED - UNKNOWN ATTACK CRAFT CONFIRMED")),
     ]
     value_x = panel_x + 170
     max_value_w = panel_w - 210
@@ -1198,12 +1521,12 @@ def draw_briefing_screen():
     obj_alpha = min(255, max(0, (t - 128) * 5))
     obj_divider_y = panel_y + 292
     pygame.draw.line(screen, (35, 68, 96), (panel_x + 36, obj_divider_y), (panel_x + panel_w - 36, obj_divider_y), 1)
-    obj_title = font_terminal.render(_T("app.objectives"), True, (255, 150, 60))
+    obj_title = font_terminal.render(_i18n.tr_briefing(_T("app.objectives")), True, (255, 150, 60))
     blit_alpha(obj_title, panel_x + 42, panel_y + 312, obj_alpha)
     objectives = [
-        "Infiltrate the warehouse perimeter",
-        "Locate and recover the black notebook",
-        "Escape through the service exit",
+        _i18n.tr_briefing("Infiltrate the warehouse perimeter"),
+        _i18n.tr_briefing("Locate and recover the black notebook"),
+        _i18n.tr_briefing("Escape through the service exit"),
     ]
     for i, txt in enumerate(objectives):
         alpha = obj_alpha - i * 30
@@ -1218,7 +1541,7 @@ def draw_briefing_screen():
     bar_y = panel_y + panel_h - 34
     pygame.draw.rect(screen, (10, 20, 30), (panel_x + 36, bar_y, panel_w - 72, 5))
     pygame.draw.rect(screen, C_KRAP_BLUE, (panel_x + 36, bar_y, bar_w, 5))
-    prompt_txt = "PRESS SPACE TO DEPLOY" if t > 115 else "DECODING FIELD TRANSMISSION..."
+    prompt_txt = _i18n.tr_briefing("PRESS SPACE TO DEPLOY" if t > 115 else "DECODING FIELD TRANSMISSION...")
     prompt_col = C_ORANGE if t > 115 else (95, 125, 145)
     prompt = font_terminal_small.render(prompt_txt, True, prompt_col)
     if t <= 115 or (_now_ms() // 450) % 2 == 0:
@@ -1241,9 +1564,36 @@ def _dev_flag_value(raw, name, default=None):
     return default
 
 
-def _apply_dev_args():
+def _run_settings_jump(jump_name):
+    """Jump to a chapter/scene from Settings with disk save-lock enabled.
+
+    Locks ``save_system`` BEFORE invoking ``_apply_dev_args`` so the player's
+    real campaign save slot on disk is never modified or overwritten.
+    """
+    global _settings_return_to
+    if jump_flag(jump_name) is None:
+        return False
+    if not menu.is_jump_unlocked(jump_name, save_system.get_unlocked_missions()):
+        return False
+    save_system.set_save_locked(True)
+    _settings_return_to = "MENU"
+    try:
+        audio.hard_stop()
+    except Exception:
+        pass
+    try:
+        _runtime_perf.trim_mobile_memory(keep_mission=None)
+    except Exception:
+        pass
+    STATE.safe_keypad_active = False
+    STATE.active_read_note = None
+    _apply_dev_args(["--jump", jump_name])
+    return True
+
+
+def _apply_dev_args(argv=None):
     global _frozen_cx, _frozen_cy, slot_select_purpose
-    raw = sys.argv[1:]
+    raw = list(sys.argv[1:]) if argv is None else list(argv)
     args = set(raw)
     if "--list-jumps" in args:
         print("Dev jump targets (python acaristan.py --jump NAME):")
@@ -1269,7 +1619,9 @@ def _apply_dev_args():
             print(f"Unknown --jump target {_jump!r}. Available targets:")
             for _name in DEV_JUMPS:
                 print(f"  {_name}")
-            sys.exit(2)
+            if argv is None:
+                sys.exit(2)
+            return
         args.add(_flag)
     if "--dev-m1" in args or "--m1" in args:
         # Jump into Mission 1 through its opening handoff, like the briefing
@@ -1329,7 +1681,7 @@ def _apply_dev_args():
             STATE.safe_keypad_active = True
             STATE.safe_keypad_code = ""
             STATE.safe_keypad_target = "742"
-            STATE.safe_keypad_callback = _m1._on_safe_opened
+            STATE.safe_keypad_callback = interactions._on_safe_opened
             STATE.safe_666_active = False
             STATE.safe_666_timer = 0
             STATE.active_read_note = None
@@ -1811,9 +2163,19 @@ def _apply_dev_args():
         gc.mission_start_time = _now_ms(); gc.mission_end_time = 0
         gc.start_mission7_stage("choice")
         gsm.transition("GAME"); pygame.mouse.set_visible(False)
-    elif "--dev-mission7-outro" in args:
+    elif ("--dev-mission7-outro" in args or "--dev-mission7-outro-duty" in args
+          or "--dev-mission7-outro-revenge" in args):
+        _m7_route = None
+        if "--dev-mission7-outro-duty" in args:
+            _m7_route = "duty"
+        elif "--dev-mission7-outro-revenge" in args:
+            _m7_route = "revenge"
+        else:
+            for _a in args:
+                if _a.startswith("--m8-route="):
+                    _m7_route = _a.split("=", 1)[1].strip().lower()
         gc.mission_start_time = _now_ms(); gc.mission_end_time = 0
-        gc.start_mission7_outro()
+        gc.start_mission7_outro(_m7_route)
         gsm.transition("GAME"); pygame.mouse.set_visible(False)
     elif ("--dev-mission8" in args or "--dev-mission8-trap" in args
           or "--dev-mission8-gantry" in args or "--dev-mission8-friends" in args
@@ -1992,6 +2354,20 @@ def _apply_dev_args():
 # FSM STATE CLASSES - FULLY MIGRATED
 # ═══════════════════════════════════════════════
 
+def _center_mouse_in_window():
+    """Place the OS cursor at the display window center (maps to canvas 500, 350)."""
+    try:
+        disp = pygame.display.get_surface()
+        if disp is None:
+            return
+        dw, dh = disp.get_size()
+        pygame.mouse.set_pos((dw // 2, dh // 2))
+        pygame.mouse.get_rel()
+        pygame.event.clear(pygame.MOUSEMOTION)
+    except Exception:
+        pass
+
+
 class _BootIntroState(GameState):
     name = "BOOT_INTRO"
 
@@ -2005,6 +2381,7 @@ class _BootIntroState(GameState):
         self.timer = 0
         self._skip_requested = False
         pygame.mouse.set_visible(False)
+        _center_mouse_in_window()
         try:
             audio.play("terminal_beep", volume=0.20)
         except Exception:
@@ -2188,13 +2565,24 @@ class _BootIntroState(GameState):
         # Wordmark.
         name_p = self._smooth((t - 138) / 50.0)
         name_alpha = int(a * name_p)
-        title = font_title.render(_T("app.retardovici"), True, (232, 238, 235))
-        title = pygame.transform.smoothscale(title, (int(title.get_width() * 0.78), int(title.get_height() * 0.78)))
+        _boot_title = getattr(self, "_cached_title", None)
+        if _boot_title is None:
+            raw_title = font_title.render(_T("app.retardovici"), True, (232, 238, 235))
+            tw, th = int(raw_title.get_width() * 0.78), int(raw_title.get_height() * 0.78)
+            if os.environ.get("ACA_FAST_2D", "").strip() == "1":
+                _boot_title = pygame.transform.scale(raw_title, (tw, th))
+            else:
+                _boot_title = pygame.transform.smoothscale(raw_title, (tw, th))
+            self._cached_title = _boot_title
+            _boot_sh = _boot_title.copy()
+            _boot_sh.fill((0, 0, 0, 255), special_flags=pygame.BLEND_RGBA_MULT)
+            self._cached_title_sh = _boot_sh
+        title = _boot_title
+        sh = self._cached_title_sh
         title.set_alpha(name_alpha)
+        sh.set_alpha(min(235, name_alpha))
         x = WIDTH // 2 - title.get_width() // 2
         y = HEIGHT // 2 + 92
-        sh = title.copy()
-        sh.fill((0, 0, 0, min(235, name_alpha)), special_flags=pygame.BLEND_RGBA_MULT)
         surface.blit(sh, (x + 4, y + 4))
         surface.blit(title, (x, y))
 
@@ -2231,9 +2619,8 @@ class _BootIntroState(GameState):
             surface.blit(hint, (WIDTH // 2 - hint.get_width() // 2, HEIGHT - 48))
 
         if a < 255:
-            fade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-            fade.fill((0, 0, 0, 255 - a))
-            surface.blit(fade, (0, 0))
+            _fade_surf.set_alpha(255 - a)
+            surface.blit(_fade_surf, (0, 0))
 
 
 
@@ -2351,12 +2738,22 @@ class _EngineIntroState(GameState):
             powered.set_alpha(int(name_alpha * 0.8))
             surface.blit(powered, (cx - powered.get_width() // 2, cy + 72))
 
-            title = font_title.render(_T("app.engine_name"), True, (236, 238, 234))
-            title = pygame.transform.smoothscale(
-                title, (int(title.get_width() * 0.78), int(title.get_height() * 0.78)))
+            _eng_title = getattr(self, "_cached_title", None)
+            if _eng_title is None:
+                raw_title = font_title.render(_T("app.engine_name"), True, (236, 238, 234))
+                tw, th = int(raw_title.get_width() * 0.78), int(raw_title.get_height() * 0.78)
+                if os.environ.get("ACA_FAST_2D", "").strip() == "1":
+                    _eng_title = pygame.transform.scale(raw_title, (tw, th))
+                else:
+                    _eng_title = pygame.transform.smoothscale(raw_title, (tw, th))
+                self._cached_title = _eng_title
+                _eng_sh = _eng_title.copy()
+                _eng_sh.fill((0, 0, 0, 255), special_flags=pygame.BLEND_RGBA_MULT)
+                self._cached_title_sh = _eng_sh
+            title = _eng_title
+            sh = self._cached_title_sh
             title.set_alpha(name_alpha)
-            sh = title.copy()
-            sh.fill((0, 0, 0, min(235, name_alpha)), special_flags=pygame.BLEND_RGBA_MULT)
+            sh.set_alpha(min(235, name_alpha))
             surface.blit(sh, (cx - title.get_width() // 2 + 4, cy + 100))
             surface.blit(title, (cx - title.get_width() // 2, cy + 96))
 
@@ -2370,45 +2767,77 @@ class _EngineIntroState(GameState):
             surface.blit(hint, (WIDTH // 2 - hint.get_width() // 2, HEIGHT - 48))
 
         if a < 255:
-            fade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-            fade.fill((0, 0, 0, 255 - a))
-            surface.blit(fade, (0, 0))
+            _fade_surf.set_alpha(255 - a)
+            surface.blit(_fade_surf, (0, 0))
 
 
 class _MenuState(GameState):
     name = "MENU"
+    _boot_centered = False
 
     def enter(self):
         global menu_notice_timer
+        save_system.set_save_locked(False)
         menu_notice_timer = 0
+        if not self._boot_centered and gsm.previous_name in ("", "BOOT_INTRO", "ENGINE_INTRO"):
+            self._boot_centered = True
+            _center_mouse_in_window()
         # back at the main menu: nothing from the mission may keep playing
         # (VO, death screams, sniper-film cues, alarms, loops)
         if gsm.previous_name not in ("", "SLOT_SELECT", "SETTINGS", "SHOP", "MULTIPLAYER", "MENU"):
             audio.hard_stop()
+            menu.reset_menu_egg(clear_lamp=False)
 
     def handle_event(self, event, mouse_x, mouse_y, keys):
+        global running, menu_notice, menu_notice_timer
         if event.type == pygame.KEYDOWN:
+            _egg_open = bool(
+                getattr(getattr(menu, "_egg", None), "_egg", None)
+                and getattr(menu._egg._egg, "phone_open", False)
+            )
             menu.handle_menu_keydown(event)
+            if event.key == pygame.K_ESCAPE and not _egg_open:
+                try:
+                    from mobile import is_mobile as _is_mob_menu
+                    if _is_mob_menu():
+                        now = _now_ms()
+                        prev = getattr(self, "_mob_back_at", 0)
+                        if prev and (now - prev) <= 2500:
+                            menu.reset_menu_egg(clear_lamp=False)
+                            running = False
+                        else:
+                            self._mob_back_at = now
+                            menu_notice = "PRESS BACK AGAIN TO EXIT"
+                            menu_notice_timer = 150
+                        return
+                except Exception:
+                    pass
+        if menu.handle_menu_event(event, (mouse_x, mouse_y)):
+            return
         menu.slot_panel_clicked(event, (mouse_x, mouse_y))
         if menu.buttons[0].is_clicked(event, (mouse_x, mouse_y)) and save_system.has_any_save():
             global slot_select_purpose
+            menu.reset_menu_egg(clear_lamp=False)
             slot_select_purpose = "continue"
             gsm.transition("SLOT_SELECT")
         if menu.buttons[1].is_clicked(event, (mouse_x, mouse_y)):
+            menu.reset_menu_egg(clear_lamp=False)
             slot_select_purpose = "new"
             gsm.transition("SLOT_SELECT")
         if menu.buttons[2].is_clicked(event, (mouse_x, mouse_y)):
             global mp_state, mp_selected, mp_kick_msg
+            menu.reset_menu_egg(clear_lamp=False)
             mp_state = "browser"
             mp_selected = -1
             mp_kick_msg = ""
             gsm.transition("MULTIPLAYER")
         if menu.buttons[3].is_clicked(event, (mouse_x, mouse_y)):
             global _settings_return_to
+            menu.reset_menu_egg(clear_lamp=False)
             _settings_return_to = "MENU"
             gsm.transition("SETTINGS")
         if menu.buttons[4].is_clicked(event, (mouse_x, mouse_y)):
-            global running
+            menu.reset_menu_egg(clear_lamp=False)
             running = False
 
     def update(self, dt):
@@ -2423,20 +2852,25 @@ class _MenuState(GameState):
         kb_trigger = menu.consume_keyboard_trigger()
         global slot_select_purpose, mp_state, mp_selected, mp_kick_msg, _settings_return_to, running
         if kb_trigger == 0 and save_system.has_any_save():
+            menu.reset_menu_egg(clear_lamp=False)
             slot_select_purpose = "continue"
             gsm.transition("SLOT_SELECT")
         elif kb_trigger == 1:
+            menu.reset_menu_egg(clear_lamp=False)
             slot_select_purpose = "new"
             gsm.transition("SLOT_SELECT")
         elif kb_trigger == 2:
+            menu.reset_menu_egg(clear_lamp=False)
             mp_state = "browser"
             mp_selected = -1
             mp_kick_msg = ""
             gsm.transition("MULTIPLAYER")
         elif kb_trigger == 3:
+            menu.reset_menu_egg(clear_lamp=False)
             _settings_return_to = "MENU"
             gsm.transition("SETTINGS")
         elif kb_trigger == 4:
+            menu.reset_menu_egg(clear_lamp=False)
             running = False
         if menu_notice_timer > 0:
             _kit.toast(surface, menu_notice, HEIGHT - 120)
@@ -2448,6 +2882,7 @@ class _SlotSelectState(GameState):
 
     def enter(self):
         global _slot_focus
+        save_system.set_save_locked(False)
         _slot_focus = save_system.current_slot_index()
 
     def _activate_slot(self, i):
@@ -2633,6 +3068,10 @@ class _SlotSelectState(GameState):
                 self._activate_slot(_slot_focus)
                 return
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if _SLOT_BACK_RECT.collidepoint(mouse_x, mouse_y):
+                audio.play("menu_click", volume=0.4)
+                gsm.transition("MENU")
+                return
             for i, rect in enumerate(_slot_rects):
                 if rect.collidepoint(mouse_x, mouse_y):
                     self._activate_slot(i)
@@ -2662,6 +3101,7 @@ class _MultiplayerState(GameState):
             if _match_screen.mode == "closed":
                 mp_state = "browser"
                 mp_selected = -1
+                menu_mp.lan_scanner_resume_and_probe()
             return
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 \
                 and menu.enter_arena_hit(get_scaled_mouse()):
@@ -2692,6 +3132,26 @@ class _MultiplayerState(GameState):
                 menu.scroll_server_list(-event.y)
             elif menu._mp_tab == "CONNECTIONS":
                 menu.scroll_dm_list(-event.y)
+        # Mobile vertical touch-drag scrolling for server & contact lists.
+        if mp_state == "browser":
+            try:
+                from mobile import is_mobile as _is_mob_mp_scr
+                if _is_mob_mp_scr():
+                    if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and 170 <= mouse_y <= HEIGHT - 50:
+                        self._mob_scroll_y = mouse_y
+                    elif event.type == pygame.MOUSEMOTION and getattr(event, "buttons", (0, 0, 0))[0]:
+                        sy = getattr(self, "_mob_scroll_y", None)
+                        if sy is not None and abs(mouse_y - sy) >= 34:
+                            step = -1 if mouse_y > sy else 1
+                            if menu._mp_tab == "SERVERS":
+                                menu.scroll_server_list(step)
+                            elif menu._mp_tab == "CONNECTIONS":
+                                menu.scroll_dm_list(step)
+                            self._mob_scroll_y = mouse_y
+                    elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                        self._mob_scroll_y = None
+            except Exception:
+                pass
         if mp_state == "browser":
             if menu._mp_tab == "CONNECTIONS" and menu._dm_open_user is not None:
                 if event.type == pygame.KEYDOWN:
@@ -2736,9 +3196,15 @@ class _MultiplayerState(GameState):
                                 row_h - 4,
                             )
                             if row_rect.collidepoint(mp_scaled):
-                                mp_selected = i
-                                mp_state = "connecting"
-                                mp_timer = 180
+                                join_addr = menu_mp.selected_server_join_addr(i)
+                                if join_addr:
+                                    _match_screen.open_join_direct(join_addr)
+                                    mp_state = "browser"
+                                    mp_selected = -1
+                                else:
+                                    mp_selected = i
+                                    menu_mp._connect_msg = "Use HOST / JOIN OPERATION to connect by room code"
+                                    menu_mp._connect_msg_age = 0
                                 break
                 elif menu._mp_tab == "CONNECTIONS":
                     list_x = menu.CONTACTS_X
@@ -2776,7 +3242,20 @@ class _MultiplayerState(GameState):
         # Close the socket when leaving the screen. The worker is a daemon,
         # but a clean stop avoids a lingering thread and a half-open port.
         try:
+            pygame.event.set_grab(False)
+        except Exception:
+            pass
+        try:
+            from mobile.platform import set_text_input as _set_ti
+            _set_ti(False)
+        except Exception:
+            pass
+        try:
             menu.relay_stop()
+        except Exception:
+            pass
+        try:
+            menu_mp.lan_scanner_stop()
         except Exception:
             pass
 
@@ -2785,14 +3264,31 @@ class _MultiplayerState(GameState):
         # A live match owns the frame. The server browser underneath must
         # not animate or process its own state while players are shooting,
         # or leaving a match would reveal a browser that has drifted.
+        try:
+            from mobile.platform import set_text_input as _set_ti
+            _want_kb = False
+            if _match_screen.mode == "panel":
+                _want_kb = bool(getattr(_match_screen, "selected_field", "") in ("name", "address", "playit"))
+            elif _match_screen.mode in ("hosting", "playing"):
+                _want_kb = bool(getattr(_match_screen, "_composing", False))
+            elif mp_state == "browser":
+                _want_kb = bool(
+                    getattr(menu_mp, "_connect_focused", False)
+                    or getattr(menu_mp, "_relay_chat_focused", False)
+                    or (menu._mp_tab == "CONNECTIONS" and menu._dm_open_user is not None)
+                )
+            _set_ti(_want_kb)
+        except Exception:
+            pass
         if _match_screen.mode in ("hosting", "playing", "panel", "reconnecting"):
             _match_screen.update(
-                pygame.key.get_pressed(),
+                keys,
                 (get_scaled_mouse()[0], get_scaled_mouse()[1],
-                 pygame.mouse.get_pressed()[0]),
+                 get_mouse_pressed()[0]),
                 dt)
             if _match_screen.mode == "closed":
                 mp_state = "browser"
+                menu_mp.lan_scanner_resume_and_probe()
             return
         menu.update_server_browser_animation()
         menu.update_dm_state()
@@ -2817,7 +3313,7 @@ class _MultiplayerState(GameState):
         if _match_screen.mode in ("hosting", "playing", "panel", "reconnecting"):
             _match_screen.draw(surface)
             return
-        menu.draw_menu_background()
+        menu.draw_menu_background(station="multiplayer", dim=68)
         mp_connect_progress = 0.0
         if mp_state == "connecting":
             mp_connect_progress = 1.0 - max(0, min(180, mp_timer)) / 180.0
@@ -2833,21 +3329,31 @@ class _SettingsState(GameState):
     name = "SETTINGS"
 
     def enter(self):
-        global _settings_drag_bar
+        global _settings_drag_bar, _binding_capture
         _settings_drag_bar = None
+        _binding_capture = None
         _preview_settings()
+
+    def exit(self):
+        global _settings_drag_bar, _binding_capture
+        _settings_drag_bar = None
+        _binding_capture = None
 
     def handle_event(self, event, mouse_x, mouse_y, keys):
         global _settings_return_to
-        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
-            if _persist_settings():
-                gsm.transition(_settings_return_to)
+        if (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
+                and _binding_capture is None):
+            if not getattr(event, "repeat", False):
+                _persist_settings()
+                target = _settings_return_to
                 _settings_return_to = "MENU"
+                gsm.transition(target)
             return
         result = handle_settings_event(event)
         if result == "back":
-            gsm.transition(_settings_return_to)
+            target = _settings_return_to
             _settings_return_to = "MENU"
+            gsm.transition(target)
 
     def update(self, dt):
         pass
@@ -2860,13 +3366,21 @@ class _SettingsState(GameState):
             # Shake-free follow camera: frozen overlays must never sit on a
             # mid-kick frame (the live render camera in _frozen_* includes
             # transient shake/kick that would never decay while paused).
-            gc.game_draw(STATE.camera_x, STATE.camera_y)
+            if _PausedState._return_to == "CUTSCENE":
+                if active_cutscene is not None and active_cutscene.current_shot is not None:
+                    gc.draw_cutscene_scene(surface, active_cutscene.current_shot, active_cutscene.elapsed_ms)
+                else:
+                    surface.fill((6, 7, 9))
+            elif _PausedState._return_to == "WALK":
+                gc.draw_walking_sim()
+            else:
+                gc.game_draw(STATE.camera_x, STATE.camera_y)
             _g = _advance_grain()
             if _g is not None:
                 surface.blit(_g, (0, 0))
             surface.blit(_pause_dim_overlay, (0, 0))
         else:
-            menu.draw_menu_background()
+            menu.draw_menu_background(station="settings", dim=176)
         menu.draw_settings(
             settings_active_tab,
             display_mode, res_idx,
@@ -2877,8 +3391,17 @@ class _SettingsState(GameState):
             STATE.reduced_motion, colorblind_mode,
             shake_scale, flash_reduction, text_speed,
             dynamic_music=dynamic_music, quality_3d=quality_3d,
+            gfx_volumetrics=gfx_volumetrics, gfx_ssr=gfx_ssr, gfx_aa=gfx_aa,
+            gfx_shadows=gfx_shadows, gfx_camera_fx=gfx_camera_fx,
+            voice_volume=voice_volume,
+            mobile_fill_mode=mobile_fill_mode, mobile_perf_hud=mobile_perf_hud,
+            mobile_quality=mobile_quality, mobile_res_scale=mobile_res_scale,
+            mobile_fps_cap=mobile_fps_cap, mobile_perf_mode=mobile_perf_mode,
             save_status=_settings_status, save_failed=_settings_save_failed,
             bindings=_input_adapter.display_bindings(), binding_capture=_binding_capture,
+            jump_group=settings_jump_group, save_locked=save_system.is_save_locked(),
+            unlocked_missions=save_system.get_unlocked_missions(),
+            subtitle_lang=subtitle_lang,
         )
 
 
@@ -2914,7 +3437,7 @@ class _ShopState(GameState):
         _set_ambience(set())
 
     def render(self, surface):
-        menu.draw_menu_background()
+        menu.draw_menu_background(station="multiplayer", dim=176)
         _shop_screen.draw(surface)
 
 
@@ -2922,6 +3445,8 @@ class _CutsceneState(GameState):
     name = "CUTSCENE"
 
     def enter(self):
+        if getattr(gsm, "previous_name", "") == "PAUSED":
+            return
         self._keep_music_for_credits = False
         cp = active_cutscene
         if cp and cp.current_shot and (cp.current_shot.get("cinematic_controls")
@@ -2930,6 +3455,9 @@ class _CutsceneState(GameState):
             cp.start_time = _now_ms()
 
     def exit(self):
+        if getattr(self, "_pausing", False):
+            self._pausing = False
+            return
         cp = active_cutscene
         if cp and cp.finale_audio:
             cp.finale_audio.stop()
@@ -3011,7 +3539,10 @@ class _CutsceneState(GameState):
         elif after == "M6_RESUME":
             from missions.m6 import flow as _m6_flow  # lazy: M6-only
             _m6_flow.on_m6_cutscene_done(_M6_MID["key"])
-            trigger_transition("GAME")
+            if cp.shots and cp.shots[-1].get("cut_to_play"):
+                gsm.transition("GAME")
+            else:
+                trigger_transition("GAME")
             pygame.mouse.set_visible(False)
         elif after == "M5_RESUME":
             from missions.m5 import flow as _m5_flow  # lazy: M5-only
@@ -3066,20 +3597,28 @@ class _CutsceneState(GameState):
             gsm.transition("BRIEFING")
 
     def handle_event(self, event, mouse_x, mouse_y, keys):
-        if event.type != pygame.KEYDOWN:
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            ev_key = pygame.K_SPACE
+        elif event.type == pygame.KEYDOWN:
+            ev_key = event.key
+        else:
             return
         cp = active_cutscene
         if cp is None or cp.completed:
             return
         shot = cp.current_shot
-        if shot and shot.get("no_skip"):
-            # A locked line (the Old Friends exchange): no ESC, no ENTER, no skip to
-            # full text; SPACE moves on only once the line is delivered and voiced out.
-            if (event.key != pygame.K_SPACE or cp.char_idx < len(shot["text"])
-                    or voice.busy() or cp.elapsed_ms < shot.get("min_ms", 0)):
-                return
         if shot and shot.get("cinematic_controls"):
-            if event.key == pygame.K_ESCAPE:
+            if ev_key == pygame.K_ESCAPE:
+                _mob_cut = False
+                try:
+                    from mobile import is_mobile as _is_mob_cut
+                    _mob_cut = _is_mob_cut()
+                except Exception:
+                    pass
+                if _mob_cut and not cp.skip_confirm and not cp.paused:
+                    self._pausing = True
+                    gsm.transition("PAUSED")
+                    return
                 if cp.skip_confirm or cp.paused:
                     cp.skip_confirm = False
                     cp.resume()
@@ -3092,7 +3631,7 @@ class _CutsceneState(GameState):
                     if cp.finale_audio:
                         cp.finale_audio.pause()
                 return
-            if event.key == pygame.K_RETURN:
+            if ev_key == pygame.K_RETURN:
                 if cp.skip_confirm:
                     self._handle_end()
                 else:
@@ -3104,7 +3643,19 @@ class _CutsceneState(GameState):
                 return
             if cp.paused:
                 return
-        if event.key != pygame.K_SPACE:
+        else:
+            if ev_key == pygame.K_ESCAPE and not getattr(event, "repeat", False):
+                self._pausing = True
+                gsm.transition("PAUSED")
+                return
+        if shot and shot.get("no_skip"):
+            # A locked line (the Old Friends exchange): SPACE moves on only once
+            # the line is delivered and voiced out. ESC still pauses above so the
+            # player is never locked out of leaving the game.
+            if (ev_key != pygame.K_SPACE or cp.char_idx < len(shot["text"])
+                    or voice.busy() or cp.elapsed_ms < shot.get("min_ms", 0)):
+                return
+        if ev_key != pygame.K_SPACE:
             return
         if shot is None or cp.transition_timer != 0:
             return
@@ -3190,9 +3741,11 @@ class _CutsceneState(GameState):
         if (shot.get("auto_advance") and cp.transition_timer == 0
                 and elapsed >= shot.get("min_ms", 0)
                 and cp.char_idx >= len(shot["text"])):
-            self.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE),
-                              0, 0, {})
-            return
+            from audio import voice as _voice
+            if shot.get("scene_time_offset_ms") is not None or not _voice.busy():
+                self.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE),
+                                  0, 0, {})
+                return
         # Typewriter effect
         if elapsed < shot.get("caption_after_ms", 0):
             cp.timer = 0
@@ -3254,6 +3807,9 @@ class _CutsceneState(GameState):
         if cp.after_state in ("M7_RESUME", "MISSION7_COMPLETE"):
             from missions.m7 import flow as _m7_flow  # lazy: M7-only
             _m7_flow.film_music(_M7_MID["key"] if cp.after_state == "M7_RESUME" else "outro")
+            if shot["scene"] in ("m7_flashback_duty", "m7_flashback_revenge"):
+                _set_ambience(set())
+                return
         if cp.after_state == "M8_RESUME":
             # M8 films carry their own score and beds (m8_audio.FILM).
             from missions.m8 import m8_audio as _m8_audio  # lazy: M8-only
@@ -3333,7 +3889,7 @@ class _CutsceneState(GameState):
             # with the legacy heavy vignette or double-scan its public CRT.
             if not shot.get("self_graded"):
                 draw_vignette(surface, strength=80 if shot.get("quiet_ui") else 180)
-            if not shot.get("quiet_ui"):
+            if not shot.get("quiet_ui") and not shot.get("self_graded"):
                 draw_scanlines(surface)
             if not shot.get("full_frame"):
                 draw_letterbox(surface)
@@ -3431,7 +3987,10 @@ class _BriefingState(GameState):
         audio.fade_out_music(900)
 
     def handle_event(self, event, mouse_x, mouse_y, keys):
-        if event.type == pygame.KEYDOWN and event.key in (pygame.K_SPACE, pygame.K_RETURN):
+        if (
+            (event.type == pygame.KEYDOWN and event.key in (pygame.K_SPACE, pygame.K_RETURN, pygame.K_e, pygame.K_ESCAPE))
+            or (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1)
+        ):
             finish_briefing()
 
     def update(self, dt):
@@ -3454,12 +4013,15 @@ class _WalkState(GameState):
     def handle_event(self, event, mouse_x, mouse_y, keys):
         if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
             gsm.transition("PAUSED")
-        if event.type == pygame.KEYDOWN and event.key == pygame.K_SPACE:
-            if gc.walk_dialogue_active:
-                if gc.walk_dialogue_char_idx < len(gc.walk_dialogue_text):
-                    gc.walk_dialogue_char_idx = len(gc.walk_dialogue_text)
-                else:
-                    gc.walk_dialogue_active = False
+        if (
+            (event.type == pygame.KEYDOWN and event.key in (pygame.K_SPACE, pygame.K_RETURN, pygame.K_e))
+            or (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1)
+        ) and gc.walk_dialogue_active:
+            if gc.walk_dialogue_char_idx < len(gc.walk_dialogue_text):
+                gc.walk_dialogue_char_idx = len(gc.walk_dialogue_text)
+            else:
+                gc.walk_dialogue_active = False
+            return
         if event.type == pygame.KEYDOWN and event.key == pygame.K_e:
             gc.handle_walk_interact()
 
@@ -3522,6 +4084,13 @@ class _GameState_(GameState):
 
     def enter(self):
         _apply_equipped_look()
+        if getattr(gc, "active_mission", "MISSION1") == "MISSION0" \
+                and getattr(STATE, "m0_3d_active", False):
+            try:
+                from missions import m0 as _m0_mod  # lazy: M0-only
+                _m0_mod.set_paused(False)
+            except Exception:
+                pass
         if getattr(gc, "active_mission", "MISSION1") == "MISSION6" \
                 and getattr(STATE, "m6_yard_active", False):
             try:
@@ -3570,7 +4139,7 @@ class _GameState_(GameState):
                 except ImportError:
                     pass
                 return
-            elif _is_escape:
+            elif _m3_stage == "interrogation" and _is_escape:
                 gsm.transition("PAUSED")
                 return
 
@@ -3610,6 +4179,20 @@ class _GameState_(GameState):
                 from missions import m5
                 m5.handle_dialogue_event(event)
             except ImportError:
+                pass
+            return
+        if getattr(gc, "active_mission", "MISSION1") == "MISSION0" \
+                and getattr(STATE, "m0_3d_active", False) \
+                and not getattr(STATE, "m0_briefing_active", False):
+            # Depot 114 3D owns mouse look and combat keys; ESC pauses.
+            from missions import m0 as _m0_mod  # lazy: M0-only
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                _m0_mod.set_paused(True)
+                gsm.transition("PAUSED")
+                return
+            try:
+                _m0_mod.handle_event(event)
+            except Exception:
                 pass
             return
         if getattr(gc, "active_mission", "MISSION1") == "MISSION7" \
@@ -3682,7 +4265,10 @@ class _GameState_(GameState):
 
         # Mission 2 intel cards
         if getattr(gc, "active_mission", "MISSION1") == "MISSION2" and getattr(gc, "mission2_card", None):
-            if event.type == pygame.KEYDOWN and event.key in (pygame.K_e, pygame.K_SPACE, pygame.K_RETURN, pygame.K_ESCAPE):
+            if (
+                (event.type == pygame.KEYDOWN and event.key in (pygame.K_e, pygame.K_SPACE, pygame.K_RETURN, pygame.K_ESCAPE))
+                or (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1)
+            ):
                 gc.handle_interact()
             return
 
@@ -3691,7 +4277,8 @@ class _GameState_(GameState):
             try:
                 from ui import upload_os
                 if upload_os.is_upload_os_active():
-                    upload_os.handle_upload_os_event(event)
+                    if upload_os.handle_upload_os_event(event) == "pause":
+                        gsm.transition("PAUSED")
                     return
             except ImportError:
                 pass
@@ -3701,10 +4288,33 @@ class _GameState_(GameState):
             try:
                 from missions import m3
                 if m3.is_crafting_active():
+                    if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                        gsm.transition("PAUSED")
+                        return
                     m3.handle_crafting_event(event)
                     return
             except ImportError:
                 pass
+
+        # Touch/click tap-to-advance for M0 briefing, M7 farm dialogue, and M8 beats.
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            _am = getattr(gc, "active_mission", "MISSION1")
+            if _am == "MISSION0" and getattr(STATE, "m0_briefing_active", False):
+                STATE._m0_tap_advance = True
+                return
+            if _am == "MISSION7" and getattr(STATE, "m7_farm_dialogue_active", False):
+                STATE._m7_tap_advance = True
+                return
+            if _am == "MISSION8" and not (
+                getattr(STATE, "m8_trap_active", False)
+                or getattr(STATE, "m8_kill_active", False)
+                or getattr(STATE, "m8_chase_active", False)
+                or getattr(STATE, "m8_mansion_active", False)
+                or getattr(STATE, "m8_flight_active", False)
+                or getattr(STATE, "m8_ridge_active", False)
+            ):
+                STATE._m8_beat_tap = True
+                return
 
         # Mission 2 authored beats lock player actions
         if getattr(gc, "active_mission", "MISSION1") == "MISSION2" and getattr(gc, "blocks_player_actions", lambda: False)():
@@ -3713,7 +4323,10 @@ class _GameState_(GameState):
             return
 
         if gc.active_read_note:
-            if event.type == pygame.KEYDOWN and event.key in (pygame.K_SPACE, pygame.K_e, pygame.K_RETURN):
+            if (
+                (event.type == pygame.KEYDOWN and event.key in (pygame.K_SPACE, pygame.K_e, pygame.K_RETURN, pygame.K_ESCAPE))
+                or (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1)
+            ):
                 gc.dismiss_note()
         elif gc.safe_keypad_active:
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -3802,14 +4415,19 @@ class _GameState_(GameState):
         # RPE6 Phase 0: dev-only input recorder (ACA_RECORD_INPUT=<file>);
         # read-only, a no-op unless the env flag is set.
         if _input_recorder.enabled():
-            _input_recorder.record(keys_eff, (mouse_x, mouse_y), pygame.mouse.get_pressed()[0])
+            _input_recorder.record(keys_eff, (mouse_x, mouse_y), get_mouse_pressed()[0])
         cx, cy = gc.game_update(keys_eff)
         # Live render camera (follow + shake + kick): GAME.render draws every
         # frame from this, so gunfire/explosion shake actually reaches the
         # screen. Frozen states (pause/death/notebook/settings) read the
         # shake-free STATE.camera_x/y directly instead, so they never sit on
         # a mid-kick frame.
+        if not getattr(self, "_cam_interp_ready", False) or abs(cx - _frozen_cx) > 96 or abs(cy - _frozen_cy) > 96:
+            self._prev_cx, self._prev_cy = cx, cy
+        else:
+            self._prev_cx, self._prev_cy = _frozen_cx, _frozen_cy
         _frozen_cx, _frozen_cy = cx, cy
+        self._cam_interp_ready = True
 
         if getattr(gc, "request_mission2_ending", False):
             gc.request_mission2_ending = False
@@ -3848,8 +4466,22 @@ class _GameState_(GameState):
             trigger_transition("CUTSCENE")
             pygame.mouse.set_visible(True)
         elif _m7_outro_pending():
-            # No end card: the radio choice hands straight to mission complete.
-            gsm.transition("MISSION_COMPLETE"); mission_complete_timer = 0; mission_complete_fade = 0; pygame.mouse.set_visible(True)
+            from missions import m7 as _m7mod  # lazy: see _m7_outro_pending
+            _m7_outro_shots = _m7mod.outro_shots()
+            if _m7_outro_shots:
+                try:
+                    from cutscenes import m7flashback as _m7fb  # lazy: M7 outro only
+                    _m7fb.prepare(getattr(STATE, "m8_route", None))
+                except Exception:
+                    pass
+                start_cutscene(_m7_outro_shots, "MISSION7_COMPLETE", use_fades=True)
+                if _m7_outro_shots[0].get("hard_cut_in"):
+                    gsm.transition("CUTSCENE")
+                else:
+                    trigger_transition("CUTSCENE")
+                pygame.mouse.set_visible(False)
+            else:
+                gsm.transition("MISSION_COMPLETE"); mission_complete_timer = 0; mission_complete_fade = 0; pygame.mouse.set_visible(True)
         elif _m8_outro_pending():
             # beats.py epilogue fallback: the game ends, so roll the credits first.
             gc.mission_end_time = gc.mission_end_time or _now_ms()
@@ -3879,8 +4511,12 @@ class _GameState_(GameState):
             _M6_MID["key"] = _m6_mid_cut_key()
             from core.state import STATE as _st6  # lazy: see _m6_mid_cut_key
             _st6.request_m6_cutscene = None
-            start_cutscene(M6_MID_CUTSCENES[_M6_MID["key"]], "M6_RESUME", use_fades=True)
-            trigger_transition("CUTSCENE")
+            _m6_shots = M6_MID_CUTSCENES[_M6_MID["key"]]
+            start_cutscene(_m6_shots, "M6_RESUME", use_fades=True)
+            if _m6_shots and _m6_shots[0].get("hard_cut_in"):
+                gsm.transition("CUTSCENE")
+            else:
+                trigger_transition("CUTSCENE")
         elif getattr(gc, "request_seby_pickup_cutscene", False):
             gc.request_seby_pickup_cutscene = False
             start_cutscene(gc.seby_pickup_shots, "GAME", use_fades=True)
@@ -4014,7 +4650,15 @@ class _GameState_(GameState):
         if self._egg3d_live():
             gc.draw_safe_keypad()  # the 3D scare replaces the whole picture
             return
-        gc.game_draw(_frozen_cx, _frozen_cy)
+        rcx, rcy = _frozen_cx, _frozen_cy
+        if (getattr(self, "_cam_interp_ready", False)
+                and not _fixedstep.is_enabled()
+                and os.environ.get("ACA_FREEZE", "") != "1"
+                and os.environ.get("ACA_NO_INTERP", "") != "1"):
+            alpha = _rpe6_config._engine_app.clock.alpha
+            rcx = self._prev_cx + (_frozen_cx - self._prev_cx) * alpha
+            rcy = self._prev_cy + (_frozen_cy - self._prev_cy) * alpha
+        gc.game_draw(rcx, rcy)
         _g = _advance_grain()
         if _g is not None:
             surface.blit(_g, (0, 0))
@@ -4030,7 +4674,10 @@ class _NotebookInspectState(GameState):
     name = "NOTEBOOK_INSPECT"
 
     def handle_event(self, event, mouse_x, mouse_y, keys):
-        if event.type == pygame.KEYDOWN and event.key in (pygame.K_SPACE, pygame.K_RETURN):
+        if (
+            (event.type == pygame.KEYDOWN and event.key in (pygame.K_SPACE, pygame.K_RETURN, pygame.K_e, pygame.K_ESCAPE))
+            or (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1)
+        ):
             gsm.transition("GAME")
             pygame.mouse.set_visible(False)
 
@@ -4050,35 +4697,73 @@ class _PausedState(GameState):
     _return_to = "GAME"  # Snapshot of the state we came from
 
     def enter(self):
-        # Snapshot the previous state on entry. This prevents the
-        # PAUSED → SETTINGS → PAUSED round-trip from corrupting
-        # gsm.previous_name (which would become "SETTINGS" instead
-        # of the original gameplay state).
-        _PausedState._return_to = gsm.previous_name
-        try:
-            voice.pause()               # keep VO/screams in sync with the frozen scene
-        except Exception:
-            pass
+        # Snapshot the previous state only when entering pause fresh.
+        # Returning from SETTINGS must keep the original gameplay state
+        # (otherwise RESUME / ESC bounces back to SETTINGS -> MENU).
+        if gsm.previous_name not in ("SETTINGS", "PAUSED", ""):
+            _PausedState._return_to = gsm.previous_name
+            try:
+                voice.pause()           # keep VO/screams in sync with the frozen scene
+            except Exception:
+                pass
+            if _PausedState._return_to == "CUTSCENE" and active_cutscene is not None:
+                active_cutscene.pause()
+                if active_cutscene.finale_audio:
+                    active_cutscene.finale_audio.pause()
+        menu.pause_buttons[2].text = (
+            "SKIP CUTSCENE" if _PausedState._return_to == "CUTSCENE" else "RESTART MISSION"
+        )
 
     def handle_event(self, event, mouse_x, mouse_y, keys):
         global _settings_return_to
         if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
-            voice.resume()
-            gsm.transition(_PausedState._return_to)
-            pygame.mouse.set_visible(False)
+            if not getattr(event, "repeat", False):
+                if _PausedState._return_to == "CUTSCENE" and active_cutscene is not None:
+                    active_cutscene.resume()
+                    if active_cutscene.finale_audio:
+                        active_cutscene.finale_audio.resume()
+                voice.resume()
+                gsm.transition(_PausedState._return_to)
+                pygame.mouse.set_visible(False)
+            return
         if menu.pause_buttons[0].is_clicked(event, (mouse_x, mouse_y)):
+            if _PausedState._return_to == "CUTSCENE" and active_cutscene is not None:
+                active_cutscene.resume()
+                if active_cutscene.finale_audio:
+                    active_cutscene.finale_audio.resume()
             voice.resume()
             gsm.transition(_PausedState._return_to)
             pygame.mouse.set_visible(False)
-        if menu.pause_buttons[1].is_clicked(event, (mouse_x, mouse_y)):
+        elif menu.pause_buttons[1].is_clicked(event, (mouse_x, mouse_y)):
             _settings_return_to = "PAUSED"
             gsm.transition("SETTINGS")
-        if menu.pause_buttons[2].is_clicked(event, (mouse_x, mouse_y)):
-            gc.restart_current_mission()
-            gsm.transition("GAME")
-            pygame.mouse.set_visible(False)
-            menu.reset_death_animation()
-        if menu.pause_buttons[3].is_clicked(event, (mouse_x, mouse_y)):
+        elif menu.pause_buttons[2].is_clicked(event, (mouse_x, mouse_y)):
+            if _PausedState._return_to == "CUTSCENE":
+                cp = active_cutscene
+                shot = cp.current_shot if cp is not None else None
+                if cp is not None and not (shot and shot.get("no_skip")):
+                    cp.resume()
+                    if cp.finale_audio:
+                        cp.finale_audio.resume()
+                    try:
+                        voice.stop()
+                    except Exception:
+                        pass
+                    cp.skip_to_end = True
+                    gsm.transition("CUTSCENE")
+                    pygame.mouse.set_visible(False)
+                else:
+                    audio.play("empty_click", volume=0.3)
+            else:
+                gc.restart_current_mission()
+                gsm.transition("GAME")
+                pygame.mouse.set_visible(False)
+                menu.reset_death_animation()
+        elif menu.pause_buttons[3].is_clicked(event, (mouse_x, mouse_y)):
+            if _PausedState._return_to == "CUTSCENE" and active_cutscene is not None:
+                if active_cutscene.finale_audio:
+                    active_cutscene.finale_audio.stop()
+                active_cutscene.completed = True
             audio.hard_stop()            # cut right away, not after the fade
             trigger_transition("MENU")
 
@@ -4091,7 +4776,12 @@ class _PausedState(GameState):
     def render(self, surface):
         # Draw the correct background based on where we came from.
         # WALK uses its own renderer; GAME/NOTEBOOK_INSPECT use game_draw.
-        if _PausedState._return_to == "WALK":
+        if _PausedState._return_to == "CUTSCENE":
+            if active_cutscene is not None and active_cutscene.current_shot is not None:
+                gc.draw_cutscene_scene(surface, active_cutscene.current_shot, active_cutscene.elapsed_ms)
+            else:
+                surface.fill((6, 7, 9))
+        elif _PausedState._return_to == "WALK":
             gc.draw_walking_sim()
         else:
             gc.game_draw(STATE.camera_x, STATE.camera_y)
@@ -4109,6 +4799,11 @@ class _DeathState(GameState):
                 and getattr(STATE, "m3_black_ledger_death_active", False)
                 and hasattr(menu, "black_ledger_death_buttons_ready")
                 and not menu.black_ledger_death_buttons_ready()):
+            return
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            if not getattr(event, "repeat", False):
+                trigger_transition("MENU")
+                menu.reset_death_animation()
             return
 
         if menu.death_buttons[0].is_clicked(event, (mouse_x, mouse_y)):
@@ -4484,8 +5179,115 @@ except Exception as _e:
 
 MAX_DT = 0.05
 running = True
+import time as _loop_time
 from core.frame_pacer import Pacer as _Pacer
+from core import runtime_perf as _runtime_perf
+from ui.main import CURSOR_ARROW_STATES as _CURSOR_ARROW_STATES
+from ui import hud as _loop_hud
+try:
+    from ui import upload_os as _loop_upload_os
+except ImportError:
+    _loop_upload_os = None
+try:
+    from game import perf_governor as _loop_pg
+except Exception:
+    _loop_pg = None
+try:
+    from engine3d import gles as _loop_gles
+except Exception:
+    _loop_gles = None
 _pacer = _Pacer()
+try:
+    from mobile import is_mobile as _boot_is_mob_p
+    if _boot_is_mob_p():
+        _pacer.set_target_fps(SETTINGS.mobile_fps_cap)
+except Exception:
+    pass
+_last_gc_state = ""
+_last_mouse_visible = None
+try:
+    from mobile import is_android as _boot_is_android
+    if _boot_is_android():
+        # Cap catch-up simulation ticks on Android at 3 (matches MAX_DT=0.05 s
+        # = 3x 60 Hz ticks so gameplay stays 100% real-time down to 20 FPS
+        # without ever feeling slow-motion or spiraling on load hitches).
+        _rpe6_config_clock = getattr(getattr(config, "_engine_app", None), "clock", None)
+        if _rpe6_config_clock is not None:
+            _rpe6_config_clock.max_steps = 3
+except Exception:
+    pass
+
+
+def _is_game_modal_ui_active() -> bool:
+    """True when an interactive modal/minigame inside GAME wants direct touch taps."""
+    if getattr(gc, "safe_keypad_active", False) or getattr(gc, "truck_hotwiring", False):
+        return True
+    if getattr(gc, "active_read_note", False):
+        return True
+    am = getattr(gc, "active_mission", "MISSION1")
+    if am == "MISSION2" and getattr(gc, "mission2_card", None):
+        return True
+    if am in ("MISSION2", "MISSION3") and _loop_upload_os is not None:
+        try:
+            if _loop_upload_os.is_upload_os_active():
+                return True
+        except Exception:
+            pass
+    if am == "MISSION3":
+        if getattr(gc, "mission3_stage", "") == "interrogation":
+            return True
+        try:
+            from missions import m3 as _m3_mod
+            if _m3_mod.is_crafting_active():
+                return True
+        except Exception:
+            pass
+    if am == "MISSION4" and getattr(STATE, "m4_dialogue_active", False):
+        return True
+    if am == "MISSION5":
+        if getattr(STATE, "m5_dialogue_active", False):
+            return True
+        try:
+            from missions import m5 as _m5_mod
+            if _m5_mod.inspect_active():
+                return True
+        except Exception:
+            pass
+    if am == "MISSION0" and getattr(STATE, "m0_briefing_active", False):
+        return True
+    if am == "MISSION7" and (
+        getattr(STATE, "m7_choice_active", False)
+        or getattr(STATE, "m7_farm_dialogue_active", False)
+    ):
+        return True
+    return False
+
+
+def _is_game_shoot_locked() -> bool:
+    """True when 2D auto-fire must not fire (standoffs, locked beats, peaceful stages)."""
+    if getattr(STATE, "_m1_standoff", None):
+        return True
+    am = getattr(gc, "active_mission", "MISSION1")
+    if am == "MISSION2" and getattr(gc, "blocks_player_actions", lambda: False)():
+        return True
+    if am == "MISSION0" and (
+        getattr(STATE, "m0_briefing_active", False)
+        or getattr(STATE, "m0_3d_active", False)
+    ):
+        return True
+    if am == "MISSION7" and not getattr(STATE, "m7_raid_active", False):
+        return True
+    if am == "MISSION8" and not (
+        getattr(STATE, "m8_trap_active", False)
+        or getattr(STATE, "m8_kill_active", False)
+        or getattr(STATE, "m8_chase_active", False)
+        or getattr(STATE, "m8_mansion_active", False)
+        or getattr(STATE, "m8_flight_active", False)
+        or getattr(STATE, "m8_ridge_active", False)
+    ):
+        return True
+    return False
+
 
 # RPE6 ADAPTER A-002: the loop body is unchanged; it now runs as one frame
 # of a scene hosted by engine.core.App.run_scene (crash reports on uncaught
@@ -4493,10 +5295,15 @@ _pacer = _Pacer()
 # under the old module-level `while running:` loop.
 def _legacy_frame():
     global CURSOR_ARROW_STATES, _frame_ms, _hud, _mp_live, _s, _sim_step, current_name, dt, event, keys, mouse_visible, mouse_x, mouse_y, music_state, new_mode, running, upload_os
-    global _dev_sim_ms, _dev_draw_ms, gsm_frame_count
-    import time as _dev_time
-    _dev_t0 = _dev_time.perf_counter()
+    global _dev_sim_ms, _dev_draw_ms, gsm_frame_count, _last_gc_state, _last_mouse_visible
+    _dev_t0 = _loop_time.perf_counter()
     dt = min(_pacer.wait(), MAX_DT)   # whole 1/60 s steps per frame (core.frame_pacer)
+    _work_t0 = _loop_time.perf_counter()
+    if _loop_pg is not None:
+        try:
+            _loop_pg.begin_frame()
+        except Exception:
+            pass
     _frame_ms = clock.tick()
     gsm_frame_count += 1
     _cut_watch()
@@ -4526,32 +5333,72 @@ def _legacy_frame():
     # Single source of truth for the menu half is ui.main.CURSOR_ARROW_STATES;
     # hiding the pointer on a state that draws no cursor would strand the user
     # with no visible pointer at all.
-    from ui.main import CURSOR_ARROW_STATES
+    CURSOR_ARROW_STATES = _CURSOR_ARROW_STATES
     mouse_visible = current_name not in (CURSOR_ARROW_STATES | {"GAME", "WALK", "CREDITS"})
     if current_name == "GAME":
         if level_editor.active:
             mouse_visible = True
-        else:
-            try:
-                from ui import upload_os
-                if upload_os.is_upload_os_active():
-                    mouse_visible = False
-            except ImportError:
-                pass
-    pygame.mouse.set_visible(mouse_visible)
+        elif _loop_upload_os is not None and _loop_upload_os.is_upload_os_active():
+            mouse_visible = False
+    _mob_active = False
+    _mob_overlay = None
+    _mob_aa = None
+    _mob_modal = False
+    try:
+        from mobile import aim_assist as _mob_aa_mod
+        from mobile import is_mobile as _is_mobile, is_mobile_preview as _is_mob_prev
+        from mobile import overlay as _get_mob_overlay
+        if _is_mobile():
+            _mob_active = True
+            _mob_overlay = _get_mob_overlay()
+            _mob_aa = _mob_aa_mod
+            _mob_mp_live = (current_name == "MULTIPLAYER"
+                            and not _match_screen.wants_menu_cursor())
+            _mob_mp_defusal = bool(_mob_mp_live and _match_screen._is_defusal())
+            _mob_modal = (
+                (current_name == "GAME" and _is_game_modal_ui_active())
+                or (current_name == "WALK" and bool(getattr(gc, "walk_dialogue_active", False)))
+            )
+            _mob_ctx = (
+                _mob_aa.combat_context(current_name, mp_live=_mob_mp_live, mp_defusal=_mob_mp_defusal)
+                if (not _mob_modal and current_name in ("GAME", "WALK", "MULTIPLAYER"))
+                else None
+            )
+            _mob_overlay.set_state(
+                current_name, mp_live=_mob_mp_live, modal_ui=_mob_modal, combat_ctx=_mob_ctx
+            )
+            if _is_mob_prev():
+                mouse_visible = True
+    except Exception:
+        pass
+    if mouse_visible != _last_mouse_visible:
+        _last_mouse_visible = mouse_visible
+        pygame.mouse.set_visible(mouse_visible)
 
-    # ── Event dispatch ──
-    for event in pygame.event.get():
-        if event.type == pygame.QUIT:
-            running = False
-            continue
+    def _dispatch_one_event(ev):
+        global running, new_mode, mouse_x, mouse_y
+        # Refresh canvas pointer coordinates for every pointer event so taps
+        # and drags always hit-test against the live touch/click position.
+        if ev.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP, pygame.MOUSEMOTION):
+            if _mob_active and _mob_overlay is not None:
+                _pt = _mob_overlay.pointer_canvas()
+                if _pt is not None:
+                    mouse_x, mouse_y = _pt
+                elif hasattr(ev, "pos"):
+                    mouse_x, mouse_y = config.window_to_canvas(ev.pos[0], ev.pos[1])
+            elif hasattr(ev, "pos"):
+                mouse_x, mouse_y = config.window_to_canvas(ev.pos[0], ev.pos[1])
+
+        if ev.type in (pygame.VIDEORESIZE, getattr(pygame, "WINDOWSIZECHANGED", -1),
+                       getattr(pygame, "WINDOWRESIZED", -1)):
+            config.reset_present_cache()
 
         # Global: mute on focus loss
-        if event.type == pygame.ACTIVEEVENT:
+        if ev.type == pygame.ACTIVEEVENT:
             try:
                 from core.user_settings import SETTINGS as _s
                 if _s.mute_on_focus_loss:
-                    if event.gain == 0:
+                    if ev.gain == 0:
                         audio.mute_all()
                     else:
                         audio.unmute_all()
@@ -4559,46 +5406,74 @@ def _legacy_frame():
                 pass
 
         # Global: F11 fullscreen toggle
-        if event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
+        if ev.type == pygame.KEYDOWN and ev.key == pygame.K_F11:
             new_mode = 1 if display_mode == 0 else 0
             apply_display_mode(new_mode, menu.SETTINGS_RESOLUTIONS[res_idx])
             if gsm.current_name == "SETTINGS":
                 _preview_settings()
             else:
                 _persist_settings()
-            continue
+            return
 
         # F12 - Level Editor toggle (gameplay only, dev mode)
-        if _DEV_MODE and event.type == pygame.KEYDOWN and event.key == pygame.K_F12:
+        if _DEV_MODE and ev.type == pygame.KEYDOWN and ev.key == pygame.K_F12:
             if gsm.current_name == "GAME":
                 if level_editor.map_data is None:
                     _update_editor_map()
                 level_editor.toggle()
-            continue
+            return
 
         # `~` - Developer Console toggle (any state, dev mode)
-        if _DEV_MODE and event.type == pygame.KEYDOWN and event.key == pygame.K_BACKQUOTE:
+        if _DEV_MODE and ev.type == pygame.KEYDOWN and ev.key == pygame.K_BACKQUOTE:
             console.toggle()
-            continue
+            return
 
         # RPE6 P10: F3/F4 overlay toggles + inspector clicks (dev mode)
         if _DEV_MODE and _devtools.handle_event(
-                event, (mouse_x, mouse_y),
+                ev, (mouse_x, mouse_y),
                 "CONSOLE" if console.active else gsm.current_name):
-            continue
+            return
 
         # Console consumes all events while active
         if _DEV_MODE and console.active:
-            console.handle_event(event)
-            continue
+            console.handle_event(ev)
+            return
 
         # Level Editor processes events alongside game
         if _DEV_MODE and level_editor.active:
-            level_editor.handle_event(event)
+            level_editor.handle_event(ev)
 
         # State-level event handling
         if not gsm.transitioning:
-            gsm.current.handle_event(event, mouse_x, mouse_y, keys)
+            gsm.current.handle_event(ev, mouse_x, mouse_y, keys)
+
+    # ── Event dispatch ──
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            running = False
+            continue
+
+        if _mob_active and _mob_overlay is not None:
+            _consumed, _emitted = _mob_overlay.process_event(event, current_name)
+            for _syn_ev in _emitted:
+                _dispatch_one_event(_syn_ev)
+            if _consumed:
+                continue
+
+        _dispatch_one_event(event)
+
+    # ── Mobile twin-stick 2D aim assist & continuous fire stick ──
+    if _mob_active and _mob_overlay is not None and _mob_aa is not None:
+        if current_name in ("GAME", "WALK") and not _mob_modal and not gsm.transitioning:
+            _mob_aa.compute_2d_aim(_mob_overlay, current_name)
+            if (
+                current_name == "GAME"
+                and _mob_overlay.should_auto_fire_2d()
+                and not _is_game_shoot_locked()
+            ):
+                gc.handle_shoot()
+        elif current_name != "MULTIPLAYER":
+            _mob_aa.clear_lock()
 
     # ── Update dispatch ──
     # NOTE: `keys` is read as a module-level global. It's set each frame
@@ -4652,7 +5527,7 @@ def _legacy_frame():
     # OST under quiet play and fights (M1-M6, prologue walk); M7 has its own cues
     score.update("EGG" if _GameState_._egg3d_live() else current_name, dt)
 
-    _dev_sim_ms = (_dev_time.perf_counter() - _dev_t0) * 1000.0   # RPE6 P10 sim split
+    _dev_sim_ms = (_loop_time.perf_counter() - _work_t0) * 1000.0   # RPE6 P10 sim split (unslept)
     # ── Render dispatch ──
     gsm.current.render(screen)
 
@@ -4662,7 +5537,9 @@ def _legacy_frame():
     #   hud.draw_crosshair()    → GAME / WALK (aiming)
     #   menu.draw_menu_cursor() → every menu-family screen (pointing)
     # They never both paint: the two state sets are disjoint by construction.
-    from ui import hud as _hud
+    _hud = _loop_hud
+    if _mob_active and _mob_aa is not None and current_name in ("GAME", "WALK", "MULTIPLAYER") and not _mob_modal:
+        _mob_aa.draw_lock_indicator(screen)
     _hud.draw_crosshair(screen, current_name)
     # MULTIPLAYER is a menu-family state, but a live arena match renders
     # through that state name and aims with the combat reticle. Keep the
@@ -4693,15 +5570,48 @@ def _legacy_frame():
     # ── Global post-processing ──
     _apply_postprocess()
 
+    _pres_t0 = _loop_time.perf_counter()
     _present_frame()
-    _dev_draw_ms = (_dev_time.perf_counter() - _dev_t0) * 1000.0 - _dev_sim_ms   # RPE6 P10
+    _flip_t0 = _loop_time.perf_counter()
+    _work_ms = (_flip_t0 - _work_t0) * 1000.0
+    _dev_draw_ms = (_flip_t0 - _work_t0) * 1000.0 - _dev_sim_ms   # RPE6 P10
+    if _mob_active and _loop_gles is not None:
+        _loop_gles.yield_to_display()
     pygame.display.flip()
+    if _mob_active:
+        try:
+            from mobile import diagnostics as _loop_diag
+            _loop_diag.record_frame(current_name, _frame_ms, _work_ms)
+        except Exception:
+            pass
+    if _mob_active and _mob_overlay is not None and _mob_overlay.perf_hud_enabled():
+        _after_flip = _loop_time.perf_counter()
+        _mob_overlay.record_perf(
+            _frame_ms,
+            _dev_sim_ms,
+            (_pres_t0 - _work_t0) * 1000.0 - _dev_sim_ms,
+            (_flip_t0 - _pres_t0) * 1000.0,
+            (_after_flip - _flip_t0) * 1000.0,
+        )
     _hang_watch()
     # RPE6 B-001: the frame-coherent wall clock (engine.core.now_ms/now_s)
     # advances once per presented frame by the raw, unclamped frame time, so
     # every read during the next frame sees the same "now". Fed after flip:
     # reads during frame k return the time at which frame k-1 was presented.
     _rpe6_config._engine_app.clock.feed_wall(_frame_ms)
+    if _loop_pg is not None:
+        try:
+            _pg_ms = _work_ms
+            if _mob_active and _frame_ms > 21.0 and _work_ms > 11.0:
+                _pg_ms = max(_work_ms, float(_frame_ms))
+            _loop_pg.end_frame(current_name, dt_ms=_pg_ms)
+        except Exception:
+            pass
+    if current_name != _last_gc_state:
+        _last_gc_state = current_name
+        _runtime_perf.gc_on_transition(current_name)
+    else:
+        _runtime_perf.gc_tick(current_name, _work_ms)
     if _RPE6_HOT_RELOAD is not None:          # dev only (ACARISTAN_HOT_RELOAD=1): poll every 500 ms
         _RPE6_HOT_RELOAD.poll(_now_ms())
 
@@ -4783,7 +5693,10 @@ class _LegacyGameScene:
         _legacy_frame()
 
 
+_runtime_perf.tune_os_scheduling()
+_runtime_perf.freeze_and_tune_gc()
 _rpe6_config._engine_app.run_scene(_LegacyGameScene())
+_runtime_perf.restore_runtime()
 _hang_watch_close()
 
 try:

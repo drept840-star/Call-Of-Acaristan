@@ -17,18 +17,26 @@ SYNC MODEL
 import math
 import random
 
+import numpy as np
 import pygame
 
 from core.config import WIDTH, HEIGHT, audio, font_dialogue, font_speaker, font_prompt
-from engine3d import (Humanoid, POSES, Renderer, blend, box, clamp, disc_xz,
+from engine3d import (Humanoid, Light, POSES, Renderer, blend, box, clamp, disc_xz,
                       ease_in_out, ease_out, lerp, m_apply, m_mul, mix_col,
-                      os12_mesh, pose_crawl, pose_drag, pose_run, rifle_mesh, rot_x, rot_y,
-                      rot_z, smooth, v_add, v_lerp, v_sub, v_len, v_norm)
+                      mouth_flap, os12_mesh, pose_crawl, pose_drag, pose_run,
+                      rifle_mesh, rot_x, rot_y, rot_z, smooth, solve_look,
+                      v_add, v_lerp, v_sub, v_len, v_norm)
+from engine3d.hold import hold_cached as _hold_cached
+from engine3d.textures import tex as _tex
+from cutscenes import fire3d as _fire3d
+from cutscenes import m6fx3d as _fx
+from cutscenes import m6world3d as _w
 from missions.m2 import sniper3d_set as SET
 from engine.core import now_ms as _now_ms  # RPE6 B-001 timebase
 from engine.text import T as _T  # RPE6 Phase 4 text table
 
-RES_DIV = 2                    # internal render = WIDTH/2 x HEIGHT/2, nearest upscale
+RES_DIV = 2                    # legacy constant kept for external references
+RES = 0.64                     # modern 3D internal scale (640x448 -> 1000x700)
 BAR_H = 74                     # letterbox bars (final pixels)
 
 C_VASILE = (100, 160, 220)
@@ -42,13 +50,19 @@ KRAP_VEST = (44, 50, 50)
 SPECS = {
     "gabi": dict(skin=(196, 156, 122), hair=(58, 38, 28), jacket=KRAP_JACKET, vest=KRAP_VEST,
                  pants=KRAP_PANTS, boots=(16, 16, 18), accent=(220, 175, 70),
-                 glove=(30, 32, 34), stubble=True, rifle="rifle"),
+                 glove=(30, 32, 34), stubble=True, stubble_t=0.22, ears=True,
+                 iris=(54, 42, 32), brow_t=3, pouches=True, belt=(16, 18, 20),
+                 buckle=(164, 148, 102), rifle="rifle"),
     "seby": dict(skin=(178, 138, 108), hair=(30, 26, 22), jacket=KRAP_JACKET, vest=KRAP_VEST,
                  pants=KRAP_PANTS, boots=(16, 16, 18), accent=(85, 170, 225),
-                 glove=(30, 32, 34), beanie=(38, 42, 50), rifle="os12"),
+                 glove=(30, 32, 34), beanie=(38, 42, 50), ears=True,
+                 iris=(44, 56, 68), brow_t=2, pouches=True, belt=(16, 18, 20),
+                 buckle=(156, 156, 162), rifle="os12"),
     "darius": dict(skin=(150, 112, 86), hair=(18, 16, 15), jacket=KRAP_JACKET, vest=KRAP_VEST,
                    pants=KRAP_PANTS, boots=(16, 16, 18), accent=(110, 220, 145),
-                   glove=(30, 32, 34), pack=(54, 62, 46), rifle="rifle"),
+                   glove=(30, 32, 34), pack=(54, 62, 46), ears=True,
+                   iris=(38, 32, 28), brow_t=3, pouches=True, belt=(16, 18, 20),
+                   buckle=(148, 142, 118), rifle="rifle"),
     "biribel": dict(skin=(190, 150, 116), hair=(25, 30, 28), jacket=(40, 50, 45),
                     vest=(28, 35, 30), pants=(30, 35, 40), boots=(12, 12, 14),
                     accent=(35, 65, 110), glove=None,
@@ -60,6 +74,27 @@ SPECS = {
                    pants=(32, 34, 28), boots=(12, 12, 12), accent=(30, 34, 26),
                    glove=(14, 14, 14), hood=(30, 34, 26), ghillie=(40, 44, 32), rifle="sniper"),
 }
+
+_ACTOR_SEEDS = {"gabi": 11, "seby": 23, "darius": 37, "biribel": 53, "sniper": 71}
+
+
+def _build_actor(key, spec):
+    """Build a Humanoid rig; equip the sniper with the baked bolt-action GLB when available."""
+    h = Humanoid(spec)
+    if key == "sniper":
+        try:
+            from cutscenes.cast3d import weapon_asset
+            mesh, muzzle = weapon_asset("sniper_rifle")
+            if mesh is not None:
+                h._rifle = mesh
+                h._weapon = "sniper_rifle"
+                if muzzle is not None:
+                    h._muzzle_z = muzzle[2] if isinstance(muzzle, (tuple, list)) else float(muzzle)
+                h._gl_spec_key = repr(sorted(h.spec.items())) + "|sniper_rifle"
+        except Exception:
+            pass
+    return h
+
 
 # ── line lengths ────────────────────────────────────────────────────────
 
@@ -159,8 +194,19 @@ def pose_walk(phase, base="ready"):
     s = math.sin(phase)
     c = math.cos(phase)
     p = dict(POSES[base])
-    p.update(lhip_p=22 * s + 3, rhip_p=-22 * s + 3, lkn=8 + 30 * max(0.0, -c),
-             rkn=8 + 30 * max(0.0, c), lift=0.0)
+    p.update(
+        spine=p.get("spine", 4) + 5.0 + 2.0 * abs(c),
+        spine_r=3.0 * s,
+        twist=-7.0 * s,
+        head_y=4.5 * s,
+        lhip_p=24 * s + 4,
+        rhip_p=-24 * s + 4,
+        lkn=10 + 34 * max(0.0, -c),
+        rkn=10 + 34 * max(0.0, c),
+        lift=0.0,
+    )
+    if base == "stand":
+        p.update(lsh_p=-18 * s, rsh_p=18 * s, lel=16 + 8 * max(0.0, s), rel=16 + 8 * max(0.0, -s))
     return p
 
 
@@ -189,6 +235,17 @@ class _Line:
         self.played = False
 
 
+# Tense crouched combat-shock stance after K1 (replaces stiff mannequin "stand")
+SHOCK_CROUCH = dict(POSES["ready"], spine=20, spine_r=-5, twist=-10, head_p=-8,
+                    lhip_p=30, rhip_p=24, lkn=48, rkn=40, lank=-14, rank=-12)
+# Gabi pressing his collarbone radio mic while turning back to Biribel
+GABI_MIC = dict(POSES["talk_turn"], spine=8, twist=-14, head_p=4,
+                lsh_p=86, lsh_r=-16, lel=116, rsh_p=26, rsh_r=6, rel=42, rifle_p=18)
+# Seby bracing on the jersey barrier, leaning up in panic to shout at fallen Gabi
+SEBY_PEEK = dict(POSES["cover"], spine=18, spine_r=-4, head_p=-18,
+                 lsh_p=62, lsh_r=-10, lel=46, rsh_p=42, rel=54,
+                 lhip_p=52, rhip_p=38, lkn=78, rkn=64)
+
 # Darius radios it in lying flat, propped on his right elbow, handset to his ear
 DARIUS_REACH = dict(body_p=86, spine=-6, head_p=-40, lsh_p=170, lsh_r=14, lel=10,
                     rsh_p=150, rsh_r=24, rel=60, lhip_p=8, lhip_r=14, lkn=24, rhip_p=4,
@@ -213,28 +270,48 @@ class SniperCinematic:
         self._last_ms = _now_ms()
         self._skip_hold = 0.0
         self._rng = random.Random(7)
-        self.w, self.h = WIDTH // RES_DIV, HEIGHT // RES_DIV
-        self.r = Renderer(self.w, self.h, fog=(88, 90, 98), fog_start=14.0, fog_end=190.0)
+        self.w, self.h = int(WIDTH * RES), int(HEIGHT * RES)
+        self.r = Renderer(self.w, self.h, fog=SET.DUSK_FOG,
+                          fog_start=SET.DUSK_FOG_START, fog_end=SET.DUSK_FOG_END)
+        self.r.light = Light(**SET.DUSK_LIGHT)
+        self.r.light_cap = 16
+        self.r.light_albedo = True
+        self.r.light_gain = 1.65
+        if getattr(self.r, "backend", "") == "gl":
+            self.r.hdr = True
         self.handles = SET.build(self.r)
-        self.sky, self.sky_hy = SET.sky(self.w, 1200)
-        self.actors = {k: Humanoid(v) for k, v in SPECS.items()}
+        self._base_lights = SET.lamp_lights()
+        self._base_pools = SET.lamp_pools()
+        if getattr(self.r, "backend", "") == "gl":
+            self.sky, self.sky_hy = None, 0
+        else:
+            self.sky, self.sky_hy = SET.sky(self.r.w, 1200)
+        self._flash_surf = None
+        self._fade_surf = None
+        self.actors = {k: _build_actor(k, v) for k, v in SPECS.items()}
         self.loose_rifle = rifle_mesh(scope=False)
-        self.loose_os12 = os12_mesh()
-        self.vm_os12 = os12_mesh()
-        self.parts = []          # particles
+        self.loose_os12 = os12_mesh(with_mag=True)
+        self.vm_os12 = os12_mesh(with_mag=True)
+        self.parts = []          # particles (packed into GPU add_particles)
         self.tracers = []        # (t0, a, b)
         self.flash_t = -9.0
         self.shake_t, self.shake_amp = -9.0, 0.0
         self._fired = set()
-        self._rain = [(self._rng.random(), self._rng.random(), self._rng.uniform(.6, 1.0))
-                      for _ in range(170)]
-        self._vign = self._make_vignette()
+        self._rain = [(self._rng.random(), self._rng.random(), self._rng.uniform(.55, 1.0))
+                      for _ in range(210)]
+        self._vign = self._make_vignette(self.w, self.h)
+        self._vign_full = self._make_vignette(WIDTH, HEIGHT)
+        self._scope_mask = self._make_scope_mask(WIDTH, HEIGHT)
         self._gabi_rest_c = None
         self._build_timeline()
         sn = self._actor_state("sniper", 0.0)
         _, j, _ = self.actors["sniper"].pose_world(sn["pose"], sn["pos"], sn["yaw"])
         self.muzzle_pt = j["muzzle"]
         self.scope_pt = (j["rhand"][0], j["rhand"][1] + 0.16, j["rhand"][2] + 0.25)
+        try:
+            _fire3d.prewarm()
+        except Exception:
+            pass
         _prewarm([(l.speaker, l.text, l.radio) for l in self.lines])
 
     # ── schedule ──────────────────────────────────────────────────────
@@ -330,7 +407,8 @@ class SniperCinematic:
         if self.done:
             return
         try:
-            keys = pygame.key.get_pressed()
+            from game import input_adapter as _ia
+            keys = _ia.apply(pygame.key.get_pressed())
             held = keys[pygame.K_SPACE] or keys[pygame.K_RETURN]
         except Exception:
             held = False
@@ -433,30 +511,35 @@ class SniperCinematic:
         self.tracers.append((t, self.muzzle_pt, hit))
         rng = self._rng
         d = v_norm(v_sub(hit, self.muzzle_pt))
-        for _ in range(34):
-            v = (d[0] * rng.uniform(1, 4) + rng.uniform(-1.2, 1.2), rng.uniform(-0.3, 2.2),
-                 d[2] * rng.uniform(1, 4) + rng.uniform(-1.2, 1.2))
+        for _ in range(36):
+            v = (d[0] * rng.uniform(1.0, 4.2) + rng.uniform(-1.3, 1.3), rng.uniform(-0.3, 2.3),
+                 d[2] * rng.uniform(1.0, 4.2) + rng.uniform(-1.3, 1.3))
             self.parts.append(dict(p=hit, v=v, life=rng.uniform(0.35, 0.9), age=0.0,
-                                   col=(rng.randint(110, 160), 10, 12), size=rng.uniform(.025, .06),
-                                   g=6.0))
-        for _ in range(8):
-            self.parts.append(dict(p=hit, v=(d[0] * 1.5, rng.uniform(0, .5), d[2] * 1.5),
-                                   life=0.5, age=0.0, col=(150, 30, 30), size=0.09, g=0.0,
-                                   mist=True))
+                                   col=(rng.randint(120, 175), 12, 14), size=rng.uniform(.028, .062),
+                                   g=6.0, kind=3, seed=rng.random()))
+        for _ in range(10):
+            self.parts.append(dict(p=hit, v=(d[0] * 1.4 + rng.uniform(-0.4, 0.4), rng.uniform(0.0, 0.55),
+                                             d[2] * 1.4 + rng.uniform(-0.4, 0.4)),
+                                   life=0.55, age=0.0, col=(145, 22, 24), size=0.11, g=0.0,
+                                   kind=0, mist=True, seed=rng.random()))
 
     def _impact_fx(self, p):
         rng = self._rng
-        for _ in range(46):
-            v = (rng.uniform(-2.5, 2.5), rng.uniform(1.0, 4.5), rng.uniform(-3.5, -0.5))
-            c = rng.randint(120, 175)
+        for _ in range(48):
+            v = (rng.uniform(-2.6, 2.6), rng.uniform(1.0, 4.8), rng.uniform(-3.6, -0.5))
+            c = rng.randint(125, 185)
             self.parts.append(dict(p=p, v=v, life=rng.uniform(0.5, 1.2), age=0.0,
-                                   col=(c, c - 4, c - 12), size=rng.uniform(.02, .07), g=9.0))
-        for _ in range(10):
-            self.parts.append(dict(p=p, v=(rng.uniform(-.6, .6), rng.uniform(.3, 1.2), rng.uniform(-1, .2)),
-                                   life=1.4, age=0.0, col=(150, 146, 136), size=0.12, g=0.0,
-                                   mist=True))
-        self.parts.append(dict(p=p, v=(0, 0, 0), life=0.09, age=0.0, col=(255, 240, 200),
-                               size=0.5, g=0.0, spark=True))
+                                   col=(c, c - 4, c - 12), size=rng.uniform(.022, .072),
+                                   g=9.0, kind=3, seed=rng.random()))
+        for _ in range(12):
+            self.parts.append(dict(p=p, v=(rng.uniform(-.7, .7), rng.uniform(.3, 1.3), rng.uniform(-1.1, .2)),
+                                   life=1.4, age=0.0, col=(156, 152, 142), size=0.14, g=0.0,
+                                   kind=0, mist=True, seed=rng.random()))
+        for _ in range(14):
+            v = (rng.uniform(-3.8, 3.8), rng.uniform(0.8, 4.2), rng.uniform(-4.5, -0.8))
+            self.parts.append(dict(p=p, v=v, life=rng.uniform(0.14, 0.34), age=0.0,
+                                   col=(255, 234, 178), size=0.045, g=5.5,
+                                   kind=1, spark=True, seed=rng.random()))
 
     def _update_particles(self, dt):
         keep = []
@@ -488,30 +571,36 @@ class SniperCinematic:
     PK_RIFLE_YAW = 200
 
     def _actor_state(self, who, t):
-        """-> dict(pos, yaw, pose, rifle, dead?, handset?) for one actor at t."""
+        """-> dict(pos, yaw, pose, rifle, dead?, handset?, hold_mode?, look?) for one actor at t."""
         T = self.T
         if who == "gabi":
             walk = [(-2.2, -3.0), (-2.0, 3.6), self.GABI_HOME]
             if t < 5.0:
                 u = seg(t, 0.2, 5.0)
                 (x, z), yaw = path_at(walk, ease_out(u))
-                pose = pose_walk(path_len(walk) * ease_out(u) * 4.2) if u < 0.97 else POSES["ready"]
-                return dict(pos=(x, 0, z), yaw=yaw, pose=pose, rifle=True)
+                wp = pose_walk(path_len(walk) * ease_out(u) * 4.2)
+                pose = blend(wp, POSES["ready"], smooth(seg(u, 0.85, 1.0))) if u > 0.85 else wp
+                return dict(pos=(x, 0, z), yaw=yaw, pose=pose, rifle=True, hold_mode="ready")
             x, z = self.GABI_HOME
             if t < T["L4"].start - 0.5:
-                return dict(pos=(x, 0, z), yaw=4 + 4 * math.sin(t * .7), pose=POSES["ready"], rifle=True)
+                scan = math.sin(t * 0.85)
+                pose = dict(POSES["ready"], twist=8.0 * scan, head_y=12.0 * scan, spine=8.0 + 2.0 * math.sin(t * 1.4))
+                return dict(pos=(x, 0, z), yaw=4 + 5 * scan, pose=pose, rifle=True, hold_mode="ready")
             if t < T["K1"]:
-                u = smooth(seg(t, T["L4"].start - 0.5, T["L4"].start + 0.2))
+                u = smooth(seg(t, T["L4"].start - 0.5, T["L4"].start + 0.25))
                 return dict(pos=(x, 0, z), yaw=lerp_yaw(4, self.GABI_TURN, u),
-                            pose=blend("ready", "talk_turn", u), rifle=True)
+                            pose=blend("ready", GABI_MIC, u), rifle=True,
+                            hold_mode="ready" if u < 0.25 else None,
+                            look=(self.BIRIBEL_HOME[0], 1.35, self.BIRIBEL_HOME[1]) if u > 0.25 else None)
             k = t - T["K1"]
             if t < T["grab"]:
-                # hit from behind (north): pitched forward onto his face
-                pose = keyed_pose([(0, "talk_turn"),
-                                   (0.10, dict(POSES["talk_turn"], spine=-12, head_p=-30, lsh_r=80, rsh_r=60)),
-                                   (0.75, dict(POSES["kneel_over"], head_p=40, lsh_p=10, rsh_p=0, lel=10, rel=10)),
+                # hit from behind (north): sharp chest-snap -> knee buckle -> heavy forward collapse
+                pose = keyed_pose([(0, GABI_MIC),
+                                   (0.09, dict(GABI_MIC, spine=-20, head_p=-36, lsh_r=82, rsh_r=64, lkn=18, rkn=14)),
+                                   (0.45, dict(POSES["kneel_over"], spine=34, head_p=26, lsh_p=24, rsh_p=12, lel=28, rel=22)),
+                                   (0.90, dict(POSES["kneel_over"], spine=58, head_p=46, lsh_p=10, rsh_p=0, lel=10, rel=10)),
                                    (1.45, "dead_front")], k)
-                fwd = 0.75 * smooth(seg(k, 0.6, 1.45))
+                fwd = 0.75 * smooth(seg(k, 0.55, 1.45))
                 yr = math.radians(self.GABI_TURN)
                 return dict(pos=(x + math.sin(yr) * fwd, 0, z + math.cos(yr) * fwd),
                             yaw=self.GABI_TURN, pose=pose, rifle=k < 0.35, dead=True)
@@ -532,8 +621,9 @@ class SniperCinematic:
             if t < 5.3:
                 u = seg(t, 0.35, 5.3)
                 (x, z), yaw = path_at(walk, ease_out(u))
-                pose = pose_walk(path_len(walk) * ease_out(u) * 4.0) if u < 0.97 else POSES["ready"]
-                return dict(pos=(x, 0, z), yaw=yaw, pose=pose, rifle=True)
+                wp = pose_walk(path_len(walk) * ease_out(u) * 4.0)
+                pose = blend(wp, POSES["ready"], smooth(seg(u, 0.85, 1.0))) if u > 0.85 else wp
+                return dict(pos=(x, 0, z), yaw=yaw, pose=pose, rifle=True, hold_mode="ready")
             L3 = T["L3"]
             if t < T["K1"]:
                 u = seg(t, L3.start - 0.6, L3.start)
@@ -541,24 +631,36 @@ class SniperCinematic:
                 aiming = u > 0.5 and t < L3.end + 0.3
                 if t > L3.end + 0.3:
                     yaw = lerp_yaw(-72, -10, smooth(seg(t, L3.end + 0.3, L3.end + 1.0)))
-                return dict(pos=(hx, 0, hz), yaw=yaw, pose=POSES["aim" if aiming else "ready"], rifle=True)
+                base_p = dict(POSES["aim" if aiming else "ready"])
+                if aiming:
+                    base_p["twist"] = base_p.get("twist", 0.0) + 4.0 * math.sin(t * 1.2)
+                return dict(pos=(hx, 0, hz), yaw=yaw, pose=base_p,
+                            rifle=True, hold_mode="aim" if aiming else "ready")
             dv = T["dive"]
             cx, cz = self.SEBY_COVER
             if t < dv:
-                u = seg(t, T["K1"] + 0.3, T["K1"] + 1.0)
-                return dict(pos=(hx, 0, hz), yaw=lerp_yaw(-10, -120, smooth(u)),
-                            pose=blend("ready", "stand", u), rifle=True)
-            if t < dv + 0.7:
-                u = seg(t, dv, dv + 0.7)
+                # Shock flinch on K1: drops into low combat crouch gripping OS-12, whips toward Gabi
+                u = smooth(seg(t, T["K1"] + 0.08, T["K1"] + 0.42))
+                shiver = math.sin(t * 6.5) * 2.5 * u
+                shock = dict(SHOCK_CROUCH, twist=-14 + shiver, spine=20 + 2 * math.sin(t * 3.8))
+                return dict(pos=(hx, 0, hz), yaw=lerp_yaw(-10, -118, smooth(seg(t, T["K1"] + 0.12, T["K1"] + 0.72))),
+                            pose=blend("ready", shock, u), rifle=True, hold_mode="ready", amp=0.9,
+                            look=(self.GABI_HOME[0], 0.4, self.GABI_HOME[1]))
+            if t < dv + 0.72:
+                u = seg(t, dv, dv + 0.72)
                 x, z = lerp(hx, cx, ease_out(u)), lerp(hz, cz, ease_out(u))
-                pose = keyed_pose([(0, "ready"), (0.25, "dive"), (0.7, "cover_tight")], t - dv)
-                return dict(pos=(x, 0, z), yaw=lerp_yaw(-120, 175, u), pose=pose, rifle=True)
+                pose = keyed_pose([(0, SHOCK_CROUCH), (0.24, "dive"), (0.72, "cover_tight")], t - dv)
+                pose["lift"] = 0.34 * math.sin(math.pi * clamp(u / 0.65)) if u < 0.65 else 0.0
+                return dict(pos=(x, 0, z), yaw=lerp_yaw(-118, 175, u), pose=pose, rifle=True)
             go = T["seby_go"]
             if t < go:
-                peek = t > T["L6"].start - 0.3
+                peek_u = smooth(seg(t, T["L6"].start - 0.32, T["L6"].start + 0.12))
+                gx, gz = self._gabi_rest()
+                pose = blend("cover_tight", SEBY_PEEK, peek_u) if peek_u > 0.0 else dict(POSES["cover_tight"])
                 return dict(pos=(cx, 0, cz),
                             yaw=lerp_yaw(175, -20, smooth(seg(t, T["L6"].start - 0.3, T["L6"].start + 0.2))),
-                            pose=POSES["cover" if peek else "cover_tight"], rifle=True)
+                            pose=pose, rifle=True, amp=1.05,
+                            look=(gx, 0.35, gz) if peek_u > 0.2 else None)
             gx, gz = self._gabi_rest()
             kneel_at = (gx - 0.4, gz - 1.6)
             run = [(cx, cz), (1.6, 5.3), (1.6, 7.0), kneel_at]
@@ -566,8 +668,8 @@ class SniperCinematic:
             if t < arrive:
                 u = seg(t, go, arrive)
                 (x, z), yaw = path_at(run, u)
-                return dict(pos=(x, 0, z), yaw=yaw, pose=pose_run(path_len(run) * u * 3.2, lean=22),
-                            rifle=False)
+                rp = pose_run(path_len(run) * u * 3.4, lean=24)
+                return dict(pos=(x, 0, z), yaw=yaw, pose=rp, rifle=False)
             face = math.degrees(math.atan2(gx - kneel_at[0], gz - kneel_at[1]))
             if t < T["grab"]:
                 u = smooth(seg(t, arrive, T["grab"]))
@@ -579,14 +681,18 @@ class SniperCinematic:
                 u = seg(t, T["grab"], span)
                 (x, z), _ = path_at(drag_path, ease_in_out(u) * 0.95)
                 yaw = lerp_yaw(face, 20, smooth(seg(t, T["grab"], T["grab"] + 1.0)))
-                return dict(pos=(x, 0, z), yaw=yaw, pose=pose_drag((t - T["grab"]) * 5.0), rifle=False)
+                dp = pose_drag((t - T["grab"]) * 5.2)
+                heave = math.sin((t - T["grab"]) * 5.2)
+                dp["spine"] = dp.get("spine", 12) - 8.0 * heave
+                dp["head_p"] = -14.0 + 6.0 * heave
+                return dict(pos=(x, 0, z), yaw=yaw, pose=dp, rifle=False, amp=0.8)
             (x, z), _ = path_at(drag_path, ease_in_out(seg(T["K2"], T["grab"], span)) * 0.95)
             k = t - T["K2"]
-            pose = keyed_pose([(0, pose_drag((T["K2"] - T["grab"]) * 5.0)),
-                               (0.12, dict(POSES["drag"], spine=-20, head_p=-40, lsh_p=40, rsh_p=50)),
-                               (0.9, dict(POSES["slump"], spine=-30, head_p=-40)),
-                               (1.7, "dead_back")], k)
-            back = 0.6 * smooth(seg(k, 0.4, 1.7))
+            pose = keyed_pose([(0, pose_drag((T["K2"] - T["grab"]) * 5.2)),
+                               (0.11, dict(POSES["drag"], spine=-26, head_p=-44, lsh_p=48, rsh_p=56)),
+                               (0.85, dict(POSES["slump"], spine=-32, head_p=-42)),
+                               (1.65, "dead_back")], k)
+            back = 0.6 * smooth(seg(k, 0.4, 1.65))
             yr = math.radians(20)
             return dict(pos=(x - math.sin(yr) * back, 0, z - math.cos(yr) * back), yaw=20,
                         pose=pose, rifle=False, dead=True)
@@ -597,21 +703,30 @@ class SniperCinematic:
             if t < 5.6:
                 u = seg(t, 0.5, 5.6)
                 (x, z), yaw = path_at(walk, ease_out(u))
-                pose = pose_walk(path_len(walk) * ease_out(u) * 4.0) if u < 0.97 else POSES["radio"]
-                return dict(pos=(x, 0, z), yaw=yaw, pose=pose, rifle=True)
+                wp = pose_walk(path_len(walk) * ease_out(u) * 4.0)
+                pose = blend(wp, POSES["radio"], smooth(seg(u, 0.85, 1.0))) if u > 0.85 else wp
+                return dict(pos=(x, 0, z), yaw=yaw, pose=pose, rifle=True,
+                            hold_mode="ready" if u < 0.88 else None)
             dv = T["dive"]
             cx, cz = self.DARIUS_COVER
             if t < dv:
-                yaw = 10 if t < T["K1"] else lerp_yaw(10, -140, smooth(seg(t, T["K1"] + 0.5, T["K1"] + 1.2)))
-                return dict(pos=(hx, 0, hz), yaw=yaw, pose=POSES["radio" if t < T["K1"] else "stand"], rifle=True)
+                if t < T["K1"]:
+                    return dict(pos=(hx, 0, hz), yaw=10 + 3 * math.sin(t * 0.6), pose=POSES["radio"], rifle=True)
+                u = smooth(seg(t, T["K1"] + 0.12, T["K1"] + 0.52))
+                yaw = lerp_yaw(10, -138, smooth(seg(t, T["K1"] + 0.25, T["K1"] + 0.95)))
+                shock = dict(SHOCK_CROUCH, spine=22, spine_r=6, twist=10)
+                return dict(pos=(hx, 0, hz), yaw=yaw, pose=blend("radio", shock, u),
+                            rifle=True, hold_mode="ready" if u > 0.35 else None, amp=0.9,
+                            look=(self.GABI_HOME[0], 0.4, self.GABI_HOME[1]))
             if t < dv + 0.8:
                 u = seg(t, dv + 0.1, dv + 0.8)
                 x, z = lerp(hx, cx, ease_out(u)), lerp(hz, cz, ease_out(u))
-                pose = keyed_pose([(0, "stand"), (0.35, "dive"), (0.8, "cover_tight")], t - dv)
-                return dict(pos=(x, 0, z), yaw=lerp_yaw(-140, 185, u), pose=pose, rifle=True)
+                pose = keyed_pose([(0, SHOCK_CROUCH), (0.32, "dive"), (0.8, "cover_tight")], t - dv)
+                pose["lift"] = 0.28 * math.sin(math.pi * clamp(u / 0.65)) if u < 0.65 else 0.0
+                return dict(pos=(x, 0, z), yaw=lerp_yaw(-138, 185, u), pose=pose, rifle=True)
             c0, c1 = T["crawl0"], T["crawl1"]
             if t < c0:
-                return dict(pos=(cx, 0, cz), yaw=185, pose=POSES["cover_tight"], rifle=True)
+                return dict(pos=(cx, 0, cz), yaw=185, pose=POSES["cover_tight"], rifle=True, amp=0.85)
             crawl = [(cx, cz - 0.6), (9.3, 4.9), (9.4, 7.6), (8.4, 8.0)]
             if t < c1:
                 u = seg(t, c0, c1)
@@ -622,11 +737,8 @@ class SniperCinematic:
             yaw = lerp_yaw(path_at(crawl, 1)[1], -60, smooth(seg(t, c1, c1 + 0.3)))
             if t < T["K3"]:
                 pose = keyed_pose([(0, pose_crawl(14)), (0.35, DARIUS_REACH), (0.6, DARIUS_MAYDAY)], t - c1)
-                return dict(pos=(x, 0, z), yaw=yaw, pose=pose, rifle=False, handset=t > c1 + 0.5)
+                return dict(pos=(x, 0, z), yaw=yaw, pose=pose, rifle=False, handset=t > c1 + 0.5, amp=0.7)
             k = t - T["K3"]
-            # stays flat on the deck: propped on one elbow -> face down. (The old
-            # kneel-up 'mayday' pose and an arm hanging under the body made him
-            # hop up and then hover above the road.)
             pose = keyed_pose([(0, DARIUS_MAYDAY),
                                (0.08, dict(DARIUS_MAYDAY, head_p=-20, spine=-20, body_r=-8)),
                                (0.6, DARIUS_DEAD)], k)
@@ -637,27 +749,29 @@ class SniperCinematic:
             if t < 6.0:
                 u = seg(t, 0.8, 6.0)
                 (x, z), yaw = path_at(walk, ease_out(u))
-                pose = pose_walk(path_len(walk) * ease_out(u) * 4.0, base="stand") if u < 0.97 else POSES["cover"]
+                wp = pose_walk(path_len(walk) * ease_out(u) * 4.0, base="stand")
+                pose = blend(wp, POSES["cover"], smooth(seg(u, 0.85, 1.0))) if u > 0.85 else wp
                 return dict(pos=(x, 0, z), yaw=yaw, pose=pose, rifle=False)
             x, z = self.BIRIBEL_HOME
             if t >= T["P0"] - 0.25:
                 return self._biribel_pickup(t)
             if t < T["dive"]:
-                return dict(pos=(x, 0, z), yaw=8, pose=POSES["cover"], rifle=False)
+                look = self.scope_pt if t >= T["glint"] - 0.5 else (self.GABI_HOME[0], 0.6, self.GABI_HOME[1]) if t >= T["K1"] else None
+                return dict(pos=(x, 0, z), yaw=8, pose=POSES["cover"], rifle=False, look=look, amp=0.8)
             s0 = T["K2"] + 0.9                   # turns and puts his back to the concrete
             if t < s0:
                 u = seg(t, T["dive"], T["dive"] + 0.5)
-                return dict(pos=(x, 0, z), yaw=8, pose=blend("cover", "cover_tight", u), rifle=False)
+                return dict(pos=(x, 0, z), yaw=8, pose=blend("cover", "cover_tight", u), rifle=False, amp=0.95)
             u = smooth(seg(t, s0, s0 + 0.8))
             sit = dict(POSES["cover_tight"], spine=-6, head_p=8, lhip_p=110, rhip_p=96, lkn=140, rkn=120,
                        lsh_p=50, lel=100, rsh_p=30, rel=60)
             hit = T["K4"] + 0.07
             if t > hit:
                 k = t - hit
-                flinch = dict(sit, spine=30, head_p=44, spine_r=-18, lsh_p=150, lel=150, rsh_p=140, rel=150)
-                sit = blend(sit, flinch, k / 0.12) if k < 0.12 else blend(flinch, sit, 0.35 * smooth(seg(k, 0.4, 2.0)))
+                flinch = dict(sit, spine=32, head_p=46, spine_r=-20, lsh_p=155, lel=152, rsh_p=146, rel=152)
+                sit = blend(sit, flinch, k / 0.11) if k < 0.11 else blend(flinch, sit, 0.35 * smooth(seg(k, 0.4, 2.0)))
             pose = blend("cover_tight", sit, u) if u < 1 else sit
-            return dict(pos=(x, 0, z - 0.1 * u), yaw=lerp_yaw(8, 182, u), pose=pose, rifle=False)
+            return dict(pos=(x, 0, z - 0.1 * u), yaw=lerp_yaw(8, 182, u), pose=pose, rifle=False, amp=0.95)
 
         if who == "sniper":
             pose = dict(POSES["prone"], head_p=-10, lsh_p=160, rsh_p=150, rifle_p=2)
@@ -695,13 +809,88 @@ class SniperCinematic:
             self._gabi_rest_c = (st["pos"][0], st["pos"][2])
         return self._gabi_rest_c
 
-    def _emit_actor(self, who, t, yoff=0.0):
+    def _active_speaker(self, t):
+        for l in self.lines:
+            if l.start <= t < l.end:
+                return l.speaker.lower()
+        return None
+
+    def _actor_expression(self, who, t, dead):
+        if dead:
+            return "closed"
+        T = self.T
+        if who == "gabi":
+            return "worried" if t >= T["L4"].start - 0.3 else "stern"
+        if who == "seby":
+            if t < T["K1"]:
+                return "stern"
+            if t < T["L6"].start - 0.2:
+                return "surprised"
+            return "angry"
+        if who == "darius":
+            if t < T["K1"]:
+                return "neutral"
+            if t < T["crawl1"]:
+                return "worried"
+            return "stern"
+        if who == "biribel":
+            if t < T["K1"]:
+                return "stern"
+            if T["K4"] <= t < T["K4"] + 1.2:
+                return "surprised"
+            if t >= T["P0"]:
+                return "stern"
+            return "worried"
+        return "stern"
+
+    def _emit_actor(self, who, t, yoff=0.0, active_speaker=None):
         st = self._actor_state(who, t)
         if st is None:
             return None
         hum = self.actors[who]
-        j = self.r.add_humanoid(hum, st["pose"], (st["pos"][0], st["pos"][1] + yoff, st["pos"][2]),
-                                st["yaw"], rifle_on=st.get("rifle", False))
+        dead = bool(st.get("dead"))
+        pose = dict(st["pose"])
+        t_ms = int(t * 1000.0)
+        seed = _ACTOR_SEEDS.get(who, 0)
+
+        # Living idle breathing / micro-sway (zero on dead actors and prone sniper)
+        if not dead and who != "sniper":
+            amp = float(st.get("amp", 0.55))
+            pose = _w.life_pose(pose, t_ms, amp=amp, seed=seed)
+
+        # Two-handed IK weapon hold for upright rifle-bearing squad members
+        hold_mode = st.get("hold_mode")
+        if st.get("rifle") and hold_mode and not dead:
+            weapon = getattr(hum, "_weapon", None) or SPECS[who].get("rifle", "rifle")
+            try:
+                pose = _hold_cached(hum, pose, weapon, hold_mode,
+                                    key=("m2_sniper3d", who, weapon, hold_mode))
+            except Exception:
+                pass
+
+        # Subtle head look-at tracking
+        look = st.get("look")
+        if look is not None and not dead:
+            eye = (st["pos"][0], st["pos"][1] + 1.48, st["pos"][2])
+            hy, hp = solve_look(eye, look, st["yaw"])
+            pose["head_y"] = pose.get("head_y", 0.0) * 0.3 + hy * 0.7
+            pose["head_p"] = pose.get("head_p", 0.0) * 0.3 + hp * 0.7
+
+        # Facial expression + talking mouth flap
+        expr = self._actor_expression(who, t, dead)
+        mouth = mouth_flap(t_ms, seed) if (not dead and active_speaker == who) else 0.0
+        try:
+            hum.set_expression(expr, mouth)
+        except Exception:
+            pass
+
+        pos = (st["pos"][0], st["pos"][1] + yoff, st["pos"][2])
+        # Ground contact shadow (GPU-native blob shadow)
+        if who != "sniper":
+            rx, rz = (0.72, 0.72) if dead else (0.46, 0.46)
+            self.r.add_blob_shadow((pos[0], 0.0, pos[2]), rx, rz, strength=0.42)
+
+        j = self.r.add_humanoid(hum, pose, pos, st["yaw"], rifle_on=st.get("rifle", False))
         st["joints"] = j
         if st.get("handset"):
             hb = box(0.06, 0.16, 0.06, (20, 20, 20))
@@ -827,7 +1016,7 @@ class SniperCinematic:
         return v_add(r.cam, v_add(v_add(v_mul3(r.right, lp[0]), v_mul3(r.up, lp[1])), v_mul3(r.fwd, lp[2])))
 
     def _rifle_inspect(self, t):
-        """-> (world_fn, M_local) of the OS-12 held up in front of the camera."""
+        """-> (M_local, org) of the OS-12 held up in front of the camera."""
         T = self.T
         k = t - T["P3"]
         lift = ease_out(seg(k, 0.0, 0.7))
@@ -840,7 +1029,12 @@ class SniperCinematic:
     def _emit_fpv(self, name, t):
         T = self.T
         r = self.r
-        skin, sleeve = SPECS["biribel"]["skin"], SPECS["biribel"]["jacket"]
+        skin_rgb = SPECS["biribel"]["skin"]
+        sleeve_rgb = SPECS["biribel"]["jacket"]
+        cuff_rgb = tuple(max(0, c - 12) for c in sleeve_rgb)
+        skin = _tex("char_skin", like=skin_rgb, tint=True) if getattr(r, "backend", "") == "gl" else skin_rgb
+        sleeve = _tex("char_cloth", like=sleeve_rgb, tint=True) if getattr(r, "backend", "") == "gl" else sleeve_rgb
+        cuff = _tex("char_cloth", like=cuff_rgb, tint=True) if getattr(r, "backend", "") == "gl" else cuff_rgb
         mesh = self.loose_os12 if name == "pk_reach" else self.vm_os12
         if name == "pk_reach":
             M = self._rifle_ground_M()
@@ -862,13 +1056,24 @@ class SniperCinematic:
             r.add_dynamic(verts, [(i, c, 3, d, None, e) for i, c, l, d, e in mesh.faces])
             grip_r, grip_l = to_w(OS12_GRIP), to_w(OS12_FORE)
         if name == "pk_reach":
-            arms = ((grip_r, self._cam_pt((0.26, -0.5, 0.12))), (grip_l, self._cam_pt((-0.26, -0.5, 0.18))))
+            arms = ((grip_r, self._cam_pt((0.26, -0.50, 0.12))), (grip_l, self._cam_pt((-0.26, -0.50, 0.18))))
         else:                                # elbows hang below the frame
-            arms = ((grip_r, to_w((0, -0.75, -0.25))), (grip_l, to_w((0, -0.7, 0.2))))
-        for hand, el in arms:
-            wrist = v_lerp(el, hand, 0.86)
-            self._seg_box(el, wrist, 0.085, sleeve)
-            self._seg_box(v_lerp(el, hand, 0.8), hand, 0.07, skin, h=0.045)
+            arms = ((grip_r, to_w((0, -0.75, -0.25))), (grip_l, to_w((0, -0.70, 0.20))))
+        for side_i, (hand, el) in enumerate(arms):
+            mid = v_lerp(el, hand, 0.45)
+            cuff_a = v_lerp(el, hand, 0.74)
+            wrist = v_lerp(el, hand, 0.84)
+            knuckle = v_lerp(el, hand, 0.96)
+            # Tapered upper forearm -> lower forearm -> dark cuff -> palm + wrapped fingers
+            self._seg_box(el, mid, 0.098, sleeve, h=0.092)
+            self._seg_box(mid, cuff_a, 0.086, sleeve, h=0.080)
+            self._seg_box(cuff_a, wrist, 0.080, cuff, h=0.074)
+            self._seg_box(wrist, knuckle, 0.072, skin, h=0.044)
+            self._seg_box(knuckle, hand, 0.064, skin, h=0.036)
+            # Thumb pad angled inward toward the receiver
+            sign = -1.0 if side_i == 0 else 1.0
+            thumb_tip = v_add(knuckle, v_mul3(r.right, 0.038 * sign))
+            self._seg_box(wrist, thumb_tip, 0.028, skin, h=0.026)
 
     def _seg_box(self, a, b, w, col, h=None):
         d = v_sub(b, a)
@@ -883,32 +1088,55 @@ class SniperCinematic:
         vs = [v_add(a, v_add(v_add(v_mul3(sx, x), v_mul3(sy, y)), v_mul3(f, z))) for x, y, z in m.verts]
         self.r.add_dynamic(vs, [(i, c, 3, dd, None, e) for i, c, l, dd, e in m.faces])
 
-    def _make_vignette(self):
-        s = pygame.Surface((self.w, self.h), pygame.SRCALPHA)
-        cx, cy = self.w / 2, self.h / 2
-        for i in range(24):
-            k = i / 23
-            a = int(150 * k ** 2.4)
-            rx, ry = self.w * (0.78 - 0.30 * k), self.h * (0.84 - 0.30 * k)
-            rx, ry = self.w * (1.05 - 0.45 * (1 - k)), self.h * (1.05 - 0.45 * (1 - k))
-        # cheap radial vignette by drawing concentric dark rings from outside in
-        s.fill((0, 0, 0, 0))
-        steps = 18
-        for i in range(steps):
-            k = i / steps
-            a = int(10 + 7 * i)
-            rect = pygame.Rect(0, 0, int(self.w * (1.5 - 0.62 * k)), int(self.h * (1.5 - 0.62 * k)))
-            rect.center = (int(cx), int(cy))
-        out = pygame.Surface((self.w, self.h), pygame.SRCALPHA)
-        for y in range(0, self.h, 2):
-            for x in range(0, self.w, 2):
-                dx = (x - cx) / cx
-                dy = (y - cy) / cy
-                d = dx * dx * 0.8 + dy * dy
-                a = int(clamp((d - 0.35) / 1.2) ** 1.5 * 190)
-                if a:
-                    out.fill((0, 0, 0, a), (x, y, 2, 2))
+    def _make_vignette(self, w, h):
+        cx, cy = w * 0.5, h * 0.5
+        yy, xx = np.mgrid[0:h, 0:w]
+        dx = (xx - cx) / max(1.0, cx)
+        dy = (yy - cy) / max(1.0, cy)
+        d = dx * dx * 0.8 + dy * dy
+        a = (np.clip((d - 0.35) / 1.2, 0.0, 1.0) ** 1.5 * 185.0).astype(np.uint8)
+        out = pygame.Surface((w, h), pygame.SRCALPHA)
+        out.fill((0, 0, 0, 0))
+        # surfarray is [x, y]
+        pygame.surfarray.pixels_alpha(out)[:] = a.T
         return out
+
+    def _make_scope_mask(self, w, h):
+        cx, cy = w // 2, h // 2
+        rad = int(h * 0.455)
+        mask = pygame.Surface((w, h), pygame.SRCALPHA)
+        mask.fill((0, 0, 0, 255))
+        pygame.draw.circle(mask, (0, 0, 0, 0), (cx, cy), rad)
+        for i in range(18):
+            a = int(20 + i * 12)
+            pygame.draw.circle(mask, (0, 0, 0, min(255, a)), (cx, cy), rad - i, 2)
+        return mask
+
+    def _frame_lights(self, t):
+        lights = list(self._base_lights)
+        for i, fp in enumerate(self.handles["fire_cars"]):
+            flick = 0.84 + 0.16 * math.sin(t * 11.7 + i * 2.3) + 0.09 * math.sin(t * 23.1 + i * 4.1)
+            lights.append({
+                "pos": (fp[0], fp[1] + 0.65, fp[2]),
+                "color": (255, 132, 46),
+                "intensity": 2.3 * flick,
+                "range": 19.0,
+            })
+        if any(0 <= t - k < 0.07 for k in (self.T["K1"], self.T["K2"], self.T["K3"], self.T["K4"])):
+            lights.append({
+                "pos": self.muzzle_pt,
+                "color": (255, 224, 152),
+                "intensity": 3.2,
+                "range": 14.0,
+            })
+        if 0 <= t - (self.T["K4"] + 0.07) < 0.10:
+            lights.append({
+                "pos": (self.BIRIBEL_HOME[0] + 0.15, 0.90, SET.BARRIER_Z + 0.05),
+                "color": (255, 234, 186),
+                "intensity": 2.6,
+                "range": 9.0,
+            })
+        return lights
 
     def draw(self, screen):
         t = self.t
@@ -920,55 +1148,92 @@ class SniperCinematic:
         pos, tgt, fov, roll, focus = self._camera(name, u, t, a, b)
         # shake
         st = t - self.shake_t
-        if st < 0.6 and self.shake_amp:
+        if 0.0 <= st < 0.6 and self.shake_amp:
             amp = self.shake_amp * (1 - st / 0.6) ** 2
             pos = v_add(pos, (math.sin(t * 61) * amp, math.sin(t * 47 + 2) * amp, 0))
         scope = focus == "scope"
         r = self.r
+        is_gl = getattr(r, "backend", "") == "gl"
+        r.set_lights(self._frame_lights(t), cap=16)
+        r.set_pools(self._base_pools)
         r.set_camera(pos, tgt, fov, roll)
         surf = r.surface
-        hy = r.horizon_y()
-        surf.blit(self.sky, (0, int(hy) - self.sky_hy))
+        if is_gl:
+            r.set_sky(dict(SET.DUSK_SKY, t=t))
+        else:
+            hy = r.horizon_y()
+            surf.blit(self.sky, (0, int(hy) - self.sky_hy))
         r.begin()
+        if is_gl:
+            r.set_sun_shadow(SET.DUSK_LIGHT["direction"], (0.0, 0.0, 14.0), 34.0,
+                             k=0.45, col=(0.14, 0.16, 0.26))
         r.add_static()
+        for cx, cz in self.handles.get("car_shadows", ()):
+            r.add_blob_shadow((cx, 0.0, cz), 1.75, 2.45, strength=0.48)
+        active_sp = self._active_speaker(t)
         for who in ("gabi", "seby", "darius", "biribel", "sniper"):
             if who == "sniper" and scope:
                 continue                     # we ARE the sniper
             if who == "biribel" and name in FPV_SHOTS:
                 continue                     # we ARE Biribel
-            self._emit_actor(who, t)
+            self._emit_actor(who, t, active_speaker=active_sp)
         self._emit_props(t)
         self._emit_fx(t)
         if name in FPV_SHOTS:
             self._emit_fpv(name, t)
-        if focus in (None, "scope"):
-            r.flush(surf)
-        elif focus[0] == "far":
-            r.flush_split(surf, focus[1], lambda s: _blur(s, 3.0))
-        else:
-            _flush_near_blur(r, surf, focus[1])
-        self._draw_rain(surf, t, scope)
-        if name == "glint":
-            self._draw_glint(surf, t, u)
-        if not scope:
-            surf.blit(self._vign, (0, 0))
-        # dead air: desaturate + darken right after the first kill
+        # Pre-compute dead-air / heartbeat desaturation so GL applies it on GPU
+        # (eliminates full-screen CPU pygame.transform.grayscale on Android).
+        desat_k = 0.0
         if name in ("gabi_radio", "dead_air") and t > self.T["K1"]:
-            k = clamp(1 - (t - self.T["K1"] - 2.5) / 2.0) * 0.55
-            _desat(surf, k)
-        if name in FPV_SHOTS:
+            desat_k = clamp(1 - (t - self.T["K1"] - 2.5) / 2.0) * 0.52
+        elif name in FPV_SHOTS:
             beat = (t * 1.25) % 1.0
-            _desat(surf, 0.2 + 0.2 * max(0.0, 1 - beat / 0.18))
+            desat_k = 0.18 + 0.18 * max(0.0, 1 - beat / 0.18)
+        if is_gl:
+            r.flush_to(screen, post={
+                "bloom": 0.28,
+                "bloom_knee": 0.88,
+                "lut": _fx.cine_curve(),
+                "dither_step": 0,
+                "desat": desat_k,
+            })
+        else:
+            if focus in (None, "scope"):
+                r.flush(surf)
+            elif focus[0] == "far":
+                r.flush_split(surf, focus[1], lambda s: _blur(s, 3.0))
+            else:
+                _flush_near_blur(r, surf, focus[1])
+            _fx.grade_cine(surf)
+            _fx.present_crisp(surf, screen)
+
+        # Full-resolution (1000x700) overlays: crisp rain, glint, vignette, scope
+        self._draw_rain(screen, t, scope)
+        if name == "glint":
+            self._draw_glint(screen, t, u)
+        if not scope:
+            if getattr(r, "_mobile_fast", False):
+                from core.config import draw_vignette as _draw_vig
+                _draw_vig(screen)
+            else:
+                screen.blit(self._vign_full, (0, 0))
+        if not is_gl and desat_k > 0.01:
+            _desat(screen, desat_k)
         if scope:
-            self._draw_scope(surf, t)
-        big = pygame.transform.scale(surf, (WIDTH, HEIGHT))
-        screen.blit(big, (0, 0))
+            self._draw_scope(screen, t)
+
         ft = t - self.flash_t
         if 0 <= ft < 0.12:
-            fl = pygame.Surface((WIDTH, HEIGHT))
-            fl.fill((255, 250, 235))
-            fl.set_alpha(int(170 * (1 - ft / 0.12)))
-            screen.blit(fl, (0, 0))
+            if self._flash_surf is None:
+                fl = pygame.Surface((WIDTH, HEIGHT))
+                fl.fill((255, 250, 235))
+                try:
+                    fl = fl.convert()
+                except Exception:
+                    pass
+                self._flash_surf = fl
+            self._flash_surf.set_alpha(int(165 * (1 - ft / 0.12)))
+            screen.blit(self._flash_surf, (0, 0))
         self._draw_bars(screen, t)
         if name == "pk_raise":
             try:
@@ -1010,45 +1275,81 @@ class SniperCinematic:
             d = self._actor_state("darius", t)["pos"]
             pools.append(((d[0] - 0.2, d[2] + 0.2), seg(t, T["K3"] + 0.6, T["K3"] + 6), 0.6))
         for (x, z), k, rad in pools:
-            m = disc_xz(x, z, 0.12 + rad * k, 0.018, (70, 8, 10), n=9,
-                        wobble=[1.0, .8, 1.1, .9, 1.2, .85, 1.0, .9, 1.1])
+            m = disc_xz(x, z, 0.12 + rad * k, 0.018, (68, 8, 10), n=10,
+                        wobble=[1.0, .82, 1.1, .9, 1.18, .85, 1.0, .9, 1.1, .88])
             r.add_dynamic(m.verts, [(i, c, 1, True, None, True) for i, c, l, d, e in m.faces])
-        # fires on burned cars + smoke
+        # GPU-native turbulent fire, smoke & rising embers on burned cars
+        # glow=False keeps zero CPU sprites so GL HDR bloom stays active
+        t_ms = int(t * 1000.0)
         for i, fp in enumerate(self.handles["fire_cars"]):
-            fl = 0.5 + 0.5 * math.sin(t * 13 + i * 2) * math.sin(t * 7.3 + i)
-            r.add_sprite(fp, _fire_sprite(fl), bias=-0.5)
-            for k in range(5):
-                age = (t * 0.35 + k / 5 + i * 0.3) % 1.0
-                sp = (fp[0] + age * 2.2, fp[1] + 0.4 + age * 9.0, fp[2] + age * 1.0)
-                r.add_sprite(sp, _smoke_sprite(age))
+            _fire3d.emit_fire(r, fp, t_ms, seed=41 + i * 17, size=1.15, heat=0.95,
+                              smoky=True, embers=True, glow=False, bed=False)
+
+    def _emit_tracer_ribbon(self, a, b, width=0.032, col=(255, 238, 178)):
+        """Camera-facing 3D ribbon on layer 2 so tracers depth-occlude properly in GL."""
+        d = v_sub(b, a)
+        if v_len(d) < 1e-4:
+            return
+        mid = v_lerp(a, b, 0.5)
+        view = v_sub(self.r.cam, mid)
+        side = (d[1] * view[2] - d[2] * view[1],
+                d[2] * view[0] - d[0] * view[2],
+                d[0] * view[1] - d[1] * view[0])
+        sl = v_len(side)
+        if sl < 1e-5:
+            return
+        side = v_mul3(side, width / sl)
+        verts = [
+            v_add(a, side), v_sub(a, side),
+            v_sub(b, side), v_add(b, side),
+        ]
+        self.r.add_dynamic(verts, [((0, 1, 2, 3), col, 2, True, None, True)])
+
+    def _emit_muzzle_flash(self, p):
+        """3D emissive star/cross flash at the sniper muzzle (zero CPU sprites)."""
+        r = self.r
+        m = box(0.28, 0.28, 0.65, (255, 242, 186), center=p, emissive=True)
+        r.add_dynamic(m.verts, [(i, c, 3, True, None, True) for i, c, l, d, e in m.faces])
+        m2 = box(0.62, 0.14, 0.14, (255, 210, 120), center=p, emissive=True)
+        r.add_dynamic(m2.verts, [(i, c, 3, True, None, True) for i, c, l, d, e in m2.faces])
 
     def _emit_fx(self, t):
         r = self.r
         for (t0, a, b) in self.tracers:
-            if 0 <= t - t0 < 0.07:
-                r.add_line3d(a, b, (255, 236, 170), 1)
-        if any(0 <= t - k < 0.06 for k in (self.T["K1"], self.T["K2"], self.T["K3"], self.T["K4"])):
-            r.add_sprite(self.muzzle_pt, _muzzle_sprite, layer=3)
-        for q in self.parts:
-            k = q["age"] / q["life"]
-            if q.get("spark"):
-                r.add_sprite(q["p"], _spark_sprite(1 - k), layer=3)
-            elif q.get("mist"):
-                r.add_sprite(q["p"], _mist_sprite(q["col"], q["size"] * (1 + 2 * k), 1 - k))
-            else:
-                r.add_sprite(q["p"], _chip_sprite(q["col"], q["size"]))
+            if 0 <= t - t0 < 0.075:
+                self._emit_tracer_ribbon(a, b)
+        if any(0 <= t - k < 0.065 for k in (self.T["K1"], self.T["K2"], self.T["K3"], self.T["K4"])):
+            self._emit_muzzle_flash(self.muzzle_pt)
+        if self.parts:
+            rows = np.empty((len(self.parts), 14), dtype=np.float32)
+            for idx, q in enumerate(self.parts):
+                k = clamp(q["age"] / max(1e-4, q["life"]))
+                p = q["p"]
+                v = q["v"]
+                c = q["col"]
+                kind = q.get("kind", 3)
+                size = q["size"] * (1.0 + 1.8 * k) if kind == 0 else q["size"]
+                alpha = (1.0 - k) * (0.48 if kind == 0 else 0.95)
+                rows[idx, 0:3] = p
+                rows[idx, 3:6] = v
+                rows[idx, 6:10] = (c[0] / 255.0, c[1] / 255.0, c[2] / 255.0, alpha)
+                rows[idx, 10:14] = (size, float(kind), k, float(q.get("seed", 0.0)))
+            r.add_particles(rows)
 
     def _draw_rain(self, surf, t, scope):
-        w, h = self.w, self.h
-        n = 60 if scope else len(self._rain)
-        col = (128, 136, 150)
+        w, h = surf.get_size()
+        n = 75 if scope else len(self._rain)
+        if getattr(self.r, "_mobile_fast", False):
+            n = max(30, n // 2)
+        col = (146, 158, 178)
         for i in range(n):
             x0, y0, s = self._rain[i]
-            y = (y0 + t * (1.4 + s)) % 1.0
-            x = (x0 + t * 0.12 * s) % 1.0
+            y = (y0 + t * (1.35 + s)) % 1.0
+            x = (x0 + t * 0.11 * s) % 1.0
             px, py = x * w, y * h
-            ln = 5 + 6 * s
-            pygame.draw.line(surf, mix_col(col, (70, 74, 84), 1 - s), (px, py), (px - ln * 0.22, py - ln))
+            ln = (10.0 + 14.0 * s) * (w / 1000.0)
+            pygame.draw.line(surf, mix_col(col, (72, 78, 90), 1.0 - s),
+                             (px, py), (px - ln * 0.22, py - ln), 1)
 
     def _draw_glint(self, surf, t, u):
         if u < 0.45:
@@ -1056,50 +1357,60 @@ class SniperCinematic:
         p = self.r.project(self.scope_pt)
         if not p:
             return
-        sx, sy, _ = p
+        sx = int(p[0] * (surf.get_width() / float(max(1, self.r.w))))
+        sy = int(p[1] * (surf.get_height() / float(max(1, self.r.h))))
         pulse = 0.5 + 0.5 * math.sin(t * 9.0)
         k = clamp((u - 0.45) / 0.15) * (0.55 + 0.45 * pulse)
-        g = pygame.Surface((60, 60))
+        g = pygame.Surface((110, 110))
         g.fill((0, 0, 0))
-        for rr, a in ((16, 30), (8, 70), (3, 200), (1, 255)):
+        cx, cy = 55, 55
+        for rr, a in ((30, 28), (15, 72), (6, 200), (2, 255)):
             v = int(a * k)
-            pygame.draw.circle(g, (v, v, int(v * .9)), (30, 30), rr)
-        v = int(150 * k)
-        pygame.draw.line(g, (v, v, int(v * .9)), (0, 30), (59, 30), 1)
-        surf.blit(g, (sx - 30, sy - 30), special_flags=pygame.BLEND_RGB_ADD)
+            pygame.draw.circle(g, (v, v, int(v * .92)), (cx, cy), rr)
+        v = int(175 * k)
+        pygame.draw.line(g, (v, v, int(v * .92)), (0, cy), (109, cy), 2)
+        pygame.draw.line(g, (int(v * 0.45), int(v * 0.45), int(v * 0.42)), (cx, 26), (cx, 84), 1)
+        surf.blit(g, (sx - cx, sy - cy), special_flags=pygame.BLEND_RGB_ADD)
 
     def _draw_scope(self, surf, t):
-        w, h = self.w, self.h
+        w, h = surf.get_size()
         cx, cy = w // 2, h // 2
-        rad = int(h * 0.46)
-        mask = pygame.Surface((w, h), pygame.SRCALPHA)
-        mask.fill((0, 0, 0, 255))
-        pygame.draw.circle(mask, (0, 0, 0, 0), (cx, cy), rad)
-        for i in range(8):
-            pygame.draw.circle(mask, (0, 0, 0, 40 + i * 18), (cx, cy), rad - i, 1)
-        surf.blit(mask, (0, 0))
-        col = (12, 12, 12)
-        pygame.draw.line(surf, col, (cx - rad, cy), (cx - 10, cy), 2)
-        pygame.draw.line(surf, col, (cx + 10, cy), (cx + rad, cy), 2)
-        pygame.draw.line(surf, col, (cx, cy - rad), (cx, cy - 10), 2)
-        pygame.draw.line(surf, col, (cx, cy + 10), (cx, cy + rad), 2)
-        pygame.draw.line(surf, col, (cx - 9, cy), (cx + 9, cy), 1)
-        pygame.draw.line(surf, col, (cx, cy - 9), (cx, cy + 9), 1)
-        for k in range(1, 5):
-            pygame.draw.line(surf, col, (cx - 3, cy + k * 12), (cx + 3, cy + k * 12), 1)
-            pygame.draw.line(surf, col, (cx - k * 12, cy - 2), (cx - k * 12, cy + 2), 1)
-            pygame.draw.line(surf, col, (cx + k * 12, cy - 2), (cx + k * 12, cy + 2), 1)
-        pygame.draw.circle(surf, (190, 30, 20), (cx, cy), 1)
+        rad = int(h * 0.455)
+        surf.blit(self._scope_mask, (0, 0))
+        col = (10, 12, 12)
+        # Outer heavy duplex posts
+        pygame.draw.line(surf, col, (cx - rad, cy), (cx - 48, cy), 3)
+        pygame.draw.line(surf, col, (cx + 48, cy), (cx + rad, cy), 3)
+        pygame.draw.line(surf, col, (cx, cy - rad), (cx, cy - 48), 3)
+        pygame.draw.line(surf, col, (cx, cy + 48), (cx, cy + rad), 3)
+        # Fine inner stadia hairlines
+        pygame.draw.line(surf, col, (cx - 48, cy), (cx + 48, cy), 1)
+        pygame.draw.line(surf, col, (cx, cy - 48), (cx, cy + 48), 1)
+        # Mil-dot ticks
+        for k in range(1, 6):
+            d = k * 22
+            pygame.draw.line(surf, col, (cx - 5, cy + d), (cx + 5, cy + d), 1)
+            pygame.draw.line(surf, col, (cx - d, cy - 4), (cx - d, cy + 4), 1)
+            pygame.draw.line(surf, col, (cx + d, cy - 4), (cx + d, cy + 4), 1)
+        # Illuminated red center dot + subtle halo
+        pygame.draw.circle(surf, (120, 18, 14), (cx, cy), 4)
+        pygame.draw.circle(surf, (235, 36, 26), (cx, cy), 2)
 
     def _draw_bars(self, screen, t):
         pygame.draw.rect(screen, (0, 0, 0), (0, 0, WIDTH, BAR_H))
         pygame.draw.rect(screen, (0, 0, 0), (0, HEIGHT - BAR_H, WIDTH, BAR_H))
         # fade from black at the start
         if t < 0.9:
-            f = pygame.Surface((WIDTH, HEIGHT))
-            f.fill((0, 0, 0))
-            f.set_alpha(int(255 * (1 - t / 0.9)))
-            screen.blit(f, (0, 0))
+            if self._fade_surf is None:
+                f = pygame.Surface((WIDTH, HEIGHT))
+                f.fill((0, 0, 0))
+                try:
+                    f = f.convert()
+                except Exception:
+                    pass
+                self._fade_surf = f
+            self._fade_surf.set_alpha(int(255 * (1 - t / 0.9)))
+            screen.blit(self._fade_surf, (0, 0))
         if t < 5.0:
             a = int(255 * clamp(min((t - 1.2) / 0.6, (5.0 - t) / 0.8)))
             if a > 0:
@@ -1109,12 +1420,16 @@ class SniperCinematic:
                     s.set_alpha(a)
                     screen.blit(s, (46, BAR_H + 26 + i * 32))
         # subtitles
+        from core import subtitles_i18n as _i18n
         for l in self.lines:
             if l.start <= t < l.end + 0.45:
                 col = SPEAKER_COL.get(l.speaker, (230, 230, 230))
-                tag = l.speaker + (" (RADIO)" if l.radio else "")
+                tag = _i18n.tr_speaker(l.speaker) + (" (RADIO)" if l.radio else "")
                 nm = font_prompt.render(tag, True, col)
-                tx = font_dialogue.render(l.text, True, (236, 234, 226))
+                disp_txt = _i18n.tr_line(l.text)
+                tx = font_dialogue.render(disp_txt, True, (236, 234, 226))
+                if tx.get_width() > WIDTH - 60:
+                    tx = font_prompt.render(disp_txt, True, (236, 234, 226))
                 y = HEIGHT - BAR_H + 10
                 screen.blit(nm, ((WIDTH - nm.get_width()) // 2, y))
                 screen.blit(tx, ((WIDTH - tx.get_width()) // 2, y + 22))
@@ -1133,74 +1448,6 @@ class SniperCinematic:
 
 def v_mul3(a, s):
     return (a[0] * s, a[1] * s, a[2] * s)
-
-
-def _fire_sprite(fl):
-    def draw(surf, sx, sy, scale, z):
-        r = max(2, int(0.55 * scale * (0.85 + 0.3 * fl)))
-        if r > 120:
-            return
-        g = pygame.Surface((r * 4, r * 5))
-        g.fill((0, 0, 0))
-        cx, cy = r * 2, r * 3
-        pygame.draw.circle(g, (34, 14, 4), (cx, cy), int(r * 1.9))
-        pygame.draw.circle(g, (60, 26, 6), (cx, cy), int(r * 1.2))
-        h = int(r * (2.0 + fl))
-        pygame.draw.polygon(g, (190, 70, 14), [(cx - r, cy + r // 2), (cx - r // 3, cy - h // 2), (cx, cy - h), (cx + r // 2, cy - h // 2), (cx + r, cy + r // 2)])
-        pygame.draw.polygon(g, (230, 150, 50), [(cx - r // 2, cy + r // 2), (cx, cy - int(h * .6)), (cx + r // 2, cy + r // 2)])
-        surf.blit(g, (sx - cx, sy - cy), special_flags=pygame.BLEND_RGB_ADD)
-    return draw
-
-
-def _smoke_sprite(age):
-    def draw(surf, sx, sy, scale, z):
-        r = max(2, int((0.6 + age * 2.4) * scale))
-        if r > 260:
-            return
-        a = int(110 * (1 - age))
-        g = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
-        pygame.draw.circle(g, (34, 33, 34, a), (r, r), r)
-        surf.blit(g, (sx - r, sy - r))
-    return draw
-
-
-def _muzzle_sprite(surf, sx, sy, scale, z):
-    r = max(3, int(0.6 * scale))
-    if r > 60:
-        return
-    g = pygame.Surface((r * 4, r * 4), pygame.SRCALPHA)
-    pygame.draw.circle(g, (255, 200, 120, 120), (r * 2, r * 2), r * 2)
-    pygame.draw.circle(g, (255, 250, 220, 255), (r * 2, r * 2), r)
-    surf.blit(g, (sx - r * 2, sy - r * 2), special_flags=pygame.BLEND_RGBA_ADD)
-
-
-def _spark_sprite(k):
-    def draw(surf, sx, sy, scale, z):
-        r = max(2, int(0.5 * scale * k))
-        if r > 120:
-            return
-        g = pygame.Surface((r * 2 + 2, r * 2 + 2), pygame.SRCALPHA)
-        pygame.draw.circle(g, (255, 240, 200, int(255 * k)), (r + 1, r + 1), r)
-        surf.blit(g, (sx - r, sy - r), special_flags=pygame.BLEND_RGBA_ADD)
-    return draw
-
-
-def _mist_sprite(col, size, k):
-    def draw(surf, sx, sy, scale, z):
-        r = max(1, int(size * scale))
-        if r > 200:
-            return
-        g = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
-        pygame.draw.circle(g, (*col, int(90 * k)), (r, r), r)
-        surf.blit(g, (sx - r, sy - r))
-    return draw
-
-
-def _chip_sprite(col, size):
-    def draw(surf, sx, sy, scale, z):
-        r = max(1, min(40, int(size * scale)))
-        pygame.draw.rect(surf, col, (int(sx) - r // 2, int(sy) - r // 2, r, r))
-    return draw
 
 
 def _blur(surf, k):

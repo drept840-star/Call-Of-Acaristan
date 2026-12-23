@@ -10,6 +10,8 @@ guessing a distance and cropping heads.
 import math
 
 import pygame
+
+from cutscenes import m8stage as director
 import traceback
 
 from core.config import WIDTH
@@ -32,14 +34,37 @@ from missions.m8.revenge import chase_set as CS
 from . import m8duty_crowd as DC
 from . import m8duty_sets as DS
 
-FILM = (640, int(_w.FILM_H * 640 / WIDTH))
+FILM = (800, int(_w.FILM_H * 800 / WIDTH))
 BIRI = ("biribel", OUTFIT_GUARD)
 BODI = ("ally", "bodi")
 ALEX = ("ally", "alex")
 
+_BAND_BUF = []
 _TLMG = []
 _SNIPER_MESH = []
 _VIP_OPEN = {}
+_EPI_WARMED = [False]
+
+
+def prepare_epilogue():
+    """Pre-bake Capital Square, chase_set world, crowd rigs and dawn LUT before
+    CutscenePlayer starts its clock (avoids a multi-second black freeze while
+    VO_452 plays over the opening inauguration shot)."""
+    if _EPI_WARMED[0]:
+        return
+    try:
+        from core.config import HEIGHT
+        scratch = pygame.Surface((WIDTH, HEIGHT))
+        inauguration(scratch, 500)
+        _EPI_WARMED[0] = True
+    except Exception:
+        pass
+
+
+def _band_surface():
+    if not _BAND_BUF:
+        _BAND_BUF.append(pygame.Surface((WIDTH, _w.FILM_H)))
+    return _BAND_BUF[0]
 
 
 def _tactical_lmg():
@@ -56,14 +81,29 @@ def _tactical_lmg():
     return _TLMG[0]
 
 
+def _recolor_sniper_face(col):
+    if not (isinstance(col, (tuple, list)) and len(col) >= 3):
+        return col
+    r, g, b = col[0], col[1], col[2]
+    if r > 180 and g > 120 and b < 60:
+        return (24, 36, 54)
+    if r > 140 and g > 115 and b > 80:
+        return (int(r * 0.36), int(g * 0.28), int(b * 0.24))
+    return col
+
+
 def _sniper_prop():
     if not _SNIPER_MESH:
         try:
             from cutscenes.cast3d import weapon_asset
-            mesh, _muzzle = weapon_asset("sniper_rifle")
+            raw, _muzzle = weapon_asset("sniper_rifle")
         except Exception:
-            mesh = None
-        if mesh is None:
+            raw = None
+        if raw is not None:
+            mesh = Mesh()
+            mesh.verts = list(raw.verts)
+            mesh.faces = [(f[0], _recolor_sniper_face(f[1])) + tuple(f[2:]) for f in raw.faces]
+        else:
             mesh = rifle_mesh(scope=True)
         _SNIPER_MESH.append(mesh)
     return _SNIPER_MESH[0]
@@ -88,20 +128,31 @@ def _eye(tgt, dirv, vspan, fov):
     return tuple(t - c / n * d for t, c in zip(tgt, dirv))
 
 
-def _finish(surface, r, t, seed):
-    buf = r.surface
-    r.flush(buf)
-    try:
-        _fx.grade_cine(buf)
-    except Exception:
-        pass
+def _finish(surface, r, t, seed, lut3d="moon_estate", bloom=0.26, bloom_knee=0.96):
+    from core.config import draw_vignette
     band = surface.subsurface((0, _w.SAFE_TOP, WIDTH, _w.FILM_H))
-    _fx.present_crisp(buf, band)
-    try:
-        from cutscenes.post3d import apply_post
-        apply_post(band, {"grain": 0.14, "vignette": 0.30}, int(t), "m8d_film_%d" % seed)
-    except Exception:
-        pass
+    if getattr(r, "backend", "") == "gl":
+        from game import grade3d_luts as _luts
+        r.hdr = True
+        off = _band_surface()
+        post = {
+            "bloom": bloom, "bloom_knee": bloom_knee,
+            "lut": _fx.cine_curve(),
+            "dither_step": _fx.DITHER_STEP,
+        }
+        if lut3d:
+            post["lut3d"] = _luts.preset(lut3d)
+        r.flush_to(off, post=post)
+        band.blit(off, (0, 0))
+    else:
+        buf = r.surface
+        r.flush(buf)
+        try:
+            _fx.grade_cine(buf)
+        except Exception:
+            pass
+        _fx.present_crisp(buf, band)
+    draw_vignette(surface)
 
 
 def _finish_full(surface, r, bar_frac=0.0):
@@ -117,57 +168,480 @@ def _finish_full(surface, r, bar_frac=0.0):
 
 
 def _guard_line(r, t):
-    for gx, gz, gyaw in ((-3.4, -6.0, 180.0), (3.4, -6.0, 180.0), (-6.0, -26.0, 90.0), (6.0, -20.0, 270.0)):
-        _w.actor(r, "guard", dict(POSES["ready"]), (gx, 0.0, gz), gyaw, int(t),
-                 seed=int(abs(gx) * 10 + abs(gz)), rifle_on=True, flags=("os12",))
+    """Live patrolling lawn/forecourt guards plus twin portico balcony sentries."""
+    s = t * 0.001
+    # Portico entrance sentries (subtle alert scanning)
+    for idx, (gx, gz, gyaw) in enumerate(((-3.2, -5.2, 180.0), (3.2, -5.2, 180.0))):
+        scan = 16.0 * math.sin(s * 0.8 + idx * 2.1)
+        director.performance(r, "guard", dict(POSES["ready"], head_y=scan), (gx, 0.0, gz), gyaw, int(t),
+                 seed=200 + idx, rifle_on=True, flags=("os12",))
+    # Two front-balcony sentries (directly matching Vasile's "balconies" radio callout)
+    for idx, (bx, bz) in enumerate(MS.BALCONIES):
+        scan = 22.0 * math.sin(s * 0.7 + idx * 1.9)
+        director.performance(r, "guard", dict(POSES["ready"], head_y=scan, head_p=8.0),
+                 (bx, MS.FF, bz - 0.15), 180.0, int(t), seed=210 + idx,
+                 rifle_on=True, flags=("os12",))
+    # Two actively patrolling lawn/forecourt guards using physical locomotion_pose
+    g_hum = _w.hum("guard", flags=("os12",))
+    patrols = (
+        (-6.8, -27.5, -5.6, -18.5, 0.0),
+        (6.4, -18.0, 5.4, -27.0, 2.4),
+    )
+    for idx, (x0, z0, x1, z1, ph0) in enumerate(patrols):
+        cy = (s * 0.12 + ph0 * 0.1) % 2.0
+        u = cy if cy <= 1.0 else 2.0 - cy
+        px = x0 + (x1 - x0) * u
+        pz = z0 + (z1 - z0) * u
+        dx, dz = (x1 - x0, z1 - z0) if cy <= 1.0 else (x0 - x1, z0 - z1)
+        gyaw = math.degrees(math.atan2(dx, dz)) % 360.0
+        dist = math.hypot(x1 - x0, z1 - z0) * u
+        lower = locomotion_pose(1.65, 0.0, dist * (math.tau / 1.45), sprint=0.0)
+        upper = R._held(g_hum, dict(POSES["ready"], spine=6.0), "os12", "ready", ("m8d_patrol", "ready"))
+        director.performance(r, "guard", mask_pose(lower, upper), (px, 0.0, pz), gyaw, int(t),
+                 seed=220 + idx, amp=0.06, rifle_on=True, flags=("os12",))
+
+
+def _qbez3(a, b, c, u):
+    inv = 1.0 - u
+    return tuple(inv * inv * a[i] + 2.0 * inv * u * b[i] + u * u * c[i] for i in range(3))
+
+
+def _spark_burst(r, pos, age_s, seed=1, n=18, col=(255, 218, 128), speed=4.8, dur=0.75):
+    """GPU-native ballistic 3D spark streaks + core flash (keeps HDR bloom active)."""
+    if not (0.0 <= age_s < dur):
+        return
+    bx, by, bz = pos
+    if age_s < 0.22:
+        fk = (1.0 - age_s / 0.22) ** 1.6
+        r.add_sprite(pos, _fx.flash(age_s * 1000.0, col=col, radius_m=1.45, dur_ms=220.0),
+                     layer=_fx.FX_LAYER)
+        r.add_sprite(pos, _fx.glow(col, 0.95 + age_s * 2.4, int(age_s * 1000.0),
+                                   core=(255, 252, 240), intensity=1.9 * fk, max_px=72),
+                     layer=_fx.FX_LAYER)
+    hot = max(0.0, 1.0 - age_s / dur)
+    for i in range(n):
+        ang = i * 2.399963 + seed * 0.71
+        elev = 0.25 + ((i * 37 + seed * 13) % 10) * 0.11
+        spd = speed * (0.48 + ((i * 19 + seed * 7) % 11) * 0.08)
+        vx = math.cos(ang) * spd
+        vz = math.sin(ang) * spd
+        vy = spd * elev
+        t1 = age_s
+        t0 = max(0.0, age_s - 0.045)
+        y1 = max(0.04, by + vy * t1 - 4.9 * t1 * t1)
+        y0 = max(0.04, by + vy * t0 - 4.9 * t0 * t0)
+        if y1 <= 0.045 and y0 <= 0.045:
+            continue
+        p0 = (bx + vx * t0, y0, bz + vz * t0)
+        p1 = (bx + vx * t1, y1, bz + vz * t1)
+        scol = (
+            min(255, int(col[0] * (0.55 + 0.45 * hot))),
+            min(255, int(col[1] * (0.45 + 0.55 * hot))),
+            min(255, int(col[2] * (0.35 + 0.65 * hot))),
+        )
+        r.add_line3d(p0, p1, scol, 2 if i % 3 == 0 else 1, layer=2)
+
+
+def _searchlight_beam(r, origin, target, col=(184, 214, 255), t=0,
+                      steps=6, rad0=0.42, rad1=3.0, intensity=0.34):
+    """GPU-native volumetric searchlight cone built from layered haze sprites + head flare."""
+    r.add_sprite(origin, _fx.glow(col, rad0 * 1.45, int(t), core=(246, 252, 255),
+                                  intensity=1.25, max_px=38), layer=_fx.FX_LAYER)
+    for i in range(1, steps + 1):
+        f = i / float(steps)
+        p = _mix(origin, target, f * 0.88)
+        rad = rad0 + (rad1 - rad0) * f
+        a = intensity * (1.0 - 0.68 * f)
+        r.add_sprite(p, _fx.haze(col, rad, int(t), seed=300 + i, intensity=a), layer=_fx.FX_LAYER)
+
+
+def _smoke_plume(r, pos, t, seed=1, n=5, life=1.3, size=(0.35, 1.35),
+                 rise=0.8, drift=(0.4, -0.8), col=(108, 112, 120)):
+    """GPU-native billowing dust/smoke plume using fire3d.emit_smoke sprites."""
+    sec = t * 0.001
+    bx, by, bz = pos
+    for i in range(n):
+        a = (sec / max(0.25, life) + i / float(n)) % 1.0
+        px = bx + drift[0] * a + 0.18 * math.sin(sec * 2.1 + seed + i)
+        py = by + rise * a
+        pz = bz + drift[1] * a + 0.18 * math.cos(sec * 1.8 + seed + i)
+        sz = size[0] + (size[1] - size[0]) * a
+        r.add_sprite((px, py, pz),
+                     _f3d.emit_smoke(t, seed=seed + i * 7, size_m=sz, heat=0.0, shade_col=col),
+                     layer=2)
+
+
+def _sec_cam_mesh(alive=True):
+    """Perimeter security camera housing + junction box mounted on the stone gate pier."""
+    m = Mesh()
+    # Wall junction box & armored conduit
+    m.add(box(0.32, 0.40, 0.16, (56, 60, 68), center=(0.0, 0.0, 0.0)))
+    m.add(box(0.06, 0.58, 0.06, (44, 48, 54), center=(0.0, -0.45, -0.02)))
+    # Swivel arm + CCTV camera hood
+    m.add(box(0.08, 0.08, 0.28, (48, 52, 58), center=(0.0, 0.24, -0.16)))
+    m.add(box(0.18, 0.16, 0.34, (74, 78, 86) if alive else (36, 38, 42), center=(0.0, 0.26, -0.34)))
+    m.add(box(0.12, 0.10, 0.04, (22, 28, 36), center=(0.0, 0.25, -0.52)))
+    # Status LED + perimeter floodlamp bar
+    led = (255, 42, 34) if alive else (38, 22, 22)
+    m.add(box(0.04, 0.04, 0.03, led, center=(0.06, 0.30, -0.52), emissive=alive))
+    lamp = (255, 228, 174) if alive else (44, 46, 50)
+    m.add(box(0.36, 0.12, 0.14, (44, 48, 54), center=(0.0, 0.44, -0.14)))
+    m.add(box(0.28, 0.07, 0.04, lamp, center=(0.0, 0.44, -0.22), emissive=alive))
+    return m
+
+
+def _rack_pose(hum, base_pose, rig_key, cache_key, rack_u):
+    """Sharp tactical rifle-racking animation (left hand pulls charging handle cleanly)."""
+    held = R._held(hum, base_pose, rig_key, "ready", cache_key)
+    if rack_u <= 0.01:
+        return held
+    # Bell peak on the sharp pull-back, snappy return
+    pull = math.sin(math.pi * max(0.0, min(1.0, rack_u))) ** 0.75
+    return dict(
+        held,
+        spine=held.get("spine", 6.0) + 5.0 * pull,
+        twist=held.get("twist", 0.0) - 14.0 * pull,
+        head_p=held.get("head_p", 0.0) + 8.0 * pull,
+        lsh_p=held.get("lsh_p", 20.0) - 24.0 * pull,
+        lsh_r=held.get("lsh_r", 6.0) - 18.0 * pull,
+        lel=held.get("lel", 30.0) + 42.0 * pull,
+        rsh_p=held.get("rsh_p", 20.0) + 8.0 * pull,
+    )
 
 
 def approach_aerial(surface, t):
-    """Aerial night orbit over Retardovici's estate: the drive, the house, the parked helicopter."""
-    u = _k(t, 0, 5600)
-    eye = _mix((20.0, 12.5, -24.0), (-22.0, 15.0, 14.0), u)
-    tgt = _mix((0.0, 3.8, 4.0), (0.0, 5.0, 36.0), u)
-    r = MS.frame(eye, tgt, 46.0, t=int(t), size=FILM)
+    """Tactical black-ops recon montage synced to Vasile's radio callout:
+    0..2000ms: Low aggressive searchlight drive-up across the patrolling forecourt;
+    2000..3800ms: Hard cut to Dutch-tilted telephoto up-angle on balcony sniper lasers;
+    3800..5800ms: Hard cut to rear helipad terrace with VIP chopper spinning up."""
+    hx, hy, hz = MS.HELIPAD_AT
+    s = t * 0.001
+
+    if t < 2000:
+        # Cut 1A: Low fast sweep right down the clear estate drive corridor (strictly between the x=+-8 poplars)
+        u = _k(t, 0, 2000)
+        jit, jroll = _handheld(t, amp=0.030, roll_amp=0.50, seed=11)
+        eye = v_add(_mix((-1.6, 2.5, -31.5), (1.2, 4.1, -15.0), u), jit)
+        tgt = _mix((0.2, 3.4, -3.5), (0.0, 4.6, 3.0), u)
+        fov = 50.0 - 4.0 * u
+        roll = -2.0 + 1.4 * u + jroll
+        sw1 = 9.5 * math.sin(s * 2.1)
+        sw2 = -8.5 * math.sin(s * 1.75 + 1.1)
+        lights = [
+            {"pos": (sw1, 1.4, -16.0), "color": (184, 214, 255), "intensity": 0.95, "range": 18.0},
+            {"pos": (sw2, 1.6, -10.0), "color": (255, 208, 146), "intensity": 0.80, "range": 18.0},
+            {"pos": (0.0, 7.6, -6.0), "color": (166, 196, 255), "intensity": 0.65, "range": 26.0},
+        ]
+        r = MS.frame(eye, tgt, fov, lights=lights, t=int(t), size=FILM, roll=roll)
+        del _w.LAST[:]
+        MS.draw_dynamic_props(r, t)
+        _guard_line(r, t)
+        _searchlight_beam(r, (-8.4, MS.FF + 2.4, -0.5), (sw1, 0.3, -19.5), (188, 218, 255), t)
+        _searchlight_beam(r, (8.4, MS.FF + 2.4, -0.5), (sw2, 0.3, -14.5), (255, 224, 174), t)
+        director.flyover(r, t, director.quality())
+        _finish(surface, r, t, 1, lut3d="moon_estate", bloom=0.34, bloom_knee=0.88)
+        return
+
+    if t < 3800:
+        # Cut 1B: Hard cut to tense low-angle telephoto sweep on balcony Guard snipers + lasers
+        u = _k(t, 2000, 1800)
+        jit, jroll = _handheld(t, amp=0.022, roll_amp=0.42, seed=14)
+        eye = v_add(_mix((-14.2, 2.5, -13.5), (-4.2, 3.4, -12.0), u), jit)
+        tgt = _mix((-8.2, MS.FF + 1.25, -0.9), (6.8, MS.FF + 1.25, -0.9), u)
+        fov = 38.0 - 2.5 * u
+        roll = 2.6 - 1.2 * u + jroll
+        lights = [
+            {"pos": (-8.4, MS.FF + 2.2, -3.4), "color": (255, 204, 144), "intensity": 0.55, "range": 12.0},
+            {"pos": (8.4, MS.FF + 2.2, -3.4), "color": (176, 208, 255), "intensity": 0.55, "range": 12.0},
+        ]
+        r = MS.frame(eye, tgt, fov, lights=lights, t=int(t), size=FILM, roll=roll)
+        del _w.LAST[:]
+        MS.draw_dynamic_props(r, t)
+        _guard_line(r, t)
+        # Crimson sniper laser optics sweeping out from both front balconies
+        for idx, (bx, bz) in enumerate(MS.BALCONIES):
+            sw = 3.8 * math.sin(s * 2.6 + idx * 2.2)
+            src_pt = (bx + (0.18 if idx == 0 else -0.18), MS.FF + 1.38, bz - 0.45)
+            dst_pt = (bx + sw, 0.35, -22.0)
+            r.add_line3d(src_pt, dst_pt, (255, 44, 38), 2, layer=2)
+            r.add_sprite(src_pt, _fx.glow((255, 46, 38), 0.34, int(t), core=(255, 224, 210),
+                                          intensity=1.35, max_px=24), layer=_fx.FX_LAYER)
+        _finish(surface, r, t, 2, lut3d="moon_estate", bloom=0.34, bloom_knee=0.88)
+        return
+
+    # Cut 1C: Hard cut to rear helipad terrace — VIP helicopter spinning up + scrambling escorts
+    u = _k(t, 3800, 2000)
+    jit, jroll = _handheld(t, amp=0.022, roll_amp=0.40, seed=17)
+    eye = v_add(_mix((17.5, 9.8, 56.5), (13.4, 8.8, 53.0), u), jit)
+    tgt = _mix((0.0, hy + 1.5, hz), (0.0, hy + 1.65, hz), u)
+    fov = 45.0 - 3.0 * u
+    spin = (t - 3800) * 0.52
+    lights = [
+        {"pos": (hx + 4.8, hy + 3.8, hz + 3.2), "color": (255, 204, 136), "intensity": 1.15, "range": 19.0},
+        {"pos": (hx - 4.5, hy + 3.2, hz - 3.5), "color": (162, 198, 255), "intensity": 0.85, "range": 18.0},
+    ]
+    r = MS.frame(eye, tgt, fov, lights=lights, t=int(t), size=FILM, roll=-1.6 * (1.0 - 0.4 * u) + jroll)
     del _w.LAST[:]
     MS.draw_dynamic_props(r, t)
-    CS.put_helicopter(r, MS.HELIPAD_AT, MS.HELI_YAW, 0.0, 0.0, 0.0, 0.0)
-    _guard_line(r, t)
-    _finish(surface, r, t, 1)
+    CS.put_helicopter(r, MS.HELIPAD_AT, MS.HELI_YAW, 0.0, 0.0, spin, (spin * 1.8) % 360.0)
+    _heli_nav_lights(r, MS.HELIPAD_AT, MS.HELI_YAW, 0.0, 0.0, t, searchlight=True)
+    # Rotor-wash mist swirling off the terrace deck
+    _smoke_plume(r, (hx, hy + 0.4, hz), int(t), seed=41, n=5,
+                 life=1.2, size=(0.55, 1.55), rise=0.65, drift=(1.8, -1.2), col=(92, 98, 114))
+    # Two armed helipad escorts jogging forward clear of the rotor/nose/tail into perimeter marks
+    g_hum = _w.hum("guard", flags=("os12",))
+    spd_k = math.sin(math.pi * u) if 0.02 < u < 0.98 else 0.0
+    for idx, (x0, z0, x1, z1) in enumerate(((-7.6, hz - 4.8, -7.2, hz + 0.8), (7.6, hz - 4.6, 7.2, hz + 0.6))):
+        gpos = _mix((x0, hy, z0), (x1, hy, z1), u)
+        dist = math.hypot(x1 - x0, z1 - z0) * u
+        gyaw = math.degrees(math.atan2(x1 - x0, z1 - z0)) % 360.0
+        upper = R._held(g_hum, dict(POSES["ready"], spine=7.0), "os12", "ready", ("m8d_pad_esc", "ready"))
+        if spd_k > 0.04:
+            lower = locomotion_pose(3.0 * spd_k, 0.0, dist * (math.tau / 1.45) + idx * 1.9, sprint=0.45 * spd_k)
+            gpose = mask_pose(lower, upper)
+        else:
+            gpose = upper
+        director.performance(r, "guard", gpose, gpos, gyaw, int(t),
+                 seed=230 + idx, amp=0.06, rifle_on=True, flags=("os12",))
+    _finish(surface, r, t, 3, lut3d="moon_estate")
+
+
+def approach_hall(surface, t):
+    """A quiet look at the hall before the player sees it come apart."""
+    u = _k(t, 0, 4200)
+    eye = _mix((-4.3, 4.4, 9.0), (-1.9, 2.7, 6.4), u)
+    target = _mix((-5.1, 6.42, 17.4), (-0.3, 4.2, 23), u)
+    r = MS.frame(eye, target, 39+16*u, t=int(t), size=FILM)
+    del _w.LAST[:]
+    MS.draw_dynamic_props(r, t)
+    MS._put_resident(r, ("state_art", 0), MS.portrait, rot_y(0), (-5.1, 6.56, 17.4))
+    _finish(surface, r, t, 89, lut3d="moon_estate", bloom=0.22)
+
+
+def approach_raid(surface, t):
+    """Silent high-octane tactical infiltration montage outside Retardovici's gates:
+    0..1450ms: Perimeter security camera & floodlight shorting out in electric sparks;
+    1450..3250ms: Dark unmarked tactical jeep roaring up and skidding to a halt in gravel dust;
+    3250..4600ms: Tight low heroic squad vault-out beside the smoking jeep + OS-12 rifle rack."""
+    gz = MS.GATE_Z
+
+    if t < 1450:
+        # Cut 2A: Tight close-up on the west gate pier security camera shorting out
+        u = _k(t, 0, 1450)
+        alive = t < 420
+        spark_age = (t - 420) * 0.001
+        cam_pos = (-2.68, 2.72, gz - 0.38)
+        jolt = 0.08 * math.exp(-max(0.0, spark_age) * 12.0) if not alive else 0.0
+        jit, jroll = _handheld(t, amp=0.012 + jolt, roll_amp=0.25 + jolt * 18.0, seed=21)
+        eye = v_add(_mix((-1.35, 2.28, gz - 2.75), (-1.65, 2.42, gz - 2.35), u), jit)
+        tgt = (cam_pos[0], cam_pos[1] + 0.14, cam_pos[2] - 0.10)
+        lights = []
+        if alive:
+            lights.append({"pos": (-2.68, 3.15, gz - 0.72), "color": (255, 222, 162),
+                           "intensity": 1.05, "range": 10.0})
+        elif spark_age < 0.35:
+            fk = max(0.0, 1.0 - spark_age / 0.35) ** 1.5
+            lights.append({"pos": (-2.68, 2.95, gz - 0.75), "color": (164, 224, 255),
+                           "intensity": 2.4 * fk, "range": 12.0})
+        lights.append({"pos": (1.8, 3.2, gz - 3.5), "color": (118, 152, 228), "intensity": 0.36, "range": 12.0})
+        r = MS.frame(eye, tgt, 36.0 - 2.0 * u, lights=lights, t=int(t), size=FILM, roll=-1.8 + jroll)
+        del _w.LAST[:]
+        MS.draw_dynamic_props(r, t)
+        cam_mesh = Mesh()
+        cam_mesh.add(_sec_cam_mesh(alive=alive), rot_y(16.0), cam_pos)
+        _w.add(r, cam_mesh)
+        if alive:
+            r.add_sprite((-2.62, 3.02, gz - 0.88),
+                         _fx.beacon((255, 38, 30), 0.14, int(t), period_ms=420.0), layer=_fx.FX_LAYER)
+            _searchlight_beam(r, (-2.68, 3.16, gz - 0.62), (-0.8, 0.2, gz - 7.5),
+                              (255, 224, 168), t, steps=4, rad0=0.22, rad1=1.4, intensity=0.34)
+        else:
+            _spark_burst(r, (-2.68, 2.98, gz - 0.68), spark_age, seed=77, n=22,
+                         col=(176, 232, 255), speed=3.6, dur=0.85)
+            _smoke_plume(r, (-2.68, 2.98, gz - 0.68), int(t), seed=78, n=4,
+                         life=1.2, size=(0.14, 0.58), rise=0.85, drift=(0.25, -0.15), col=(74, 78, 90))
+        _finish(surface, r, t, 21, lut3d="moon_estate", bloom=0.38, bloom_knee=0.84)
+        return
+
+    if t < 3250:
+        # Cut 2B: Dark tactical jeep roaring up the approach road and skidding to a halt!
+        u = max(0.0, min(1.0, (t - 1450) / 1800.0))
+        # Fast deceleration curve: arrives fast, hard brake skid between u=0.55..0.92
+        decel = 1.0 - (1.0 - u) ** 2.6
+        jz = (gz - 27.5) + 19.3 * decel
+        jx = -0.9 + 0.55 * _k(t, 2350, 700)
+        jyaw = 18.0 * _k(t, 2350, 720)
+        brake_u = _k(t, 2250, 260) * (1.0 - 0.35 * _k(t, 2950, 300))
+        pitch = 4.6 * math.sin(math.pi * _k(t, 2250, 780))  # nose dives hard on brakes!
+        roll_v = -3.4 * math.sin(math.pi * _k(t, 2350, 750))
+        odo = 19.3 * decel
+        jpos = (jx, 0.0, jz)
+
+        jit, jroll = _handheld(t, amp=0.028 + 0.03 * brake_u, roll_amp=0.55, seed=24)
+        eye = v_add(_mix((-5.9, 0.72, gz - 12.2), (-4.7, 0.92, gz - 5.4), u), jit)
+        tgt = (jx + 0.2, 0.98, jz + 1.1)
+        lights = [
+            {"pos": (jx + 0.6, 1.15, jz + 3.4), "color": (255, 236, 198), "intensity": 1.35, "range": 18.0},
+            {"pos": (jx - 0.8, 0.95, jz - 2.6), "color": (255, 42, 34), "intensity": 0.95 * brake_u, "range": 8.0},
+        ]
+        r = MS.frame(eye, tgt, 46.0 - 4.0 * u, lights=lights, t=int(t), size=FILM, roll=-3.2 + 1.4 * u + jroll)
+        del _w.LAST[:]
+        MS.draw_dynamic_props(r, t)
+        CS.put_wheeled(r, "jeep", jpos, jyaw, pitch, odo, roll_v)
+        # Blazing headlights + volumetric beams + blazing crimson brake flares
+        for sx in (-0.64, 0.64):
+            hl = CS._xf((sx, 0.92, 2.05), jpos, jyaw, pitch, roll_v)
+            h_end = CS._xf((sx * 1.4, 0.45, 9.5), jpos, jyaw, pitch, roll_v)
+            _searchlight_beam(r, hl, h_end, (255, 238, 198), t, steps=4, rad0=0.28, rad1=1.35, intensity=0.28)
+            tl = CS._xf((sx, 0.88, -1.98), jpos, jyaw, pitch, roll_v)
+            r.add_sprite(tl, _fx.glow((255, 36, 30), 0.34 + 0.18 * brake_u, int(t),
+                                      core=(255, 196, 180), intensity=0.85 + 0.9 * brake_u, max_px=28),
+                         layer=_fx.FX_LAYER)
+        # Billowing gravel skid dust clouds off all four tires
+        if u > 0.22:
+            for wx in (-0.82, 0.82):
+                dp = CS._xf((wx, 0.18, -1.45), jpos, jyaw, 0.0, 0.0)
+                _smoke_plume(r, dp, int(t), seed=int(90 + wx * 10), n=5,
+                             life=1.35, size=(0.35, 1.35), rise=0.72,
+                             drift=(-0.5, -1.2), col=(88, 86, 84))
+        _finish(surface, r, t, 22, lut3d="moon_estate", bloom=0.34, bloom_knee=0.88)
+        return
+
+    # Cut 2C: Tight low heroic 3-shot beside the smoking jeep — all 3 operators framed with clean headroom!
+    u = _k(t, 3250, 1350)
+    rack_u = max(0.0, min(1.0, (t - 3400) / 560.0))
+    jpos, jyaw = (-0.35, 0.0, gz - 8.8), 18.0
+    jit, jroll = _handheld(t, amp=0.016, roll_amp=0.32, seed=29)
+    eye = v_add(_mix((0.45, 1.34, gz + 0.55), (0.12, 1.40, gz - 0.15), u), jit)
+    tgt = (-0.10, 1.38, gz - 4.2)
+    lights = [
+        {"pos": (0.8, 1.4, gz - 5.2), "color": (255, 226, 174), "intensity": 0.42, "range": 10.0},
+        {"pos": (-2.4, 2.2, gz - 1.5), "color": (126, 166, 240), "intensity": 0.34, "range": 10.0},
+    ]
+    r = MS.frame(eye, tgt, 45.0 - 3.0 * u, lights=lights, t=int(t), size=FILM, roll=1.4 * (1.0 - u) + jroll)
+    del _w.LAST[:]
+    MS.draw_dynamic_props(r, t)
+    CS.put_wheeled(r, "jeep", jpos, jyaw, 0.0, 19.3, 0.0)
+    for sx in (-0.64, 0.64):
+        hl = CS._xf((sx, 0.92, 2.05), jpos, jyaw, 0.0, 0.0)
+        r.add_sprite(hl, _fx.glow((255, 236, 194), 0.55, int(t), core=(255, 252, 236),
+                                  intensity=1.25, max_px=38), layer=_fx.FX_LAYER)
+    # Settling gravel haze from the skid behind the squad
+    _smoke_plume(r, (-0.3, 0.35, gz - 6.6), int(t), seed=94, n=4,
+                 life=1.5, size=(0.55, 1.45), rise=0.45, drift=(0.4, 0.3), col=(86, 86, 88))
+
+    # Biribel center (racking OS-12!), Bodi left & Alex right snapping up from crouch to ready
+    snap_u = _k(t, 3250, 520)
+    bp = _w.hum(BIRI, flags=("os12",))
+    b_pose = _rack_pose(bp, dict(POSES["ready"], spine=7.0, head_p=-4.0), "os12", ("m8_biri_os12", "ready"), rack_u)
+    director.performance(r, BIRI, b_pose, (-0.10, 0.0, gz - 4.0), 4.0, int(t), seed=93, amp=0.05,
+             rifle_on=True, flags=("os12",), expression="angry")
+
+    bd_hum = _w.hum(BODI, flags=("os12",))
+    bd_up = R._held(bd_hum, dict(POSES["ready"], spine=8.0), "os12", "ready", ("m8_bodi_os12", "ready"))
+    director.performance(r, BODI, blend(POSES["crouch"], bd_up, snap_u), (-1.25, 0.0, gz - 4.5), 10.0, int(t),
+             seed=61, amp=0.06, rifle_on=True, flags=("os12",), expression="stern")
+
+    al_hum = _w.hum(ALEX)
+    al_up = R._held(al_hum, dict(POSES["ready"], spine=8.0), "m7rifle", "ready", ("m8_alex_rifle", "ready"))
+    director.performance(r, ALEX, blend(POSES["crouch"], al_up, snap_u), (1.08, 0.0, gz - 4.4), 350.0, int(t),
+             seed=62, amp=0.06, rifle_on=True, expression="stern")
+
+    _finish(surface, r, t, 23, lut3d="moon_estate", bloom=0.34, bloom_knee=0.88)
 
 
 def approach_gate(surface, t):
-    """Low at the gate: Biribel, Bodi and Alex stack up, then camera pushes smoothly
-    into Biribel's over-the-shoulder MansionScene cp=0 start camera as bars retract."""
-    u = _k(t, 0, 3000)
-    push_u = _k(t, 2750, 1850)
+    """Gate breach & explosive sprint-in match-cut straight into MansionScene cp=0:
+    0..1750ms: Perimeter laser sensor tripwire across the iron gate sparks & blows in a breach flash;
+    1750..5200ms: Biribel slashes move-in, all three sprint hard through breach smoke onto cp=0."""
     gz = MS.GATE_Z
-    eye_cine = _mix((-2.6, 1.55, gz - 8.8), (-1.4, 1.64, gz - 6.2), u)
-    tgt_cine = (0.3, 1.9, gz + 14.0)
+    breach_t = 820.0
+    breach_age = (t - breach_t) * 0.001
+    step_u = _k(t, 1650, 2950)
+    push_u = _k(t, 2100, 2900)
+
+    jolt = 0.14 * math.exp(-max(0.0, breach_age) * 10.0) if breach_age >= 0.0 else 0.0
+    jit, jroll = _handheld(t, amp=(0.020 + jolt) * (1.0 - push_u),
+                           roll_amp=(0.38 + jolt * 16.0) * (1.0 - push_u), seed=19)
+    u0 = _k(t, 0, 2100)
+    eye_cine = v_add(_mix((-2.25, 1.38, gz - 6.8), (-1.10, 1.52, gz - 5.6), u0), jit)
+    tgt_cine = _mix((0.0, 1.38, gz + 3.2), (0.3, 1.48, gz + 9.0), u0)
     # Exact MansionScene cp=0 t=0 camera pose
     eye_play = (0.85, 1.8382, -44.0981)
     tgt_play = (0.85, 1.4892, -34.1042)
     eye = _mix(eye_cine, eye_play, push_u)
     tgt = _mix(tgt_cine, tgt_play, push_u)
-    fov = 46.0 + (62.0 - 46.0) * push_u
+    fov = 48.0 + (62.0 - 48.0) * push_u
 
-    r = MS.frame(eye, tgt, fov, t=int(t))
+    lights = [
+        {"pos": (0.0, 3.0, gz - 2.6), "color": (255, 206, 144), "intensity": 0.42, "range": 10.5},
+        {"pos": (-3.6, 2.4, gz - 5.5), "color": (122, 158, 232), "intensity": 0.28, "range": 10.0},
+    ]
+    if 0.0 <= breach_age < 0.45:
+        fk = (1.0 - breach_age / 0.45) ** 1.6
+        lights.append({"pos": (-2.4, 1.35, gz - 0.15), "color": (255, 216, 136),
+                       "intensity": 2.4 * fk, "range": 13.0})
+    r = MS.frame(eye, tgt, fov, lights=lights, t=int(t), roll=jroll)
     del _w.LAST[:]
     MS.draw_dynamic_props(r, t)
-    CS.put_helicopter(r, MS.HELIPAD_AT, MS.HELI_YAW, 0.0, 0.0, 0.0, 0.0)
+    CS.put_helicopter(r, MS.HELIPAD_AT, MS.HELI_YAW, 0.0, 0.0, (t * 0.45) % 360.0, (t * 0.8) % 360.0)
     _guard_line(r, t)
+    # Idling unmarked jeep parked just behind the gate on the approach road
+    CS.put_wheeled(r, "jeep", (-0.35, 0.0, gz - 8.2), 18.0, 0.0, 19.3, 0.0)
 
-    step_u = _k(t, 2200, 2100)
-    b_pos = _mix((-0.8, 0.0, gz - 4.0), (0.0, 0.0, -41.0), step_u)
-    bd_pos = _mix((-2.1, 0.0, gz - 2.6), (-1.8, 0.0, -40.5), step_u)
-    al_pos = _mix((2.1, 0.0, gz - 2.6), (1.8, 0.0, -40.5), step_u)
+    # Gate perimeter laser tripwire -> blown out in a shower of sparks + smoke at breach_t!
+    if breach_age < 0.0:
+        for yy in (0.75, 1.35):
+            r.add_line3d((-2.62, yy, gz - 0.18), (2.62, yy, gz - 0.18), (255, 42, 34), 2, layer=2)
+        r.add_sprite((-2.60, 1.35, gz - 0.20),
+                     _fx.beacon((255, 46, 36), 0.20, int(t), period_ms=340.0), layer=_fx.FX_LAYER)
+    else:
+        _spark_burst(r, (-2.55, 1.32, gz - 0.18), breach_age, seed=83, n=26,
+                     col=(255, 220, 132), speed=5.2, dur=0.95)
+        if breach_age < 2.8:
+            _smoke_plume(r, (-2.1, 1.15, gz - 0.1), int(t), seed=84, n=6,
+                         life=1.6, size=(0.35, 1.35), rise=0.85, drift=(1.2, 0.4), col=(92, 94, 102))
+
+    # Physical start -> exact MansionScene cp=0 end marks (fast tactical sprint through the breach!)
+    b_p0, b_p1 = (-0.35, 0.0, gz - 3.6), (0.0, 0.0, -41.0)
+    bd_p0, bd_p1 = (-1.95, 0.0, gz - 3.2), (-1.8, 0.0, -40.5)
+    al_p0, al_p1 = (1.75, 0.0, gz - 3.2), (1.8, 0.0, -40.5)
+    b_pos = _mix(b_p0, b_p1, step_u)
+    bd_pos = _mix(bd_p0, bd_p1, step_u)
+    al_pos = _mix(al_p0, al_p1, step_u)
+
+    spd_k = math.sin(math.pi * step_u) if 0.01 < step_u < 0.99 else 0.0
+    sig_u = _k(t, 1120, 260) * (1.0 - _k(t, 1520, 260))  # sharp forward-go slash after breach
 
     bp = _w.hum(BIRI, flags=("os12",))
-    _w.actor(r, BIRI, R._held(bp, dict(POSES["ready"]), "os12", "ready", ("m8_biri_os12", "ready")),
-             b_pos, 0.0, int(t), seed=93, rifle_on=True, flags=("os12",))
-    _w.actor(r, BODI, blend(POSES["crouch"], POSES["ready"], step_u), bd_pos,
-             12.0 * (1.0 - step_u), int(t), seed=61, rifle_on=True, flags=("os12",))
-    _w.actor(r, ALEX, blend(POSES["crouch"], POSES["ready"], step_u), al_pos,
-             (348.0 + 12.0 * step_u) % 360.0, int(t), seed=62, rifle_on=True)
+    b_dist = math.hypot(b_p1[0] - b_p0[0], b_p1[2] - b_p0[2]) * step_u
+    b_lower = locomotion_pose(4.6 * spd_k, 0.0, b_dist * (math.tau / 1.55), sprint=0.95 * spd_k)
+    b_ready = R._held(bp, dict(POSES["ready"], spine=7.0 + 7.0 * spd_k, head_y=-10.0 * sig_u),
+                      "os12", "ready", ("m8_biri_os12", "ready"))
+    if sig_u > 0.01:
+        b_ready = dict(b_ready, lsh_p=b_ready.get("lsh_p", 20.0) + 56.0 * sig_u,
+                       lsh_r=b_ready.get("lsh_r", 6.0) + 22.0 * sig_u,
+                       lel=b_ready.get("lel", 30.0) + 34.0 * sig_u)
+    b_pose = mask_pose(b_lower, b_ready) if spd_k > 0.02 else b_ready
+    director.performance(r, BIRI, b_pose, b_pos, 4.0 * (1.0 - step_u), int(t), seed=93, amp=0.05,
+             rifle_on=True, flags=("os12",), expression="angry")
+
+    bd_hum = _w.hum(BODI, flags=("os12",))
+    bd_dist = math.hypot(bd_p1[0] - bd_p0[0], bd_p1[2] - bd_p0[2]) * step_u
+    bd_lower = locomotion_pose(4.4 * spd_k, 0.0, bd_dist * (math.tau / 1.52) + 1.6, sprint=0.95 * spd_k)
+    bd_upper = R._held(bd_hum, dict(POSES["ready"], spine=7.0 + 6.0 * spd_k), "os12", "ready", ("m8_bodi_os12", "ready"))
+    bd_pose = mask_pose(bd_lower, bd_upper) if spd_k > 0.02 else bd_upper
+    director.performance(r, BODI, bd_pose, bd_pos, 14.0 * (1.0 - step_u), int(t), seed=61, amp=0.06,
+             rifle_on=True, flags=("os12",), expression="stern")
+
+    al_hum = _w.hum(ALEX)
+    al_dist = math.hypot(al_p1[0] - al_p0[0], al_p1[2] - al_p0[2]) * step_u
+    al_lower = locomotion_pose(4.4 * spd_k, 0.0, al_dist * (math.tau / 1.52) + 3.2, sprint=0.95 * spd_k)
+    al_upper = R._held(al_hum, dict(POSES["ready"], spine=7.0 + 6.0 * spd_k), "m7rifle", "ready", ("m8_alex_rifle", "ready"))
+    al_pose = mask_pose(al_lower, al_upper) if spd_k > 0.02 else al_upper
+    director.performance(r, ALEX, al_pose, al_pos, (346.0 + 14.0 * step_u) % 360.0, int(t), seed=62, amp=0.06,
+             rifle_on=True, expression="stern")
+
     _finish_full(surface, r, bar_frac=1.0 - push_u)
 
 
@@ -185,7 +659,7 @@ def _gunship(r, t, pos, yaw, pitch, roll, spin, burned=False, pilot=False,
                      _fx.beacon((255, 72, 52), 0.30, int(t), period_ms=850.0),
                      layer=_fx.FX_LAYER)
     if pilot:
-        _w.actor(r, "maru", dict(FX._PILOT_POSE), v_add(pos, m_apply(hmat, info["pilot_seat"])),
+        director.performance(r, "maru", dict(FX._PILOT_POSE), v_add(pos, m_apply(hmat, info["pilot_seat"])),
                  yaw, int(t), seed=71, amp=0.12, rifle_on=False, expression="stern")
 
 
@@ -260,12 +734,12 @@ def _air_streaks(r, pos, hmat, t, seed=0, n=10):
 
 def _heli_nav_lights(r, pos, yaw, pitch, roll, t, searchlight=True):
     """Port/starboard nav lamps (aft of the doorway), anti-collision strobes and landing light cone."""
-    # Red port / green starboard navigation lights on tail stabilizer tips
-    r.add_sprite(CS._xf((-0.95, 2.35, -4.65), pos, yaw, pitch, roll),
-                 _fx.glow((255, 64, 52), 0.34, int(t), intensity=0.90, max_px=16),
+    # Red port / green starboard navigation lights anchored on tail stabilizer tips
+    r.add_sprite(CS._xf((-1.42, 2.06, -4.25), pos, yaw, pitch, roll),
+                 _fx.glow((255, 64, 52), 0.32, int(t), intensity=0.90, max_px=15),
                  layer=_fx.FX_LAYER)
-    r.add_sprite(CS._xf((0.95, 2.35, -4.65), pos, yaw, pitch, roll),
-                 _fx.glow((64, 244, 118), 0.34, int(t), intensity=0.90, max_px=16),
+    r.add_sprite(CS._xf((1.42, 2.06, -4.25), pos, yaw, pitch, roll),
+                 _fx.glow((64, 244, 118), 0.32, int(t), intensity=0.90, max_px=15),
                  layer=_fx.FX_LAYER)
     # Anti-collision red strobes (belly + tail fin)
     r.add_sprite(CS._xf((0.0, 0.18, -1.6), pos, yaw, pitch, roll),
@@ -333,7 +807,7 @@ def _draw_vip(r, t, pos, yaw, pitch, roll, aim=False):
         pose = dict(POSES["stand"], rsh_p=80, rel=8, lsh_p=60, lsh_r=30, spine=-6)
     else:
         pose = dict(POSES["stand"], rsh_p=40, rel=30, lsh_p=70, lsh_r=30, spine=-6)
-    _w.actor(r, "retardovici", pose, seat, yaw - 90.0, int(t), seed=12, amp=0.0, expression="angry")
+    director.performance(r, "retardovici", pose, seat, yaw - 90.0, int(t), seed=12, amp=0.0, expression="angry")
     return seat
 
 
@@ -522,12 +996,12 @@ def _draw_vip_open(r, t, pos, yaw, pitch, roll):
         CS._put_spun(r, "heli_tail", tail_r, th, yaw, pitch, roll, spin_x=(t * 2.6) % 360.0)
     # Pilot silhouette in front cockpit seat
     pilot_p = CS._xf(info["pilot_seat"], pos, yaw, pitch, roll)
-    _w.actor(r, "guard", dict(FX._PILOT_POSE), pilot_p, yaw, int(t), seed=19, amp=0.06,
+    director.performance(r, "guard", dict(FX._PILOT_POSE), pilot_p, yaw, int(t), seed=19, amp=0.06,
              rifle_on=False, expression="stern")
     feet = CS._xf((-0.28, 0.55, 0.62), pos, yaw, pitch, roll)
     pose = _vip_pose(t)
     expr = "grin" if t < 3100 else "angry"
-    _w.actor(r, "retardovici", pose, feet, yaw - 90.0, int(t), seed=12, amp=0.04,
+    director.performance(r, "retardovici", pose, feet, yaw - 90.0, int(t), seed=12, amp=0.04,
              expression=expr, mouth=_talk(t, 220, 3900))
     return feet
 
@@ -554,17 +1028,27 @@ def liftoff_study(surface, t):
     byaw_aim = math.degrees(math.atan2(pos[0] - bx, pos[2] - bz))
     byaw = byaw_run + (byaw_aim - byaw_run) * stop_u
 
-    # Camera: low-angle urgent push beside Biribel, keeping BOTH Biribel in the
-    # lower-left foreground AND the full climbing VIP helicopter cleanly in frame
-    cam_u = _k(t, 0, 3800)
-    jit, jroll = _handheld(t, amp=0.040 * (1.0 - 0.35 * climb_k) + 0.018, roll_amp=0.65, seed=31)
-    eye = _mix((-5.2, hy + 1.25, 35.6), (-3.6, hy + 1.35, 38.2), cam_u)
-    eye = v_add(eye, jit)
-    mid_y = hy + 2.15 + (pos[1] - hy - 1.55) * (0.42 + 0.16 * climb_k)
-    tgt = _mix((bx + 0.9, hy + 2.25, bz + 3.0),
-               (pos[0] * 0.52 + bx * 0.48, mid_y, pos[2] * 0.55 + bz * 0.45),
-               0.35 + 0.65 * cam_u)
-    dutch = -2.2 + 3.6 * cam_u + jroll
+    # 2-cut terrace burst-out:
+    # 0..1600ms: Tight low-angle kinetic sprint camera right beside Biribel bursting into downwash;
+    # 1600..4000ms: Hard cut to wide heroic terrace framing as he skids to a halt and fires up at the VIP bird!
+    if t < 1600:
+        u0 = _k(t, 0, 1600)
+        jit, jroll = _handheld(t, amp=0.036, roll_amp=0.72, seed=310)
+        eye = v_add((bx - 3.15 + 0.35 * u0, hy + 1.38, bz + 2.65 - 0.25 * u0), jit)
+        tgt = (bx + 0.25, hy + 1.48, bz + 0.45)
+        fov = 48.0 - 2.0 * u0
+        dutch = -2.8 + 1.4 * u0 + jroll
+    else:
+        cam_u = _k(t, 1600, 2400)
+        jit, jroll = _handheld(t, amp=0.036 * (1.0 - 0.35 * climb_k) + 0.016, roll_amp=0.60, seed=31)
+        eye = _mix((-6.8, hy + 1.40, 36.9), (-4.6, hy + 1.52, 39.2), cam_u)
+        eye = v_add(eye, jit)
+        mid_y = hy + 2.55 + (pos[1] - hy - 1.55) * (0.48 + 0.16 * climb_k)
+        tgt = _mix((bx + 0.9, hy + 2.55, bz + 3.0),
+                   (pos[0] * 0.54 + bx * 0.46, mid_y, pos[2] * 0.56 + bz * 0.44),
+                   0.35 + 0.65 * cam_u)
+        fov = 58.0 + 4.0 * cam_u
+        dutch = -2.0 + 3.2 * cam_u + jroll
 
     # Muzzle-flash lighting on Biribel's 3-round futile burst (2350, 2520, 2690 ms)
     shots = (2350.0, 2520.0, 2690.0)
@@ -576,13 +1060,13 @@ def liftoff_study(surface, t):
             flash_k = max(flash_k, 1.0 - age / 110.0)
             shot_idx = i
     lights = list(_heli_lights(pos))
-    lights.append({"pos": (hx, hy + 2.2, hz - 1.5), "color": (210, 224, 255),
-                   "intensity": 0.95, "range": 14.0})
+    lights.append({"pos": (hx, hy + 2.2, hz - 1.5), "color": (196, 214, 255),
+                   "intensity": 0.40 if t < 1600 else 0.72, "range": 14.0})
     if flash_k > 0.05:
         lights.append({"pos": (bx + 0.3, hy + 1.55, bz + 0.7), "color": (255, 198, 102),
                        "intensity": 1.65 * flash_k, "range": 7.5})
 
-    r = MS.frame(eye, tgt, 56.0 + 3.0 * cam_u, lights=lights, t=int(t), size=FILM, roll=dutch)
+    r = MS.frame(eye, tgt, fov, lights=lights, t=int(t), size=FILM, roll=dutch)
     del _w.LAST[:]
     MS.draw_dynamic_props(r, t, cams_alive=False, front_open=True, study_open=True, terrace_open=True)
     _draw_vip(r, t, pos, yaw, pitch, roll)
@@ -607,7 +1091,7 @@ def liftoff_study(surface, t):
     if flash_k > 0.0:
         p_aim["rifle_p"] = p_aim.get("rifle_p", 0.0) - recoil
     pose = blend(p_run, p_aim, stop_u)
-    joints = _w.actor(r, BIRI, pose, bpos, byaw, int(t), seed=93, amp=0.05 * stop_u,
+    joints = director.performance(r, BIRI, pose, bpos, byaw, int(t), seed=93, amp=0.05 * stop_u,
                       rifle_on=True, flags=("os12",), expression="angry",
                       mouth=_talk(t, 280, 1500))
 
@@ -627,19 +1111,10 @@ def liftoff_study(surface, t):
                 p0 = _mix(muzzle, end, max(0.0, tu - 0.32))
                 p1 = _mix(muzzle, end, min(1.0, tu + 0.12))
                 r.add_line3d(p0, p1, (255, 218, 122), 2, layer=3)
-            if i == 1 and 35.0 <= age < 185.0:
-                sk = 1.0 - (age - 35.0) / 150.0
+            if i == 1 and 35.0 <= age < 520.0:
                 hit_p = v_add(pos, (-0.15, 0.32, 0.10))
-                r.add_sprite(hit_p, _fx.glow((255, 232, 168), 0.28, int(t),
-                                             seed=822, intensity=1.4 * sk, max_px=20),
-                             layer=_fx.FX_LAYER)
-                for sp in range(5):
-                    sa = sp * 1.25 + 0.4
-                    r.add_line3d(hit_p,
-                                 (hit_p[0] + math.cos(sa) * 0.55 * (1.0 - sk),
-                                  hit_p[1] - 0.35 * (1.0 - sk) + math.sin(sa) * 0.25,
-                                  hit_p[2] + math.sin(sa) * 0.45 * (1.0 - sk)),
-                                 (255, 210, 118), 1, layer=3)
+                _spark_burst(r, hit_p, (age - 35.0) * 0.001, seed=822, n=14,
+                             col=(255, 224, 132), speed=4.5, dur=0.48)
 
     # Bodi bursts out behind Biribel from the open terrace doors, looking up at the bird
     bodi_run = _k(t, 280, 1550)
@@ -650,9 +1125,11 @@ def liftoff_study(surface, t):
     bd_lower = locomotion_pose(3.8 * (1.0 - bodi_stop), 0.0, bodi_run * 7.4, sprint=0.6 * (1.0 - bodi_stop))
     bd_upper = R._held(bd_hum, dict(POSES["ready"], spine=8.0 - 16.0 * bodi_stop, head_p=-22.0 * bodi_stop),
                        "os12", "ready", ("m8_bodi_os12", "ready_lift"))
-    _w.actor(r, BODI, mask_pose(bd_lower, bd_upper), bd_pos, bd_yaw, int(t),
+    director.performance(r, BODI, mask_pose(bd_lower, bd_upper), bd_pos, bd_yaw, int(t),
              seed=61, amp=0.06, rifle_on=True, flags=("os12",), expression="worried")
-    _finish(surface, r, t, 3)
+    director.paper_wash(r, t, director.quality())
+    director.inferno(r, t, director.quality())
+    _finish(surface, r, t, 3, lut3d="moon_estate", bloom=0.30, bloom_knee=0.90)
 
 
 def liftoff_window(surface, t):
@@ -662,35 +1139,36 @@ def liftoff_window(surface, t):
     pos, yaw, pitch, roll = _vip_heli(t, -1800.0)
     u = _k(t, 0, 4600)
     hmat = m_mul(rot_y(yaw), m_mul(rot_x(-pitch), rot_z(roll)))
-    jit, jroll = _handheld(t, amp=0.032, roll_amp=0.65, seed=41)
-    # Slightly elevated aerial camera looking gently down past the doorway so the
-    # glowing estate and grounds recede beneath the banking helicopter
-    eye_local = (-3.6 - 2.2 * u, 1.58 + 0.52 * u, 1.85 - 0.35 * u)
-    tgt_local = (-0.28, 1.42 - 0.14 * u, 0.56)
+    jit, jroll = _handheld(t, amp=0.028, roll_amp=0.60, seed=41)
+    # Slightly wider elevated aerial 3/4-port camera revealing both the moody cabin interior
+    # and the dark night estate receding past the banking fuselage
+    eye_local = (-4.4 - 1.9 * u, 1.88 + 0.48 * u, 2.35 - 0.30 * u)
+    tgt_local = (-0.28, 1.38 - 0.12 * u, 0.56)
     eye = v_add(CS._xf(eye_local, pos, yaw, pitch, roll), jit)
     tgt = CS._xf(tgt_local, pos, yaw, pitch, roll)
-    # Controlled moody lighting: warm cabin reading key on Retardovici's face,
+    # Controlled moody noir lighting: warm amber cabin reading key on Retardovici's sneer,
     # cool moonlight exterior rim, and pulsing red anti-collision strobe spill
     dome = {"pos": CS._xf((-0.52, 1.94, 1.12), pos, yaw, pitch, roll),
-            "color": (255, 184, 110), "intensity": 0.64, "range": 2.9}
-    rim = {"pos": CS._xf((-3.6, 2.4, 2.2), pos, yaw, pitch, roll),
-           "color": (128, 166, 244), "intensity": 0.62, "range": 9.5}
+            "color": (255, 178, 98), "intensity": 0.92, "range": 3.4}
+    rim = {"pos": CS._xf((-3.8, 2.5, 2.4), pos, yaw, pitch, roll),
+           "color": (118, 158, 244), "intensity": 0.68, "range": 10.5}
     strobe_on = 1.0 if ((int(t) % 880) < 130) else 0.0
     lights = [dome, rim,
-              {"pos": (pos[0], pos[1] - 3.2, pos[2]), "color": (184, 206, 255),
-               "intensity": 0.78, "range": 13.0}]
+              {"pos": (pos[0], pos[1] - 3.2, pos[2]), "color": (168, 196, 255),
+               "intensity": 0.72, "range": 13.0}]
     if strobe_on > 0.0:
         lights.append({"pos": CS._xf((0.0, 0.2, -1.6), pos, yaw, pitch, roll),
-                       "color": (255, 62, 44), "intensity": 0.95, "range": 6.0})
+                       "color": (255, 62, 44), "intensity": 1.05, "range": 6.5})
 
     cam_roll = -1.8 - 3.2 * u + jroll
-    r = MS.frame(eye, tgt, 42.0 + 3.5 * u, lights=lights, t=int(t), size=FILM, roll=cam_roll)
+    r = MS.frame(eye, tgt, 43.0 + 3.5 * u, lights=lights, t=int(t), size=FILM, roll=cam_roll)
     del _w.LAST[:]
     MS.draw_dynamic_props(r, t, cams_alive=False, front_open=True, study_open=True, terrace_open=True)
     _draw_vip_open(r, t, pos, yaw, pitch, roll)
     _heli_nav_lights(r, pos, yaw, pitch, roll, t, searchlight=True)
     _air_streaks(r, pos, hmat, t, seed=4, n=12)
-    _finish(surface, r, t, 4)
+    director.inferno(r, t, director.quality())
+    _finish(surface, r, t, 4, lut3d="moon_estate", bloom=0.28, bloom_knee=0.90)
 
 
 def _liftoff_lmg_pose(eye_w, gy_world, gp):
@@ -769,10 +1247,10 @@ def liftoff_maru(surface, t):
     lights = list(_heli_lights(hpos))
     fy = float(ginfo.get("floor_y", 0.574))
     lights.append({"pos": v_add(hpos, m_apply(hmat, (0.15, fy + 1.48, 0.55))),
-                   "color": (255, 168, 92), "intensity": 0.62, "range": 4.2})
+                   "color": (255, 168, 92), "intensity": 0.85, "range": 4.8})
     if climb < 0.7:
-        lights.append({"pos": (9.2, hy + 1.5, hz - 0.4), "color": (208, 224, 255),
-                       "intensity": 0.95 * (1.0 - climb), "range": 10.0})
+        lights.append({"pos": (9.0, hy + 1.8, hz - 0.6), "color": (222, 232, 255),
+                       "intensity": 1.15 * (1.0 - climb), "range": 11.5})
 
     r = MS.frame(eye, tgt, fov, lights=lights, t=int(t), roll=cam_roll)
     r.light_cap = 64
@@ -805,9 +1283,9 @@ def liftoff_maru(surface, t):
 
     # Bodi & Alex covering from the back of the terrace as Biribel sprints and leaps
     if whip_u < 0.55:
-        _w.actor(r, BODI, dict(POSES["ready"], head_y=-12), (-2.6, hy, 39.2), 78.0, int(t),
+        director.performance(r, BODI, dict(POSES["ready"], head_y=-12), (-2.6, hy, 39.2), 78.0, int(t),
                  seed=61, amp=0.08, rifle_on=True, flags=("os12",))
-        _w.actor(r, ALEX, dict(POSES["crouch"], head_y=-8), (-1.2, hy, 38.0), 72.0, int(t),
+        director.performance(r, ALEX, dict(POSES["crouch"], head_y=-8), (-1.2, hy, 38.0), 72.0, int(t),
                  seed=62, amp=0.08, rifle_on=True)
 
     # Biribel's physical sprint -> athletic balustrade vault -> cabin landing crouch
@@ -835,7 +1313,7 @@ def liftoff_maru(surface, t):
             stand_p = R._held(bp, dict(POSES["ready"], spine=8.0), "os12", "ready", ("m8_biri_os12", "maru_in"))
             pose = blend(crouch_p, stand_p, land_k)
         byaw = 90.0 + (206.0 - 90.0) * climb
-        _w.actor(r, BIRI, pose, bpos, byaw, int(t), seed=93, amp=0.04,
+        director.performance(r, BIRI, pose, bpos, byaw, int(t), seed=93, amp=0.04,
                  rifle_on=True, flags=("os12",), expression="angry")
     _finish_full(surface, r, bar_frac=1.0 - whip_u)
 
@@ -845,8 +1323,8 @@ def liftoff_maru(surface, t):
 
 CRASH_AT = (0.0, 0.0, 0.0)
 _MARU_CRASH_AT = (0.55, 0.0, 0.15)
-_BIRI_CRASH_AT = (-0.65, 0.0, -1.05)
-_HULL_CRASH_AT = (-2.20, 0.0, 4.80)
+_BIRI_CRASH_AT = (-0.58, 0.0, -0.96)
+_HULL_CRASH_AT = (-3.15, 0.0, 5.45)
 _DEBRIS_FIRE_AT = (-4.80, 0.25, -2.60)
 _CRASH_WARMED = False
 
@@ -864,12 +1342,12 @@ def warm_crash():
         b_hum = _w.hum(BIRI, flags=("sniper_rifle",))
         b_wpn = getattr(b_hum, "_weapon", "sniper")
         hold_cached(b_hum, dict(POSES["kneel"], spine=14.0, head_p=12.0),
-                    b_wpn, "ready", key=("m8_biri_sniper", b_wpn, "ready"))
+                    b_wpn, "port", key=("m8_biri_sniper", b_wpn, "port"))
         CS.maru_gunship_parts()
         CS.helicopter_parts()
         # Pre-populate the charred hull & tail-off pack caches on the crash renderer
         r.begin()
-        CS.put_maru_gunship(r, _HULL_CRASH_AT, 112.0, -12.0, -22.0, 0.0, 0.0,
+        CS.put_maru_gunship(r, _HULL_CRASH_AT, 126.0, -10.0, -24.0, 0.0, 0.0,
                             tail_on=False, main_on=False, burned=True)
         CS.put_maru_gunship(r, (0.0, 12.0, 8.0), 0.0, -16.0, 0.0, 0.0, 0.0,
                             tail_on=False, main_on=True, burned=False)
@@ -910,20 +1388,48 @@ def _crash_embers(r, t, n=18):
                          layer=_fx.FX_LAYER)
 
 
+def _crash_snow(r, eye, t, n=28):
+    """Subtle cold Carpathian mountain snow drifting across the firelit clearing."""
+    if _reduced_motion():
+        return
+    s = t * 0.001
+    col = (152, 168, 196)
+    for i in range(n):
+        ox = ((i * 3.17 + s * 1.45) % 13.0) - 6.5
+        oz = ((i * 2.41 + s * 0.65) % 14.0) - 4.5
+        oy = ((i * 1.73 - s * 1.85) % 5.6) + 0.15
+        p0 = (eye[0] * 0.35 + ox, oy, eye[2] * 0.35 + oz + 2.5)
+        p1 = (p0[0] + 0.055, p0[1] - 0.10, p0[2] + 0.02)
+        r.add_line3d(p0, p1, col, 1, layer=2)
+
+
 def _fire_lights(t, close_key=None):
     """Balanced split noir lighting: warm flickering wreck/debris rims against cool moonlight."""
     f = 0.80 + 0.20 * math.sin(t * 0.019) * math.sin(t * 0.0131)
     out = [
-        {"pos": (_HULL_CRASH_AT[0] + 0.6, 1.85, _HULL_CRASH_AT[2] - 0.8),
-         "color": (255, 134, 52), "intensity": 1.15 * f, "range": 10.5},
+        {"pos": (_HULL_CRASH_AT[0] + 0.4, 2.0, _HULL_CRASH_AT[2] - 0.6),
+         "color": (255, 138, 56), "intensity": 1.65 * f, "range": 14.0},
         {"pos": (_DEBRIS_FIRE_AT[0] + 0.3, 0.95, _DEBRIS_FIRE_AT[2] + 0.2),
-         "color": (255, 122, 46), "intensity": 0.72 * f, "range": 7.8},
-        {"pos": (3.2, 6.0, -5.5), "color": (108, 138, 206),
-         "intensity": 0.42, "range": 22.0},
+         "color": (255, 126, 48), "intensity": 0.90 * f, "range": 9.0},
+        {"pos": (3.4, 5.8, -5.2), "color": (122, 154, 224),
+         "intensity": 0.68, "range": 26.0},
     ]
     if close_key is not None:
         out.append(close_key)
     return out
+
+
+def _crash_pools(t):
+    """Warm orange snow-reflection pools around the wreck & foreground clearing."""
+    f = 0.82 + 0.18 * math.sin(t * 0.019) * math.sin(t * 0.0131)
+    return [
+        {"pos": (_HULL_CRASH_AT[0] + 0.4, 0.4, _HULL_CRASH_AT[2] - 0.6),
+         "range": 10.5, "color": (255, 132, 48), "intensity": 1.85 * f},
+        {"pos": (0.0, 0.4, -0.3),
+         "range": 5.5, "color": (255, 152, 74), "intensity": 0.85 * f},
+        {"pos": (_DEBRIS_FIRE_AT[0], 0.4, _DEBRIS_FIRE_AT[2]),
+         "range": 6.5, "color": (255, 120, 44), "intensity": 1.15 * f},
+    ]
 
 
 def _fire_pools(t):
@@ -941,11 +1447,11 @@ def crash_spin(surface, t):
     gunship corkscrews down into the spruces and erupts on impact (zero hull clipping)."""
     u = max(0.0, min(1.0, t / 3600.0))
     p_u = u ** 1.35
-    hpos = _mix((18.0, 24.0, 18.0), (-2.2, 1.6, 4.8), p_u)
+    hpos = _mix((16.5, 22.5, 18.5), (_HULL_CRASH_AT[0], 0.72, _HULL_CRASH_AT[2]), p_u)
     imp_u = _k(t, 3120, 480)
     jit, jroll = _handheld(t, amp=0.045 + 0.14 * imp_u, roll_amp=1.4 + 4.5 * imp_u, seed=66)
     eye = v_add(_mix((-6.5, 2.5, -14.5), (-3.8, 2.2, -11.5), u), jit)
-    tgt = _mix((hpos[0], hpos[1] - 0.6, hpos[2]), (-2.2, 2.6, 4.8), 0.35 * _k(t, 2400, 1200))
+    tgt = _mix((hpos[0], hpos[1] - 0.4, hpos[2]), (_HULL_CRASH_AT[0], 2.2, _HULL_CRASH_AT[2]), 0.38 * _k(t, 2400, 1200))
 
     hyaw = (t * 0.44) % 360.0
     hpitch = -14.0 - 16.0 * u
@@ -953,13 +1459,18 @@ def crash_spin(surface, t):
     hmat = FX.heli_matrix(hyaw, hpitch, hroll)
     tail_root = v_add(hpos, m_apply(hmat, (0.0, 1.80, -1.35)))
 
-    # Place firelight at the severed tail engine bay (not under the belly) for dramatic edge-lit metal
+    # Firelight at severed tail turbine + strong moonlit rim illuminating fuselage and spruce canopy
     lights = [
-        {"pos": tail_root, "color": (255, 134, 50), "intensity": 1.45 + 1.8 * imp_u, "range": 14.0 + 14.0 * imp_u},
-        {"pos": (-10.0, 16.0, -14.0), "color": (98, 128, 194), "intensity": 0.42, "range": 55.0},
+        {"pos": tail_root, "color": (255, 142, 54), "intensity": 2.05 + 2.0 * imp_u, "range": 20.0 + 14.0 * imp_u},
+        {"pos": (hpos[0] - 2.5, hpos[1] - 1.5, hpos[2] - 3.5), "color": (146, 178, 242), "intensity": 0.95, "range": 22.0},
+        {"pos": (-10.0, 16.0, -14.0), "color": (124, 156, 222), "intensity": 0.72, "range": 62.0},
     ]
-    r = DS.crash_frame(eye, tgt, 46.0 - 4.0 * u, t=int(t), size=FILM, lights=lights, roll=jroll)
+    pools = [{"pos": (hpos[0], 0.4, hpos[2]), "range": 12.0 + 6.0 * imp_u,
+              "color": (255, 138, 52), "intensity": 1.2 + 1.8 * imp_u}]
+    r = DS.crash_frame(eye, tgt, 46.0 - 4.0 * u, t=int(t), size=FILM,
+                       lights=lights, pools=pools, roll=jroll, ambient=0.24)
     del _w.LAST[:]
+    _crash_snow(r, eye, t, n=32)
     if t < 2000:
         u_fly = _k(t, 0, 2000)
         upos = _mix((18.0, 26.0, 34.0), (-2.0, 33.0, 56.0), u_fly)
@@ -976,29 +1487,36 @@ def crash_spin(surface, t):
                          _f3d.emit_smoke(t, seed=70 + k, size_m=1.4 + 0.35 * k, heat=0.72 - 0.1 * k),
                          layer=2)
     _gunship(r, t, hpos, hyaw, hpitch, hroll, (t * 1.6) % 360.0, tail_on=False)
-    _f3d.emit_fire(r, tail_root, t, seed=4, size=1.35, heat=1.45,
+    _f3d.emit_fire(r, tail_root, t, seed=4, size=1.45, heat=1.55,
                    smoky=True, embers=True, bed=False, layer=2)
+    # Periodic turbine electrical/metal spark showers erupting off the severed tail boom
+    _spark_burst(r, tail_root, (t % 720.0) * 0.001, seed=60 + int(t // 720), n=12,
+                 col=(255, 206, 108), speed=5.2, dur=0.60)
     # Thick corkscrewing smoke & ember ribbon trailing along the descent arc
     for k in range(1, 9):
         pu = max(0.0, u - 0.038 * k)
-        tpos = _mix((18.0, 24.0, 18.0), (-2.2, 1.6, 4.8), pu ** 1.35)
+        tpos = _mix((16.5, 22.5, 18.5), (_HULL_CRASH_AT[0], 0.72, _HULL_CRASH_AT[2]), pu ** 1.35)
         r.add_sprite((tpos[0], tpos[1] + 1.2, tpos[2]),
                      _f3d.emit_smoke(t, seed=20 + k, size_m=1.6 + 0.36 * k, heat=0.82 - 0.08 * k),
                      layer=2)
         if k <= 4:
             r.add_sprite((tpos[0], tpos[1] + 1.0, tpos[2]),
-                         _fx.glow((255, 138, 48), 0.75 - 0.12 * k, int(t),
-                                  intensity=0.75 * (1.0 - 0.18 * k), max_px=22),
+                         _fx.glow((255, 138, 48), 0.85 - 0.12 * k, int(t),
+                                  intensity=0.95 * (1.0 - 0.16 * k), max_px=28),
                          layer=_fx.FX_LAYER)
-    # Impact fireball & spark spray across the treeline right before the smash-cut to crash_black
+    # Impact fireball & explosive spark shower across the treeline right before smash-cut to black
     if imp_u > 0.0:
-        ip = (-2.2, 2.4, 4.8)
-        r.add_sprite(ip, _fx.glow((255, 148, 52), 5.2 * imp_u, int(t), core=(255, 242, 206),
-                                  intensity=2.4 * imp_u, max_px=180),
+        ip = (_HULL_CRASH_AT[0], 1.8, _HULL_CRASH_AT[2])
+        r.add_sprite(ip, _fx.glow((255, 148, 52), 5.4 * imp_u, int(t), core=(255, 244, 212),
+                                  intensity=2.5 * imp_u, max_px=190),
                      layer=_fx.FX_LAYER)
-        _f3d.emit_fire(r, ip, t, seed=88, size=2.2 * imp_u, heat=1.6,
+        _f3d.emit_fire(r, ip, t, seed=88, size=2.3 * imp_u, heat=1.6,
                        smoky=True, embers=True, bed=False, layer=2)
-    _finish(surface, r, t, 6)
+        r.add_sprite((ip[0], 0.9, ip[2] - 1.2),
+                     _fx.haze((212, 224, 244), 3.6 * imp_u, int(t), seed=95, intensity=0.55 * imp_u), layer=2)
+        _spark_burst(r, ip, (t - 3120.0) * 0.001, seed=99, n=28,
+                     col=(255, 218, 120), speed=9.5, dur=0.55)
+    _finish(surface, r, t, 6, lut3d="winter_noir", bloom=0.38, bloom_knee=0.82)
 
 
 def crash_black(surface, t):
@@ -1024,13 +1542,23 @@ def crash_black(surface, t):
 
 
 def _crash_set(r, t):
-    _gunship(r, t, _HULL_CRASH_AT, 112.0, -12.0, 22.0, 0.0, burned=True, tail_on=False, main_on=False)
-    hmat = FX.heli_matrix(112.0, -12.0, 22.0)
-    _fire(r, v_add(_HULL_CRASH_AT, m_apply(hmat, (0.2, 1.45, -0.85))), t, 10, 1.05)
-    _fire(r, v_add(_HULL_CRASH_AT, m_apply(hmat, (0.5, 0.35, 1.15))), t, 17, 0.78)
+    _gunship(r, t, _HULL_CRASH_AT, 126.0, -10.0, 24.0, 0.0, burned=True, tail_on=False, main_on=False)
+    hmat = FX.heli_matrix(126.0, -10.0, 24.0)
+    # Engine deck fire + low ground fuel fire (kept clear of cabin doorway & Maru's head)
+    turb_p = v_add(_HULL_CRASH_AT, m_apply(hmat, (-0.10, 1.65, -0.95)))
+    spill_p = v_add(_HULL_CRASH_AT, m_apply(hmat, (0.85, 0.14, 1.75)))
+    _f3d.emit_fire(r, turb_p, t, seed=10, size=1.18, heat=1.25, smoky=True, embers=True, bed=False, layer=2)
+    _f3d.emit_fire(r, spill_p, t, seed=17, size=0.82, heat=1.05, smoky=True, embers=False, bed=True, layer=2)
     _f3d.emit_fire(r, _DEBRIS_FIRE_AT, t, seed=29, size=0.72, heat=1.1,
                    smoky=True, embers=True, bed=True, layer=2)
-    _crash_embers(r, t, n=18)
+    # Rising dark smoke column illuminated from below by the burning turbine
+    s = t * 0.001
+    for sk in range(4):
+        u_sk = (s * 0.25 + sk * 0.25) % 1.0
+        sp = (turb_p[0] + u_sk * 1.4, turb_p[1] + 0.7 + u_sk * 4.2, turb_p[2] - u_sk * 0.6)
+        r.add_sprite(sp, _f3d.emit_smoke(t, seed=410 + sk, size_m=1.1 + u_sk * 1.8, heat=0.65 * (1.0 - u_sk)),
+                     layer=2)
+    _crash_embers(r, t, n=22)
 
 
 def _interp_rot(m0, m1, u):
@@ -1058,67 +1586,71 @@ def _draw_sniper_world(r, pos, rot):
 
 
 def _crash_actors(r, t, maru_mouth=0.0, biri_mouth=0.0, handoff_u=0.0, has_rifle=True, nod=0.0,
-                  body_p=-32.0, head_p=2.0, head_y=-4.0, biri_look_maru=False, biri_brace=0.0):
+                  body_p=-26.0, head_p=4.0, head_y=-6.0, biri_look_maru=False, biri_brace=0.0):
     m_hum = _w.hum("maru")
     b_hum = _w.hum(BIRI, flags=("sniper_rifle",))
     b_weapon = getattr(b_hum, "_weapon", "sniper")
     fore_local = GRIPS.get(b_weapon, GRIPS["sniper"])["fore"]
-    m_yaw = 225.0
-    b_yaw = 45.0
+    m_yaw = 228.0
+    b_yaw = 40.0
 
-    # Maru slumped solidly back against the 0.72 m mossy log; right leg pinned flat under girder
+    # Maru slumped solidly against the frost-dusted spruce log; right leg pinned flat under girder
     lean_m = _k(handoff_u, 0.0, 0.20) * (1.0 - _k(handoff_u, 0.52, 0.42)) if (has_rifle and handoff_u < 1.0) else 0.0
-    m_base = dict(POSES["dead_back"], body_p=body_p, spine=14.0 + 10.0 * lean_m, head_p=head_p + nod,
-                  head_y=head_y, lhip_p=78.0, lkn=54.0, lank=18.0,
-                  rhip_p=54.0, rkn=18.0, rank=24.0)
+    m_base = dict(POSES["dead_back"], body_p=body_p, spine=16.0 + 9.0 * lean_m, head_p=head_p + nod,
+                  head_y=head_y, lhip_p=78.0, lkn=70.0, lank=16.0,
+                  rhip_p=48.0, rkn=12.0, rank=24.0)
     m_base = solve_arm_safe(m_hum, m_base, _MARU_CRASH_AT, m_yaw, "l",
-                            (_MARU_CRASH_AT[0] + 0.46, 0.10, _MARU_CRASH_AT[2] - 0.16),
+                            (_MARU_CRASH_AT[0] + 0.44, 0.12, _MARU_CRASH_AT[2] - 0.14),
                             poles=((0.7, -0.6, -0.3),) + POLES)
 
-    b_kneel_base = dict(POSES["kneel"], spine=14.0 + 4.0 * biri_brace, head_p=10.0)
+    # Low asymmetrical combat kneel (grounded weight forward, never a stiff 90/90 robot)
+    b_kneel_base = dict(POSES["kneel"], spine=20.0 + 4.0 * biri_brace, head_p=8.0,
+                        lhip_p=78.0, lkn=108.0, rhip_p=18.0, rkn=92.0)
     if biri_look_maru:
         m_head = m_hum.pose_world(m_base, _MARU_CRASH_AT, m_yaw, rifle_on=False)[1]["head"]
         hy_lk, hp_lk = solve_look((_BIRI_CRASH_AT[0] + 0.08, 1.24, _BIRI_CRASH_AT[2] + 0.08), m_head, b_yaw)
         b_kneel_base["head_y"] = hy_lk
         b_kneel_base["head_p"] = hp_lk
-    b_final = hold_cached(b_hum, b_kneel_base, b_weapon, "ready",
-                          key=("m8_biri_sniper", b_weapon, "ready"))
+    b_final = hold_cached(b_hum, b_kneel_base, b_weapon, "port",
+                          key=("m8_biri_sniper", b_weapon, "port"))
+    r.add_blob_shadow(_MARU_CRASH_AT, 0.72, 0.62, strength=0.45)
+    r.add_blob_shadow(_BIRI_CRASH_AT, 0.56, 0.56, strength=0.45)
 
     if not has_rifle:
         m_pose = dict(m_base, rsh_p=12.0, rsh_r=14.0, rel=32.0)
-        _w.actor(r, "maru", m_pose, _MARU_CRASH_AT, m_yaw, int(t), seed=71, amp=0.14,
+        director.performance(r, "maru", m_pose, _MARU_CRASH_AT, m_yaw, int(t), seed=71, amp=0.14,
                  expression="sad", mouth=maru_mouth)
         b_pose = dict(b_kneel_base, rsh_p=24.0, rel=48.0, lsh_p=24.0, lel=48.0)
-        _w.actor(r, BIRI, b_pose, _BIRI_CRASH_AT, b_yaw, int(t), seed=93, amp=0.10,
+        director.performance(r, BIRI, b_pose, _BIRI_CRASH_AT, b_yaw, int(t), seed=93, amp=0.10,
                  rifle_on=False, expression="worried", mouth=biri_mouth)
         return
 
     if handoff_u < 1.0:
-        # Maru holds the sniper rifle across chest/lap height and extends it outward toward Biribel;
-        # Biribel leans gently to take it cleanly with zero knee/boot or face-in-gun collision.
+        # Maru lifts the dark-walnut sniper rifle across his lap toward Biribel;
+        # Biribel shifts weight forward and locks both hands cleanly onto grip & fore-end.
         m_sh = shoulder_world(m_hum, m_base, _MARU_CRASH_AT, m_yaw, "r")
         offer = _k(handoff_u, 0.0, 0.35)
-        m_hold_tgt = (m_sh[0] - 0.26 - 0.08 * offer, max(0.46, m_sh[1] - 0.14 + 0.07 * offer),
-                      m_sh[2] - 0.24 - 0.08 * offer)
+        m_hold_tgt = (m_sh[0] - 0.26 - 0.10 * offer, max(0.50, m_sh[1] - 0.12 + 0.08 * offer),
+                      m_sh[2] - 0.26 - 0.10 * offer)
         m_reach = solve_arm_safe(m_hum, m_base, _MARU_CRASH_AT, m_yaw, "r", m_hold_tgt,
                                  poles=((0.4, -0.3, -0.8),) + POLES)
         m_rhand = m_hum.pose_world(m_reach, _MARU_CRASH_AT, m_yaw, rifle_on=False)[1]["rhand"]
         rel_m = _k(handoff_u, 0.48, 0.34)
         m_rest = dict(m_base, rsh_p=12.0, rsh_r=14.0, rel=32.0)
         m_pose = blend(m_reach, m_rest, rel_m)
-        _w.actor(r, "maru", m_pose, _MARU_CRASH_AT, m_yaw, int(t), seed=71, amp=0.0,
+        director.performance(r, "maru", m_pose, _MARU_CRASH_AT, m_yaw, int(t), seed=71, amp=0.0,
                  expression="sad", mouth=maru_mouth)
 
-        R_start = m_mul(rot_y(132.0), rot_x(-6.0))
-        m_grip_off = m_apply(R_start, (0.0, 0.02, fore_local[2] * 0.72))
+        R_start = m_mul(rot_y(124.0), rot_x(-10.0))
+        m_grip_off = m_apply(R_start, (0.0, 0.02, fore_local[2] * 0.62))
         O_start = (m_rhand[0] - m_grip_off[0], m_rhand[1] - m_grip_off[1], m_rhand[2] - m_grip_off[2])
         _pl, b_end_j, _rt = b_hum.pose_world(b_final, _BIRI_CRASH_AT, b_yaw, rifle_on=True)
         O_end, R_end = b_end_j["rhand"], b_end_j["rifle_m"]
 
-        grab_u = _k(handoff_u, 0.10, 0.34)
-        pull_u = _k(handoff_u, 0.48, 0.50)
-        lean_b = _k(handoff_u, 0.05, 0.32) * (1.0 - _k(handoff_u, 0.48, 0.48))
-        b_pos = _mix(_BIRI_CRASH_AT, (_BIRI_CRASH_AT[0] + 0.18, 0.0, _BIRI_CRASH_AT[2] + 0.18), lean_b)
+        grab_u = _k(handoff_u, 0.08, 0.34)
+        pull_u = _k(handoff_u, 0.46, 0.52)
+        lean_b = _k(handoff_u, 0.04, 0.34) * (1.0 - _k(handoff_u, 0.46, 0.50))
+        b_pos = _mix(_BIRI_CRASH_AT, (_BIRI_CRASH_AT[0] + 0.24, 0.0, _BIRI_CRASH_AT[2] + 0.22), lean_b)
 
         O_cur = _mix(O_start, O_end, pull_u)
         R_cur = _interp_rot(R_start, R_end, pull_u)
@@ -1126,8 +1658,8 @@ def _crash_actors(r, t, maru_mouth=0.0, biri_mouth=0.0, handoff_u=0.0, has_rifle
         l_off = m_apply(R_cur, l_local)
         l_tgt = (O_cur[0] + l_off[0], O_cur[1] + l_off[1], O_cur[2] + l_off[2])
 
-        b_wait = dict(POSES["kneel"], spine=12.0 + 14.0 * lean_b, head_p=14.0, head_y=-4.0,
-                      rsh_p=24.0, rel=48.0, lsh_p=24.0, lel=48.0)
+        b_wait = dict(b_kneel_base, spine=18.0 + 14.0 * lean_b, head_p=12.0, head_y=-4.0,
+                      rsh_p=28.0, rel=58.0, lsh_p=28.0, lel=58.0)
         b_hold = solve_arm_safe(b_hum, b_wait, b_pos, b_yaw, "r", O_cur,
                                 poles=((0.6, -0.8, -0.4),) + POLES)
         b_hold = solve_arm_safe(b_hum, b_hold, b_pos, b_yaw, "l", l_tgt,
@@ -1137,80 +1669,97 @@ def _crash_actors(r, t, maru_mouth=0.0, biri_mouth=0.0, handoff_u=0.0, has_rifle
             b_pose = blend(b_pose, b_final, pull_u * pull_u)
 
         b_cur_j = b_hum.pose_world(b_pose, b_pos, b_yaw, rifle_on=False)[1]
-        O_draw = _mix(O_cur, b_cur_j["rhand"], _k(pull_u, 0.0, 0.35))
-        _w.actor(r, BIRI, b_pose, b_pos, b_yaw, int(t), seed=93, amp=0.0,
+        O_draw = _mix(O_cur, b_cur_j["rhand"], _k(grab_u, 0.65, 0.35))
+        director.performance(r, BIRI, b_pose, b_pos, b_yaw, int(t), seed=93, amp=0.0,
                  rifle_on=False, expression="worried", mouth=biri_mouth)
         _draw_sniper_world(r, O_draw, R_cur)
     else:
         m_pose = dict(m_base, rsh_p=12.0, rsh_r=14.0, rel=32.0)
-        _w.actor(r, "maru", m_pose, _MARU_CRASH_AT, m_yaw, int(t), seed=71, amp=0.14,
+        director.performance(r, "maru", m_pose, _MARU_CRASH_AT, m_yaw, int(t), seed=71, amp=0.14,
                  expression="sad", mouth=maru_mouth)
-        _w.actor(r, BIRI, b_final, _BIRI_CRASH_AT, b_yaw, int(t), seed=93, amp=0.06,
-                 rifle_on=True, flags=("sniper_rifle",), expression="angry", mouth=biri_mouth)
+        _pl, b_end_j, _rt = b_hum.pose_world(b_final, _BIRI_CRASH_AT, b_yaw, rifle_on=True)
+        director.performance(r, BIRI, b_final, _BIRI_CRASH_AT, b_yaw, int(t), seed=93, amp=0.06,
+                 rifle_on=False, expression="angry", mouth=biri_mouth)
+        _draw_sniper_world(r, b_end_j["rhand"], b_end_j["rifle_m"])
     return m_pose
 
 
 def crash_fire(surface, t):
-    """3/4 two-shot in the firelit clearing: Maru pinned under a heavy sheared girder passes
-    the sniper rifle to Biribel while the burning gunship glows behind them."""
+    """Cinematic 3/4 diagonal two-shot in the snowy firelit clearing: Maru pinned under
+    the sheared girder passes the rifle to Biribel with the burning wreck framed between them."""
     u = _k(t, 0, 4600)
-    jit, jroll = _handheld(t, amp=0.014, roll_amp=0.25, seed=72)
-    eye = v_add(_mix((2.85, 1.32, -4.15), (2.45, 1.26, -3.75), u), jit)
-    tgt = _mix((-0.42, 0.72, 0.15), (-0.36, 0.74, 0.18), u)
-    r = DS.crash_frame(eye, tgt, 46.0 - 2.0 * u, t=int(t), size=FILM,
-                       lights=_fire_lights(t), pools=_fire_pools(t), roll=jroll)
+    jit, jroll = _handheld(t, amp=0.012, roll_amp=0.22, seed=72)
+    eye = v_add(_mix((2.43, 1.44, -4.19), (1.96, 1.36, -3.62), u), jit)
+    tgt = _mix((-0.08, 0.85, -0.18), (-0.04, 0.87, -0.14), u)
+    face_fill = {"pos": (0.35, 1.48, -1.65), "color": (255, 172, 98), "intensity": 0.62, "range": 6.0}
+    r = DS.crash_frame(eye, tgt, 42.0 - 3.0 * u, t=int(t), size=FILM,
+                       lights=_fire_lights(t, close_key=face_fill), pools=_crash_pools(t),
+                       roll=jroll, ambient=0.24, dof=0.18, dof_focus=4.2)
     del _w.LAST[:]
+    _crash_snow(r, eye, t, n=26)
     _crash_set(r, t)
     _crash_actors(r, t, maru_mouth=_talk(t, 250, 4000), handoff_u=_k(t, 1200, 3200), has_rifle=True)
-    _finish(surface, r, t, 7)
+    _finish(surface, r, t, 7, lut3d="winter_noir", bloom=0.38, bloom_knee=0.82)
 
 
 def crash_promise(surface, t):
-    """3/4 front medium close-up on Biribel kneeling with the rifle: 'I'll come back for you.'
-    Split warm/cool noir lighting with burning tail wreckage and embers behind him."""
+    """Intimate front-3/4 close-up on Biribel cradling the sniper rifle: 'I'll come back for you.'
+    Angled so the moonlit snowy spruces & burning wreck frame him cleanly off-shoulder."""
     u = _k(t, 0, 3000)
-    jit, jroll = _handheld(t, amp=0.010, roll_amp=0.20, seed=73)
-    eye = v_add(_mix((1.30, 1.28, -0.68), (1.08, 1.26, -0.74), u), jit)
-    tgt = _mix((-0.62, 1.14, -1.04), (-0.62, 1.15, -1.04), u)
-    r = DS.crash_frame(eye, tgt, 38.0 - 2.0 * u, t=int(t), size=FILM,
-                       lights=_fire_lights(t), pools=_fire_pools(t), roll=jroll)
+    jit, jroll = _handheld(t, amp=0.009, roll_amp=0.18, seed=73)
+    eye = v_add(_mix((1.73, 1.37, -3.19), (1.48, 1.30, -2.79), u), jit)
+    tgt = _mix((-0.54, 1.08, -0.92), (-0.54, 1.10, -0.92), u)
+    biri_key = {"pos": (-1.35, 1.48, -0.25), "color": (255, 168, 92), "intensity": 0.72, "range": 5.2}
+    r = DS.crash_frame(eye, tgt, 35.0 - 2.0 * u, t=int(t), size=FILM,
+                       lights=_fire_lights(t, close_key=biri_key), pools=_crash_pools(t),
+                       roll=jroll, ambient=0.23, dof=0.24, dof_focus=3.1)
     del _w.LAST[:]
+    _crash_snow(r, eye, t, n=22)
     _crash_set(r, t)
     _crash_actors(r, t, biri_mouth=_talk(t, 200, 2200), handoff_u=1.0, has_rifle=True,
                   biri_look_maru=True, biri_brace=_k(t, 400, 1800))
-    _finish(surface, r, t, 14)
+    _finish(surface, r, t, 14, lut3d="winter_noir", bloom=0.36, bloom_knee=0.82)
 
 
 def crash_better(surface, t):
-    """Front 3/4 close-up on Maru's firelit face: 'You'd better.' — then a clean upward
-    crane above the clearing toward the dark Carpathian pine ridge."""
+    """Front 3/4 medium close-up on Maru's firelit face: 'You'd better.' — then a clean upward
+    crane onto the moonlit Carpathian ridge treeline with distant evacuation floodlight glow."""
     u = _k(t, 0, 2600)
-    lift_u = _k(t, 1850, 750)
+    lift_u = _k(t, 1750, 850)
     m = _MARU_CRASH_AT
     nod = 6.0 * math.sin(_k(t, 600, 900) * math.pi)
     m_hum = _w.hum("maru")
-    m_pose = dict(POSES["dead_back"], body_p=-32.0, spine=14.0, head_p=2.0 + nod,
-                  head_y=-4.0, lhip_p=78.0, lkn=54.0, lank=18.0,
-                  rhip_p=54.0, rkn=18.0, rank=24.0)
-    head_j = m_hum.pose_world(m_pose, m, 225.0, rifle_on=False)[1]["head"]
-    # Camera strictly in front of Maru's SW (225 deg) face vector, clear of Biribel behind it
-    tgt_maru = (head_j[0] - 0.04, head_j[1] - 0.06, head_j[2])
-    eye_maru = _mix((0.18, 1.06, -1.16), (0.22, 1.04, -1.02), u)
-    eye_ridge = (0.35, 2.15, -1.35)
-    tgt_ridge = (-1.20, 5.20, 9.50)
-    jit, jroll = _handheld(t, amp=0.010, roll_amp=0.18, seed=74)
+    m_pose = dict(POSES["dead_back"], body_p=-26.0, spine=16.0, head_p=4.0 + nod,
+                  head_y=-6.0, lhip_p=78.0, lkn=70.0, lank=16.0,
+                  rhip_p=48.0, rkn=12.0, rank=24.0)
+    head_j = m_hum.pose_world(m_pose, m, 228.0, rifle_on=False)[1]["head"]
+    tgt_maru = (head_j[0] - 0.04, head_j[1] - 0.02, head_j[2])
+    eye_maru = _mix((-0.28, 1.10, -1.32), (-0.16, 1.06, -1.14), u)
+    eye_ridge = (0.20, 3.25, -2.40)
+    tgt_ridge = (-0.80, 6.20, 16.00)
+    jit, jroll = _handheld(t, amp=0.009, roll_amp=0.16, seed=74)
     eye = v_add(_mix(eye_maru, eye_ridge, lift_u), jit)
     tgt = _mix(tgt_maru, tgt_ridge, lift_u)
-    fov = 36.0 - 2.0 * u + 10.0 * lift_u
-    face_key = {"pos": (head_j[0] - 1.1, head_j[1] + 0.25, head_j[2] - 0.8),
-                "color": (236, 178, 124), "intensity": 0.42, "range": 4.5}
+    fov = 34.0 - 2.0 * u + 12.0 * lift_u
+    face_key = {"pos": (head_j[0] - 1.05, head_j[1] + 0.30, head_j[2] - 0.65),
+                "color": (255, 174, 102), "intensity": 0.78, "range": 5.6}
     r = DS.crash_frame(eye, tgt, fov, t=int(t), size=FILM,
-                       lights=_fire_lights(t, close_key=face_key), pools=_fire_pools(t), roll=jroll)
+                       lights=_fire_lights(t, close_key=face_key), pools=_crash_pools(t),
+                       roll=jroll, ambient=0.22 + 0.04 * lift_u,
+                       dof=0.26 * (1.0 - lift_u), dof_focus=1.65)
     del _w.LAST[:]
+    _crash_snow(r, eye, t, n=24)
     _crash_set(r, t)
+    # Distant warm ridge-evacuation floodlight haze beyond the northern spruces (foreshadows ridge3d)
+    if lift_u > 0.05:
+        for idx, gx in enumerate((-3.2, 2.6)):
+            r.add_sprite((gx, 5.4, 24.0),
+                         _fx.haze((255, 186, 112), 4.2, int(t), seed=910 + idx,
+                                  intensity=0.28 * lift_u),
+                         layer=_fx.FX_LAYER)
     _crash_actors(r, t, maru_mouth=_talk(t, 200, 1800), handoff_u=1.0, has_rifle=True,
-                  nod=nod, body_p=-32.0, head_p=2.0, head_y=-4.0)
-    _finish(surface, r, t, 15)
+                  nod=nod, body_p=-26.0, head_p=4.0, head_y=-6.0)
+    _finish(surface, r, t, 15, lut3d="winter_noir", bloom=0.38, bloom_knee=0.82)
 
 
 # --- Duty epilogue: Capital Square inauguration --------------------------------
@@ -1225,40 +1774,50 @@ BODI_AT = (CH[0] - 1.85, 0.08, CROWD_Z - 2.6)
 ALEX_AT = (CH[0] - 0.75, 0.08, CROWD_Z - 2.7)
 
 
-def _sq_grade(r):
-    """Dawn with a low raking key and late haze: the square keeps its contrast
-    and the ministries behind it still read through the fog."""
-    r.light = Light(direction=(0.80, 0.34, -0.42), ambient=0.34, diffuse=0.78,
-                    sky=0.14, tint=(1.0, 0.87, 0.74))
-    r.fog, r.fog_start, r.fog_end = (184, 176, 184), 55.0, 220.0
+def _sq_grade(r, tgt):
+    """Balanced golden-hour raking dawn light + real cast sun shadows across Capital Square."""
+    r.light = Light(direction=(0.82, 0.30, -0.44), ambient=0.22, diffuse=0.54,
+                    sky=0.11, tint=(1.0, 0.88, 0.76))
+    r.fog, r.fog_start, r.fog_end = (176, 166, 174), 60.0, 240.0
+    ld = r.light.dir
+    r.set_sun_shadow((-ld[0], -ld[1], -ld[2]), (tgt[0], 0.0, tgt[2]), 36.0,
+                     k=0.56, col=(0.18, 0.16, 0.24), depth_span=72.0)
+    r.sun_volumetrics = 0.24
+    r.ground_bounce = (0.44, 0.38, 0.32)
 
 
-def _inaug(eye, tgt, fov, t):
+def _inaug(eye, tgt, fov, t, roll=0.0):
     r = CS.frame(eye, tgt, fov, t=int(t), size=FILM, look="dawn", lights=DS.courthouse_lights())
-    _sq_grade(r)
+    if roll:
+        r.set_camera(eye, tgt, fov, roll)
+    _sq_grade(r, tgt)
     del _w.LAST[:]
     CS.put(r, "m8d_courthouse_sq", DS.courthouse_square, (0.0, 0.0, 0.0))
     # Ceremonial honor guard flanking the top terrace
     g_pose = dict(POSES["stand"], lsh_p=12, lel=22, rsh_p=12, rel=22)
     for gx, gyaw in ((-5.4, 180.0), (5.4, 180.0), (-8.6, 170.0), (8.6, 190.0)):
-        _w.actor(r, ("guard", "officer"), g_pose, (CH[0] + gx, TOP, CH[2] - 0.9),
+        director.performance(r, ("guard", "officer"), g_pose, (CH[0] + gx, TOP, CH[2] - 0.9),
                  gyaw, int(t), seed=int(abs(gx) * 10), amp=0.05, rifle_on=True, flags=("os12",))
     return r
 
 
-def _crowd(r, t, mains=True):
+def _crowd(r, t, mains=True, reaction=0):
     DC.draw_crowd(r, t, CH, VAS_AT, CROWD_Z)
     if not mains:
         return
-    _w.actor(r, BIRI, dict(POSES["stand"], spine=2), BIRI_AT, 34.0, int(t), seed=93, amp=0.12)
+    look = dict(POSES["stand"], spine=2+3*reaction, head_p=11*reaction, head_y=-17*reaction)
+    director.performance(r, BIRI, look, BIRI_AT, 34.0, int(t), seed=93, amp=0.12,
+                         expression="sad" if reaction > 0.4 else "stern")
     DC.draw_maru_with_crutches(r, t, MARU_AT, 20.0)
-    _w.actor(r, "bodi", dict(POSES["stand"]), BODI_AT, 26.0, int(t), seed=61, amp=0.15)
-    _w.actor(r, "alex", dict(POSES["stand"]), ALEX_AT, 340.0, int(t), seed=62, amp=0.15)
+    director.performance(r, "bodi", dict(POSES["stand"]), BODI_AT, 26.0, int(t), seed=61, amp=0.15)
+    director.performance(r, "alex", dict(POSES["stand"]), ALEX_AT, 340.0, int(t), seed=62, amp=0.15)
 
 
 def _vasile(r, t, mouth=0.0, **pose):
-    _w.actor(r, "vasile", dict(POSES["stand"], **pose), VAS_AT, 180.0, int(t), seed=33,
-             amp=0.1, mouth=mouth)
+    pose.setdefault("head_y", 12*math.sin(0.0012*t))
+    pose.setdefault("spine", -2.0 + 2.5*_k(t, 320, 1800))
+    director.performance(r, "vasile", dict(POSES["stand"], **pose), VAS_AT, 180.0, int(t), seed=33,
+             amp=0.1, mouth=mouth, expression="stern")
 
 
 def _crt_power_on(surface, t):
@@ -1296,74 +1855,155 @@ def _crt_power_on(surface, t):
             pygame.draw.line(band, (sc, min(255, sc + 8), min(255, sc + 12)), (0, sy), (WIDTH, sy), 1)
 
 
+def _press_flashes(r, t, times, base_z):
+    """Subtle prestige-cinema press-pit camera flash strobes popping along the Capital Square barrier."""
+    for i, ft in enumerate(times):
+        age = t - ft
+        if 0.0 <= age < 130.0:
+            fk = (1.0 - age / 130.0) ** 2.0
+            fx = CH[0] + (-6.5 + (i % 5) * 3.2)
+            r.add_sprite((fx, 1.55, base_z),
+                         _fx.glow((238, 246, 255), 0.95, int(t), core=(255, 255, 255),
+                                  intensity=1.75 * fk, max_px=42),
+                         layer=_fx.FX_LAYER)
+
+
+def _ceremonial_flyover(r, t, u_fly, alt=23.5):
+    """Ceremonial twin-helicopter dawn flyover gliding above the Palace of Justice."""
+    for idx, (dx, dy, dz) in enumerate(((0.0, 0.0, 0.0), (-9.5, 1.4, 7.5))):
+        hx = CH[0] - 58.0 + 116.0 * u_fly + dx
+        hy = alt + dy
+        hz = CH[2] + 18.0 + dz
+        CS.put_helicopter(r, (hx, hy, hz), 90.0, -3.5, 4.0,
+                          (t * 1.45 + idx * 90.0) % 360.0, (t * 2.2) % 360.0)
+
+
 def inauguration(surface, t):
-    """State TV: the Capital Square courthouse steps at dawn, the oath."""
-    u = _k(t, 0, 6000)
-    eye = _mix((CH[0] + 15.0, 5.2, CH[2] - 34.0), (CH[0] + 11.0, 4.6, CH[2] - 28.0), u)
-    tgt = _mix((CH[0], 5.8, CH[2] + 2.0), (CH[0], 6.0, CH[2] + 1.0), u)
-    r = _inaug(eye, tgt, 55.0 - 3.0 * u, t)
-    _vasile(r, t)
-    _crowd(r, t)
-    _finish(surface, r, t, 8)
+    """2-cut State TV inauguration broadcast:
+    0..2900ms: Grand dawn crane across Capital Square with ceremonial twin-helicopter flyover & press flashes;
+    2900..5400ms: Hard cut to dramatic press-pit diagonal looking up the marble steps to Vasile taking the oath."""
+    u_fly = max(0.0, min(1.0, t / 5400.0))
+    if t < 2900:
+        u = _k(t, 0, 2900)
+        eye = _mix((CH[0] + 16.5, 5.2, CH[2] - 36.0), (CH[0] + 11.2, 4.5, CH[2] - 28.0), u)
+        tgt = _mix((CH[0], 6.2, CH[2] + 2.0), (CH[0], 5.6, CH[2] + 1.0), u)
+        r = _inaug(eye, tgt, 53.0 - 3.0 * u, t)
+        _ceremonial_flyover(r, t, u_fly)
+        _vasile(r, t)
+        _crowd(r, t)
+        _press_flashes(r, t, (720.0, 1280.0, 1950.0, 2480.0), CROWD_Z + 1.4)
+        _finish(surface, r, t, 8, lut3d="amber_dawn", bloom=0.26, bloom_knee=0.94)
+    else:
+        u = _k(t, 2900, 2500)
+        jit, jroll = _handheld(t, amp=0.008, roll_amp=0.14, seed=81)
+        eye = v_add(_mix((CH[0] - 8.2, 2.35, CH[2] - 13.5), (CH[0] - 6.2, 2.60, CH[2] - 10.8), u), jit)
+        tgt = (VAS_AT[0], 3.15, VAS_AT[2])
+        r = _inaug(eye, tgt, 42.0 - 3.0 * u, t, roll=jroll)
+        _ceremonial_flyover(r, t, u_fly)
+        _vasile(r, t, rsh_p=42.0, rel=58.0)
+        _crowd(r, t)
+        _press_flashes(r, t, (3200.0, 3850.0, 4420.0, 4950.0), CROWD_Z + 1.8)
+        _finish(surface, r, t, 81, lut3d="amber_dawn", bloom=0.26, bloom_knee=0.94)
     _crt_power_on(surface, t)
     from cutscenes.m8films import _tv
     _tv(surface, t, "INTERIM PRESIDENT VASILE TAKES THE OATH")
 
 
 def vasile_speech(surface, t):
-    """Medium close on Vasile at the podium beneath the columns and crest."""
+    """Medium close on Vasile at the podium beneath the columns and crest with live press flashes."""
     u = _k(t, 0, 5000)
-    eye = _mix((CH[0] + 1.7, 2.62, CH[2] - 6.9), (CH[0] + 1.2, 2.58, CH[2] - 6.1), u)
-    r = _inaug(eye, (VAS_AT[0], 2.86, VAS_AT[2]), 40.0, t)
-    _vasile(r, t, mouth=_talk(t, 300, 3600))
+    jit, jroll = _handheld(t, amp=0.008, roll_amp=0.14, seed=9)
+    eye = v_add(_mix((CH[0] + 2.0, 2.66, CH[2] - 7.1), (CH[0] + 1.4, 2.62, CH[2] - 6.2), u), jit)
+    r = _inaug(eye, (VAS_AT[0], 2.94, VAS_AT[2]), 38.0, t, roll=jroll)
+    gest = _k(t, 1200, 900) * (1.0 - _k(t, 3200, 900))
+    _vasile(r, t, mouth=_talk(t, 300, 3600), rsh_p=24.0 * gest, rel=48.0 * gest)
     _crowd(r, t)
-    _finish(surface, r, t, 9)
+    _press_flashes(r, t, (650.0, 1780.0, 2940.0, 4120.0), CROWD_Z + 1.6)
+    _finish(surface, r, t, 9, lut3d="amber_dawn", bloom=0.24, bloom_knee=0.96)
 
 
 def crowd(surface, t):
     """In the Capital Square crowd: Biribel, Maru on crutches beside him, Bodi and Alex behind."""
-    u = _k(t, 0, 5600)
-    eye = _mix((CH[0] + 2.6, 1.60, CROWD_Z + 2.3), (CH[0] + 2.0, 1.55, CROWD_Z + 1.8), u)
-    r = _inaug(eye, (CH[0] - 1.0, 1.15, CROWD_Z - 1.5), 46.0, t)
+    u = _k(t, 0, 5000)
+    jit, jroll = _handheld(t, amp=0.008, roll_amp=0.15, seed=10)
+    eye = v_add(_mix((CH[0] + 2.8, 1.58, CROWD_Z + 2.9), (CH[0] + 2.2, 1.54, CROWD_Z + 2.4), u), jit)
+    r = _inaug(eye, (CH[0] - 1.05, 1.24, CROWD_Z - 1.5), 39.0, t, roll=jroll)
     _vasile(r, t)
     _crowd(r, t)
-    _finish(surface, r, t, 10)
+    _finish(surface, r, t, 10, lut3d="amber_dawn", bloom=0.20, bloom_knee=0.98)
 
 
 def eyes(surface, t):
-    """Vasile finds Biribel in the plaza crowd below. A tiny nod."""
+    """Vasile finds Biribel in the plaza crowd below: full headroom, clear of mic stalks, tiny nod."""
     u = _k(t, 0, 4200)
     nod = 8.0 * _k(t, 2200, 500) * (1.0 - _k(t, 2900, 500))
-    eye = _mix((VAS_AT[0] - 1.05, VAS_AT[1] + 1.62, VAS_AT[2] - 2.75),
-               (VAS_AT[0] - 0.95, VAS_AT[1] + 1.60, VAS_AT[2] - 2.55), u)
-    r = _inaug(eye, (VAS_AT[0], VAS_AT[1] + 1.52, VAS_AT[2]), 34.0, t)
+    jit, jroll = _handheld(t, amp=0.006, roll_amp=0.12, seed=11)
+    eye = v_add(_mix((VAS_AT[0] - 1.38, VAS_AT[1] + 1.72, VAS_AT[2] - 3.45),
+                     (VAS_AT[0] - 1.18, VAS_AT[1] + 1.68, VAS_AT[2] - 3.10), u), jit)
+    r = _inaug(eye, (VAS_AT[0], VAS_AT[1] + 1.58, VAS_AT[2]), 34.0, t, roll=jroll)
     look = R._wrap(R._yaw(BIRI_AT[0] - VAS_AT[0], BIRI_AT[2] - VAS_AT[2]) - 180.0)
     _vasile(r, t, head_y=look * 0.6, head_p=nod)
     _crowd(r, t)
-    _finish(surface, r, t, 11)
+    _finish(surface, r, t, 11, lut3d="amber_dawn", bloom=0.20, bloom_knee=0.98)
 
 
 def biribel_vo(surface, t):
     """Biribel in the square, face on from the front, the crowd massed behind him."""
-    u = _k(t, 0, 6000)
-    eye = _mix((BIRI_AT[0] + 1.1, 1.62, BIRI_AT[2] + 3.4),
-               (BIRI_AT[0] + 0.85, 1.58, BIRI_AT[2] + 3.1), u)
-    r = _inaug(eye, (BIRI_AT[0], 1.50, BIRI_AT[2]), 40.0, t)
+    u = _k(t, 0, 5400)
+    jit, jroll = _handheld(t, amp=0.007, roll_amp=0.14, seed=12)
+    eye = v_add(_mix((BIRI_AT[0] + 1.38, 1.62, BIRI_AT[2] + 3.85),
+                     (BIRI_AT[0] + 1.05, 1.58, BIRI_AT[2] + 3.40), u), jit)
+    r = _inaug(eye, (BIRI_AT[0], 1.67, BIRI_AT[2]), 36.0, t, roll=jroll)
     _vasile(r, t)
-    _crowd(r, t)
-    _finish(surface, r, t, 12)
+    _crowd(r, t, reaction=_k(t, 1810, 1950))
+    _finish(surface, r, t, 12, lut3d="amber_dawn", bloom=0.20, bloom_knee=0.98)
+
+
+def _duty_title_sky(r, t):
+    """Deep slate-indigo twilight zenith fading into glowing amber at the Palace roofline."""
+    spec = {
+        "top": (8, 22, 68),
+        "bot": (220, 144, 86),
+        "sodium": (154, 88, 46),
+        "mist": (60, 72, 108),
+        "clouds": 6,
+        "stars": 0,
+        "star_cut": 1.0,
+        "seed": 891,
+        "t": float(t),
+    }
+    if getattr(r, "backend", "") == "gl" and r.surface is not None:
+        r.set_sky(spec)
+        return
+    from cutscenes import m5fx3d as _sky5
+    _sky5.night_sky(r, r.surface, t, spec["top"], spec["bot"], stars=0, moon=False,
+                    clouds=4, sodium=spec["sodium"], mist=spec["mist"], seed=891, gpu=False)
 
 
 def title_card(surface, t):
-    """Wide dawn crane over Capital Square; the title sits cleanly in the sky above the pediment."""
-    from core.config import font_title
-    u = _k(t, 0, 6000)
-    eye = (CH[0] + 12.0, 6.5 + 3.0 * u, CH[2] - 44.0)
-    r = _inaug(eye, (CH[0], 8.2 + 1.2 * u, CH[2] + 2.0), 50.0, t)
+    """Grand elevated Capital Square crane pullback rising over the central boulevard
+    so the crowd, Vasile, the full Palace of Justice and twin helicopters frame cleanly
+    in the lower two-thirds beneath wide twilight-indigo sky carrying CALL OF ACARISTAN."""
+    from cutscenes.m8films import _draw_end_title
+    # Reach the panoramic capital view smoothly by ~5.8s and ease gently to a regal hold
+    u = _k(t, 0, 6200) * 0.90 + _k(t, 0, 7500) * 0.10
+    # Opens low over the plaza showing the crowd + steps + Vasile, then cranes high & back
+    # over the central boulevard above the south ministry roofs with the crowd still visible!
+    eye = _mix((CH[0] + 4.0, 3.8, CH[2] - 28.0), (CH[0], 17.2, CH[2] - 60.0), u)
+    tgt = _mix((CH[0], 4.6, CH[2] - 1.0), (CH[0], 14.1, CH[2] + 4.0), u)
+    r = _inaug(eye, tgt, 56.0 + 7.5 * u, t)
+    _duty_title_sky(r, t)
+    r.fog, r.fog_start, r.fog_end = (104, 96, 118), 75.0, 285.0
+    # Ceremonial flyover crosses low over the golden eastern hills & palace flanks (never behind title!)
+    u_fly = max(0.0, min(1.0, (t - 2600.0) / 5600.0))
+    if t >= 2200.0:
+        for idx, (dx, dy, dz) in enumerate(((0.0, 0.0, 0.0), (-11.0, 1.0, 9.0))):
+            hx = CH[0] - 58.0 + 126.0 * u_fly + dx
+            hy = 16.4 + dy
+            hz = CH[2] + 38.0 + dz
+            CS.put_helicopter(r, (hx, hy, hz), 90.0, -3.5, 4.0,
+                              (t * 1.45 + idx * 90.0) % 360.0, (t * 2.2) % 360.0)
     _vasile(r, t)
     _crowd(r, t, mains=True)
-    _finish(surface, r, t, 13)
-    a = _k(t, 500, 1800)
-    img = font_title.render("CALL OF ACARISTAN", True, (232, 226, 210))
-    img.set_alpha(int(255 * a))
-    surface.blit(img, ((WIDTH - img.get_width()) // 2, _w.SAFE_TOP + int(_w.FILM_H * 0.14)))
+    _finish(surface, r, t, 13, lut3d="amber_dawn", bloom=0.24, bloom_knee=0.92)
+    _draw_end_title(surface, _k(t, 1700, 1900), subtitle="HEAD OF STATE", cy_frac=0.17)

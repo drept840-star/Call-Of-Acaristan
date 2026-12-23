@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """AE IMPORT K93D - the first authored 3D weapon asset (assets/3D/K93D.glb).
 
-    python tools/ae_import_k93d.py [--cell 0.008] [--scale 0.34]
+    python tools/ae_import_k93d.py [--cell 0.0005] [--scale 1.28]
 
 Unlike tools/ae_import_mesh.py this importer understands a multi-node GLB:
-node matrices/TRS are applied, embedded base-colour textures are sampled per
-triangle (the engine is flat-shaded), and the merged gun is vertex-clustered
-into the ae.mesh/1 vertex/triangle budget the renderers can afford.
+node matrices/TRS are applied, embedded base-colour textures (when present) or
+PBR material factors are converted to house tones, and the merged gun is
+vertex-clustered into the ae.mesh/1 budget the renderers can afford.
 
 Output: src/game/content/meshes/k93d.mesh.json
-    verts/faces  ae.mesh/1 (faces may carry an optional emissive flag)
-    meta         muzzle/sight points and the magazine face group, in gun
-                 space (+z muzzle, +y up, origin at the trigger).
+    verts/faces  ae.mesh/1
+    meta         muzzle/sight/grip/fore/guard/butt/port/magwell points and the
+                 magazine face group, in gun space (+z muzzle, +y up, +x right,
+                 origin at the trigger).
 """
 import argparse
 import io
@@ -23,8 +24,27 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "assets", "3D", "K93D.glb")
 OUT = os.path.join(ROOT, "src", "game", "content", "meshes", "k93d.mesh.json")
 
-# Material id -> (house tint, texture detail contrast). Tints are lifted for
-# the night scene: the real factors are near black and die under the fill.
+# Material name -> (house sRGB tone, texture detail contrast, per-face grain).
+# Tints stay faithful to the authored GLB PBR factors while keeping dark rubber
+# and gunmetal readable in night scenes and light alloy below HDR bloom clip.
+MATERIAL_STYLES = {
+    "Mat_UpperReceiver":  ((204, 212, 224), 0.50, 0.05),
+    "Mat_DarkRecess":     ((14, 16, 20),    0.30, 0.03),
+    "Mat_SteelBolt":      ((196, 206, 220), 0.50, 0.05),
+    "Mat_TacticalMetal":  ((64, 74, 88),    0.55, 0.06),
+    "Mat_Accent":         ((22, 168, 236),  0.30, 0.04),
+    "Mat_GripRubber":     ((38, 44, 54),    0.60, 0.08),
+    "Mat_GunmetalBarrel": ((46, 54, 66),    0.55, 0.06),
+    "Mat_LowerPolymer":   ((86, 98, 114),   0.65, 0.07),
+    "Mat_OpticHousing":   ((194, 204, 216), 0.50, 0.05),
+}
+SKIP_MATERIALS = frozenset({
+    "Holographic_Reticle_Lens",
+    "Mat_OpticLens",
+    "Mat_OpticReticle",
+})
+
+# Legacy index-keyed table (kept for compatibility if an older textured GLB is imported).
 MATERIALS = {
     0: ((104, 110, 124), 0.60),   # Upper_Anodized_Alloy (brushed metal)
     1: ((48, 52, 62), 0.50),      # Nitride_Barrel_Steel
@@ -113,6 +133,14 @@ def _textures(g, binbuf):
     return out
 
 
+_FOCUS_NAMES = frozenset({
+    "Optic_Reflex_Glass", "Curved_Trigger",
+    "Trigger", "Holo_OpticalLens", "Comp_Bore",
+    "PistolGrip_Core", "StubbyForegrip", "Stock_RubberPad",
+    "EjectionPort_Recess", "Handguard_Shroud", "Magazine_Body",
+})
+
+
 def _scan(g, binbuf):
     """World-space triangles: (points, material, group, uv_rgb_hint)."""
     verts, tris = [], []
@@ -130,14 +158,27 @@ def _scan(g, binbuf):
                 base = len(verts)
                 pos = _acc(g, binbuf, pr["attributes"]["POSITION"])
                 world = [_xf(m, p) for p in pos]
+                if name == "Holo_InnerBezel" and world:
+                    # Inset the inner dark bezel slightly away from the outer
+                    # Holo_ArmoredHood inner wall (coplanar in the source GLB,
+                    # which causes OpenGL Z-fighting moire at oblique angles).
+                    cx = (min(p[0] for p in world) + max(p[0] for p in world)) * 0.5
+                    cy = (min(p[1] for p in world) + max(p[1] for p in world)) * 0.5
+                    world = [(cx + (p[0] - cx) * 0.90,
+                              cy + (p[1] - cy) * 0.90, p[2]) for p in world]
                 verts.extend(world)
                 idx = (_acc(g, binbuf, pr["indices"]) if "indices" in pr
                        else [(k,) for k in range(len(pos))])
                 uv = None
                 if "TEXCOORD_0" in pr["attributes"]:
                     uv = _acc(g, binbuf, pr["attributes"]["TEXCOORD_0"])
-                group = 1 if name.startswith("Magazine") else 0
-                if name in ("Optic_Reflex_Glass", "Curved_Trigger") or name.startswith("Suppressor"):
+                if name.startswith("Magazine"):
+                    group = 1
+                elif name.startswith("ChargingHandle"):
+                    group = 2
+                else:
+                    group = 0
+                if name in _FOCUS_NAMES or name.startswith("Suppressor"):
                     xs = [p[0] for p in world]; ys = [p[1] for p in world]
                     zs = [p[2] for p in world]
                     focus.setdefault(name, []).append(
@@ -160,10 +201,27 @@ def _scan(g, binbuf):
     return verts, tris, focus
 
 
+def _lin_to_srgb(c):
+    if c <= 0.0031308:
+        v = 12.92 * c
+    else:
+        v = 1.055 * (c ** (1.0 / 2.4)) - 0.055
+    return int(round(max(0.0, min(1.0, v)) * 255))
+
+
 def _face_colour(g, tex, mat_id, uv):
-    tint, contrast = MATERIALS.get(mat_id, ((110, 110, 110), 0.6))
-    mat = g.get("materials", [{}])[mat_id] if mat_id < len(g.get("materials", [])) else {}
+    mats = g.get("materials", [])
+    mat = mats[mat_id] if 0 <= mat_id < len(mats) else {}
+    mname = mat.get("name", "")
     pbr = mat.get("pbrMetallicRoughness", {})
+    if mname in MATERIAL_STYLES:
+        tint, contrast, _ = MATERIAL_STYLES[mname]
+    elif "baseColorFactor" in pbr and pbr.get("baseColorTexture") is None:
+        bcf = pbr["baseColorFactor"]
+        tint = tuple(_lin_to_srgb(c) for c in bcf[:3])
+        contrast = 0.5
+    else:
+        tint, contrast = MATERIALS.get(mat_id, ((110, 110, 110), 0.6))
     texref = pbr.get("baseColorTexture")
     if texref is None or uv is None:
         return tint
@@ -213,84 +271,169 @@ def _cluster(verts, tris, cell):
 
 
 def _export_reticle(g, tex):
-    """Save the holo-sight lens texture as a transparent reticle sprite."""
+    """Save the holo-sight reticle as a transparent 128x128 RGBA sprite."""
     try:
         import numpy as np
         from PIL import Image
     except Exception:
         return None
+    out = os.path.join(ROOT, "assets", "3D", "K93D_reticle.png")
     mat = next((m for m in g.get("materials", [])
                 if m.get("name") == "Holographic_Reticle_Lens"), None)
-    if mat is None:
-        return None
-    ref = mat.get("pbrMetallicRoughness", {}).get("baseColorTexture")
-    if ref is None:
-        return None
-    src = g.get("textures", [])[ref["index"]].get("source")
-    img = tex.get(src)
-    if img is None:
-        return None
-    _w, _h, px, _mean = img
-    lum = 0.299 * px[:, :, 0] + 0.587 * px[:, :, 1] + 0.114 * px[:, :, 2]
-    # The lens background is a dark teal pane; key it out so only the
-    # projected ring/dot/glow survives, as a real holographic reticle does.
-    alpha = np.clip((lum - 58.0) * 2.2, 0, 255).astype(np.uint8)
-    rgba = np.dstack([px, alpha])
-    out = os.path.join(ROOT, "assets", "3D", "K93D_reticle.png")
-    Image.fromarray(rgba, "RGBA").resize((128, 128), Image.LANCZOS).save(out)
+    if mat is not None:
+        ref = mat.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+        if ref is not None:
+            src = g.get("textures", [])[ref["index"]].get("source")
+            img = tex.get(src)
+            if img is not None:
+                _w, _h, px, _mean = img
+                lum = 0.299 * px[:, :, 0] + 0.587 * px[:, :, 1] + 0.114 * px[:, :, 2]
+                alpha = np.clip((lum - 58.0) * 2.2, 0, 255).astype(np.uint8)
+                rgba = np.dstack([px, alpha])
+                Image.fromarray(rgba, "RGBA").resize((128, 128), Image.LANCZOS).save(out)
+                return out
+
+    # Procedural holographic reticle matching Mat_OpticReticle (red ring +
+    # center dot + 4 cardinal ticks with soft emissive bloom on alpha).
+    rmat = next((m for m in g.get("materials", [])
+                 if m.get("name") == "Mat_OpticReticle"), None)
+    if rmat is not None:
+        bcf = rmat.get("pbrMetallicRoughness", {}).get("baseColorFactor", [1.0, 0.02, 0.04, 1.0])
+        base_rgb = np.array([_lin_to_srgb(c) for c in bcf[:3]], dtype=np.float32)
+    else:
+        base_rgb = np.array([255.0, 32.0, 46.0], dtype=np.float32)
+    core_rgb = np.clip(base_rgb * 0.65 + 255.0 * 0.35, 0, 255)
+
+    n = 128
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    dx = xx - (n - 1) * 0.5
+    dy = yy - (n - 1) * 0.5
+    r = np.hypot(dx, dy)
+
+    # Outer ring at r=24 px (matches GLB Reticle_OuterRing inside Holo_OpticalLens),
+    # 4 cardinal ticks at 21..33 px, and a crisp center dot at r=3.2 px.
+    d_ring = np.abs(r - 24.0)
+    d_dot = np.maximum(0.0, r - 2.6)
+    in_v = (np.abs(dy) >= 21.0) & (np.abs(dy) <= 33.0)
+    in_h = (np.abs(dx) >= 21.0) & (np.abs(dx) <= 33.0)
+    d_tick = np.full_like(r, 99.0)
+    d_tick = np.where(in_v, np.minimum(d_tick, np.abs(dx)), d_tick)
+    d_tick = np.where(in_h, np.minimum(d_tick, np.abs(dy)), d_tick)
+    # Soft caps for tick endpoints
+    for tx, ty in ((0, -21), (0, -33), (0, 21), (0, 33),
+                   (-21, 0), (-33, 0), (21, 0), (33, 0)):
+        d_tick = np.minimum(d_tick, np.hypot(dx - tx, dy - ty))
+
+    d_all = np.minimum(np.minimum(d_ring, d_dot), d_tick)
+    sharp = np.clip(1.0 - (d_all - 1.1) / 1.4, 0.0, 1.0)
+    glow = np.exp(-0.5 * (d_all / 4.2) ** 2) * 0.52
+    intensity = np.clip(np.maximum(sharp, glow), 0.0, 1.0)
+    hot = np.clip(1.0 - d_all / 1.8, 0.0, 1.0)
+
+    rgb = base_rgb[None, None, :] * (1.0 - hot[:, :, None]) + core_rgb[None, None, :] * hot[:, :, None]
+    alpha = np.clip(intensity * 255.0, 0, 255).astype(np.uint8)
+    rgba = np.dstack([np.clip(rgb, 0, 255).astype(np.uint8), alpha])
+    Image.fromarray(rgba, "RGBA").save(out)
     return out
+
+
+def _cluster_by_group(verts, tris, cell):
+    """Cluster static body, magazine, and charging handle separately so
+    animated parts never stretch vertices shared with the receiver."""
+    groups = sorted({t[2] for t in tris})
+    out_v, out_f = [], []
+    for gid in groups:
+        sub = [t for t in tris if t[2] == gid]
+        if not sub:
+            continue
+        vg, fg = _cluster(verts, sub, cell)
+        off = len(out_v)
+        out_v.extend(vg)
+        for f in fg:
+            out_f.append(([i + off for i in f[0]], f[1], f[2]))
+    return out_v, out_f
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--cell", type=float, default=0.008,
-                    help="vertex-cluster cell in metres (default 8 mm)")
-    ap.add_argument("--scale", type=float, default=0.34)
+    ap.add_argument("--cell", type=float, default=0.0005,
+                    help="vertex-cluster cell in metres (default 0.5 mm)")
+    ap.add_argument("--scale", type=float, default=1.28)
     args = ap.parse_args()
 
     g, binbuf = _gltf(SRC)
     tex = _textures(g, binbuf)
     verts, tris0, focus = _scan(g, binbuf)
-    trigger = focus.get("Curved_Trigger", [(0, 0, 0, 0)])[0]
-    glass = focus.get("Optic_Reflex_Glass", [(0, 0.53, 0, 0)])[0]
+    mats = g.get("materials", [])
+    mat_names = [m.get("name", "") for m in mats]
+
+    trigger = (focus.get("Trigger") or focus.get("Curved_Trigger") or [(0, 0, 0, 0, 0, 0)])[0]
+    glass = (focus.get("Holo_OpticalLens") or focus.get("Optic_Reflex_Glass") or [(0, 0.12, 0, 0, 0.031, 0.039)])[0]
     z0, y0 = trigger[2], trigger[1]
 
+    # Detect barrel direction: VX9_LowPoly_SMG faces -Z in glTF (Comp_Bore at -Z,
+    # Stock_RubberPad at +Z), whereas engine3d gun space is +Z forward, +Y up,
+    # +X shooter's right. Mirroring Z keeps +X right (ejection port right,
+    # charging handle left); triangle winding is flipped to preserve outward normals.
+    bore = (focus.get("Comp_Bore") or focus.get("Suppressor") or [None])[0]
+    flip_z = bool(bore is not None and bore[2] < z0)
+
     def to_gun(p):
-        return (p[0] * args.scale, (p[1] - y0) * args.scale,
-                (p[2] - z0) * args.scale)
+        z = -(p[2] - z0) if flip_z else (p[2] - z0)
+        return (p[0] * args.scale, (p[1] - y0) * args.scale, z * args.scale)
 
     verts = [to_gun(v) for v in verts]
-    # face grain: the engine is flat-shaded, so per-material variation is what
-    # keeps anodised metal / carbon polymer from reading as one grey slab.
-    grain = {0: 0.09, 1: 0.06, 2: 0.09, 3: 0.16, 4: 0.14, 5: 0.20}
+    legacy_grain = {0: 0.09, 1: 0.06, 2: 0.09, 3: 0.16, 4: 0.14, 5: 0.20}
     tris = []
     for idx, mat, group, uv in tris0:
-        if mat == 7:
-            # The flat lens pane is replaced at runtime by the transparent
-            # reticle sprite: an opaque teal slab is what made the optic read
-            # fake in the flat-shaded renderer.
+        mname = mat_names[mat] if 0 <= mat < len(mat_names) else ""
+        if mname in SKIP_MATERIALS or (not mname and mat == 7):
             continue
+        if flip_z:
+            idx = (idx[0], idx[2], idx[1])
         col = _face_colour(g, tex, mat, uv)
-        # deterministic per-face dither breaks flat fill bands on big slabs
         a, b, c = verts[idx[0]], verts[idx[1]], verts[idx[2]]
         h = (round((a[0] + b[0] + c[0]) * 5000) * 374761393
              + round((a[1] + b[1] + c[1]) * 5000) * 668265263
              + round((a[2] + b[2] + c[2]) * 5000) * 2147483647) & 0xFFFFFFFF
         h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
         h ^= h >> 16
-        k = 0.94 + 0.12 * ((h & 0xFFFF) / 65535.0)
-        k *= 1.0 + grain.get(mat, 0.08) * ((((h >> 16) & 0xFFFF) / 65535.0) * 2 - 1)
+        if mname in MATERIAL_STYLES:
+            gr = MATERIAL_STYLES[mname][2]
+            k = 0.97 + 0.06 * ((h & 0xFFFF) / 65535.0)
+        else:
+            gr = legacy_grain.get(mat, 0.08)
+            k = 0.94 + 0.12 * ((h & 0xFFFF) / 65535.0)
+        k *= 1.0 + gr * ((((h >> 16) & 0xFFFF) / 65535.0) * 2 - 1)
         col = tuple(min(255, max(0, int(v * k))) for v in col)
         tris.append((idx, mat, group, uv, col))
 
-    out_v, out_f = _cluster(verts, tris, args.cell)
+    out_v, out_f = _cluster_by_group(verts, tris, args.cell)
     mag = [i for i, f in enumerate(out_f) if f[2] == 1]
+    bolt = [i for i, f in enumerate(out_f) if f[2] == 2]
     zmax = max(v[2] for v in out_v)
+    zmin = min(v[2] for v in out_v)
     near = [v for v in out_v if v[2] > zmax - 0.004]
     muzzle = [0.0, sum(v[1] for v in near) / len(near), zmax]
-    sight = [glass[0] * args.scale, (glass[1] - y0) * args.scale,
-             (glass[2] - z0) * args.scale]
+    sight = list(to_gun((glass[0], glass[1], glass[2])))
     glass_size = [glass[4] * args.scale, glass[5] * args.scale]
+
+    def _pt(name, default, dx=0.0, dy=0.0, dz=0.0):
+        ent = focus.get(name)
+        if not ent:
+            return default
+        cx, cy, cz = ent[0][0], ent[0][1], ent[0][2]
+        gx, gy, gz = to_gun((cx, cy, cz))
+        return [round(gx + dx, 4), round(gy + dy, 4), round(gz + dz, 4)]
+
+    grip = _pt("PistolGrip_Core", [0.0, -0.078, -0.112], dy=-0.012, dz=0.006)
+    fore = _pt("StubbyForegrip", [0.0, -0.012, 0.238], dy=-0.010)
+    guard = _pt("Handguard_Shroud", [0.0, 0.042, 0.162], dy=-0.044, dz=-0.072)
+    butt = _pt("Stock_RubberPad", [0.0, 0.0, round(zmin, 4)])
+    butt[2] = round(zmin, 4)
+    port = _pt("EjectionPort_Recess", [0.032, 0.093, 0.049], dx=0.004)
+    magwell = _pt("Magazine_Body", [0.0, -0.135, 0.125])
+
     reticle = _export_reticle(g, tex)
 
     data = {
@@ -306,7 +449,14 @@ def main():
             "muzzle": [round(c, 5) for c in muzzle],
             "sight": [round(c, 5) for c in sight],
             "glass_size": [round(c, 5) for c in glass_size],
+            "grip": grip,
+            "fore": fore,
+            "guard": guard,
+            "butt": butt,
+            "port": port,
+            "magwell": magwell,
             "mag_faces": mag,
+            "bolt_faces": bolt,
             "raw_tris": len(tris0),
         },
     }
@@ -314,10 +464,13 @@ def main():
     with open(OUT, "w", encoding="utf-8", newline="\n") as fh:
         json.dump(data, fh, separators=(",", ":"))
         fh.write("\n")
-    print("AE IMPORT K93D: %d raw tris -> %d faces / %d verts  (cell %.4f)"
-          % (len(tris0), len(out_f), len(out_v), args.cell))
+    print("AE IMPORT K93D: %d raw tris -> %d faces / %d verts  (cell %.4f, scale %.2f, flip_z=%s)"
+          % (len(tris0), len(out_f), len(out_v), args.cell, args.scale, flip_z))
     print("  muzzle", [round(c, 3) for c in muzzle],
-          " sight", [round(c, 3) for c in sight], " mag faces", len(mag))
+          " sight", [round(c, 3) for c in sight],
+          " mag faces", len(mag), " bolt faces", len(bolt))
+    print("  grip", grip, " fore", fore, " guard", guard, " butt", butt)
+    print("  port", port, " magwell", magwell)
     if reticle:
         print("  reticle", os.path.relpath(reticle, ROOT))
     print("  ->", os.path.relpath(OUT, ROOT))

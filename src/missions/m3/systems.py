@@ -55,7 +55,7 @@ from engine.ui import health_bar as _hud_health_bar, hostiles as _hud_hostiles, 
 from missions.m1 import _draw_molotov_icon
 from fx import effects
 import cutscenes
-from core.camera import update_camera, reset_camera_state, draw_bullets, collide_bullet_walls
+from core.camera import update_camera, reset_camera_state, draw_bullets, collide_bullet_walls, bullet_path_blocked
 from entities.weapons import _wall_blocks_line
 from core import config as _config
 from engine.core import now_ms as _now_ms, now_s as _now_s  # RPE6 B-001 timebase
@@ -1159,9 +1159,11 @@ def _draw_m3_mag_icon(surface, mx, my, kind, rounds, cap, is_active):
 def _draw_mission3_hud(surface, cam_x, cam_y):
     """Mission 3 gameplay HUD. No molotov counter for this mission."""
     from engine.ui import objective_banner as _hud_objective
+    from core import subtitles_i18n as _i18n
     from ui.tactical_hud import HUD_MARGIN, PANEL_GAP, TACTICAL_THEME, place_minimap, tactical_panel_bg
     m = HUD_MARGIN
-    _hud_objective.draw(surface, _m3_maps._objective, TACTICAL_THEME, x=m, y=m + 26 + 8)
+    _hud_objective.draw(surface, _i18n.tr_objective(_m3_maps._objective), TACTICAL_THEME,
+                        x=m, y=m + 26 + 8, label=_i18n.tr_objective_label())
 
     draw_pinned_radio(surface)
 
@@ -1185,7 +1187,8 @@ def _draw_mission3_hud(surface, cam_x, cam_y):
     _hud_health_bar.draw(surface, TACTICAL_THEME, STATE.player.hp, STATE.player.max_hp,
                          panel_bg=tactical_panel_bg, x=unified_x, y=hp_y)
 
-    # ── Weapon / Ammo Panel (sits directly above HP bar, no molotov gap) ──
+    # ── Weapon / Ammo Panel (bottom-right, matching 3D HUD split) ──
+    wpn_x = WIDTH - m - 246
     if has_firearm:
         # Phase 4: the panel body is the shared engine.ui.std weapon_panel; M3
         # keeps its own magazine language (_draw_m3_mag_icon: trapezoid stick /
@@ -1203,17 +1206,15 @@ def _draw_mission3_hud(surface, cam_x, cam_y):
         _m3_info.reloading = bool(STATE.is_reloading)
         _m3_info.reload_timer = STATE.reload_timer
         _hud_weapon_panel.draw(surface, TACTICAL_THEME, _m3_info, panel_bg=tactical_panel_bg,
-                               x=unified_x, y=hp_y - PANEL_GAP + 2,
+                               x=wpn_x, y=HEIGHT - m + 2,
                                mag_icon=_draw_m3_mag_icon, panel_h=92,
                                reload_label_dx=2)
     else:
         panel_h = 74
-        panel_y = hp_y - panel_h - PANEL_GAP
+        panel_y = HEIGHT - m - panel_h
         bg = tactical_panel_bg(246, panel_h)
-        surface.blit(bg, (unified_x, panel_y))
-        pygame.draw.line(surface, C_KRAP_BLUE,
-                         (unified_x, panel_y), (unified_x, panel_y + panel_h), 3)
-        _draw_m3_weapon_icon(surface, unified_x + 20, panel_y + 34, weapon)
+        surface.blit(bg, (wpn_x, panel_y))
+        _draw_m3_weapon_icon(surface, wpn_x + 20, panel_y + 34, weapon)
 
         if weapon == "chair_leg":
             label, sub, col = "CHAIR LEG", "BLUNT IMPROVISED", (200, 170, 115)
@@ -1222,12 +1223,12 @@ def _draw_mission3_hud(surface, cam_x, cam_y):
         else:
             label, sub, col = "RESTRAINED", "NO WEAPON", (170, 95, 85)
 
-        surface.blit(font_terminal.render(label, True, col), (unified_x + 70, panel_y + 12))
+        surface.blit(font_terminal.render(label, True, col), (wpn_x + 70, panel_y + 12))
         surface.blit(font_terminal_small.render(sub, True, (120, 130, 125)),
-                     (unified_x + 70, panel_y + 35))
+                     (wpn_x + 70, panel_y + 35))
         if weapon != "none":
             surface.blit(font_terminal_small.render(_T("m3.v_attack"), True, (150, 160, 150)),
-                         (unified_x + 70, panel_y + 53))
+                         (wpn_x + 70, panel_y + 53))
 
     # ── Hostiles counter (shared engine.ui.std widget, Phase 4) ──
     _hud_hostiles.draw(surface, TACTICAL_THEME, len(STATE.enemies), x=m, y=m)
@@ -1737,7 +1738,8 @@ def game_update(keys):
             and not getattr(STATE, "mission3_crafting_active", False)
             and not getattr(STATE, "player_dead", False)):
         try:
-            if pygame.mouse.get_pressed()[0]:
+            from core.config import get_mouse_pressed as _get_mouse_pressed
+            if _get_mouse_pressed()[0]:
                 from entities import weapons as _weapons
                 _weapons.handle_shoot()
         except Exception:
@@ -2640,7 +2642,7 @@ def _update_bullets(solid_walls):
         hit = False
         # Enemy bullets vs player
         if b.get("owner") == "enemy" and not hit:
-            if math.hypot(b["x"] - px, b["y"] - py) < 22:
+            if math.hypot(b["x"] - px, b["y"] - py) < 22 and not bullet_path_blocked(b, px, py, solid_walls):
                 if STATE.player.take_damage(b.get("damage", ENEMY_DAMAGE)):
                     effects.shake(6)
                     effects.burst(b["x"], b["y"], C_BLOOD, 8)
@@ -2659,7 +2661,7 @@ def _update_bullets(solid_walls):
             if getattr(STATE, "mission3_stage", None) == STAGE_COMMS and getattr(STATE, "m3_volkov_ally_hp", 0) > 0:
                 vx = float(getattr(STATE, "m3_volkov_ally_x", -99999))
                 vy = float(getattr(STATE, "m3_volkov_ally_y", -99999))
-                if math.hypot(b["x"] - vx, b["y"] - vy) < 22:
+                if math.hypot(b["x"] - vx, b["y"] - vy) < 22 and not bullet_path_blocked(b, vx, vy, solid_walls):
                     dmg = b.get("damage", ENEMY_DAMAGE)
                     STATE.m3_volkov_ally_hp = max(0, getattr(STATE, "m3_volkov_ally_hp", 220) - dmg)
                     STATE.m3_volkov_ally_hit_flash = 12
@@ -2677,7 +2679,7 @@ def _update_bullets(solid_walls):
         # Player/Volkov bullets vs enemies
         if b.get("owner") == "player" and not hit:
             for e in STATE.enemies:
-                if math.hypot(b["x"] - e.rect.centerx, b["y"] - e.rect.centery) < 22:
+                if math.hypot(b["x"] - e.rect.centerx, b["y"] - e.rect.centery) < 22 and not bullet_path_blocked(b, e.rect.centerx, e.rect.centery, solid_walls):
                     damage = b.get("damage", 50)
                     shielded = False
                     if _m3l(e).kind == "shield":
@@ -2804,8 +2806,9 @@ def _update_m3_pickups():
             except Exception:
                 pass
         elif kind == "bandage":
+            from mobile import scale_campaign_hp as _scale_hp
             old = STATE.player.hp
-            heal_amount = 40
+            heal_amount = _scale_hp(40)
             STATE.player.hp = min(STATE.player.max_hp,
                                   STATE.player.hp + heal_amount)
             STATE.floating_texts.append([
@@ -3386,6 +3389,16 @@ def handle_interact():
                 _start_kill_order_phase()
                 return
 
+    from missions.m3.meta import STAGE_BROADCAST as _STAGE_BCAST
+    if (getattr(STATE, "mission3_stage", None) == _STAGE_BCAST
+            and getattr(STATE, "m3_bcast_pc_ready", False)
+            and not getattr(STATE, "m3_bcast_failed", False)):
+        from missions.m3.world import _bcast_pc_pos
+        from ui import upload_os
+        if not upload_os.is_upload_os_active() and _near(_bcast_pc_pos(), radius=110):
+            upload_os.start_upload_os(profile=upload_os.PROFILE_M3)
+            return
+
     # Check proximity to the drain (crafting).
     if weapon == "chair_leg":
         drain_pos = (_DRAIN_TILE_COL * TILE_SIZE + TILE_SIZE // 2,
@@ -3862,7 +3875,8 @@ def handle_event(event):
     if getattr(STATE, "mission3_stage", STAGE_INTERROGATION) != STAGE_INTERROGATION:
         return  # action phases own their own input via acaristan's fallthrough
 
-    if event.type != pygame.KEYDOWN:
+    is_click = (event.type == pygame.MOUSEBUTTONDOWN and getattr(event, "button", 0) == 1)
+    if event.type != pygame.KEYDOWN and not is_click:
         return
 
     beat = _current_beat()
@@ -3871,7 +3885,7 @@ def handle_event(event):
 
     btype = beat.get("type")
 
-    # Volkov breach is a cinematic beat. Ignore SPACE/ENTER so the player
+    # Volkov breach is a cinematic beat. Ignore SPACE/ENTER/clicks so the player
     # cannot skip the approach → charge plant → retreat → detonation → re-entry.
     if _action_is_unskippable(beat):
         return
@@ -3879,12 +3893,26 @@ def handle_event(event):
     if btype == "choice":
         # Options are inert until the prompt finishes typing.
         if not _line_fully_typed(beat):
-            if event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER):
+            if is_click or event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER):
                 _m3_flow._dialogue_char_idx = len(_beat_text(beat))  # finish the prompt
             return
         options = beat.get("options", [])
         if not options:
             _advance_beat()
+            return
+        if is_click:
+            mx, my = get_scaled_mouse()
+            rects = getattr(_m3_flow, "_dialogue_choice_rects", None) or ()
+            picked = None
+            for idx, r in enumerate(rects):
+                if r.collidepoint(mx, my) and idx < len(options):
+                    picked = idx
+                    break
+            if picked is not None:
+                _m3_flow._dialogue_choice = picked
+                _resolve_choice(beat, picked)
+            else:
+                _resolve_choice(beat, _m3_flow._dialogue_choice)
             return
         if event.key in (pygame.K_UP, pygame.K_LEFT):
             _m3_flow._dialogue_choice = (_m3_flow._dialogue_choice - 1) % len(options)
@@ -3896,8 +3924,8 @@ def handle_event(event):
             _resolve_choice(beat, _m3_flow._dialogue_choice)
         return
 
-    # line / action beat: two-stage ENTER (finish typing, then advance).
-    if event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER):
+    # line / action beat: two-stage ENTER/click (finish typing, then advance).
+    if is_click or event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER, pygame.K_e):
         if not _line_fully_typed(beat):
             # First press: snap the typewriter to full length so the whole
             # line is readable, then the next press advances.

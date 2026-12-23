@@ -972,7 +972,7 @@ def _build_comms_world():
                 spawn_pos = (x + TILE_SIZE // 2, y + TILE_SIZE // 2)
 
     if old_player is None:
-        STATE.player = Player(0, 0, max_hp=old_max_hp)
+        STATE.player = Player(0, 0, max_hp=old_max_hp, scale_mobile=(old_player is None))
     else:
         STATE.player = old_player
     STATE.player.hp = min(old_hp, old_max_hp)
@@ -1163,7 +1163,7 @@ def _build_kill_order_world():
         )
 
     if old_player is None:
-        STATE.player = Player(0, 0, max_hp=old_max_hp)
+        STATE.player = Player(0, 0, max_hp=old_max_hp, scale_mobile=(old_player is None))
     else:
         STATE.player = old_player
     STATE.player.hp = min(old_hp, old_max_hp)
@@ -1281,7 +1281,7 @@ def _build_broadcast_world():
         )
 
     if old_player is None:
-        STATE.player = Player(0, 0, max_hp=old_max_hp)
+        STATE.player = Player(0, 0, max_hp=old_max_hp, scale_mobile=(old_player is None))
     else:
         STATE.player = old_player
     STATE.player.hp = min(old_hp, old_max_hp)
@@ -1387,7 +1387,7 @@ def _build_archives_world():
                 spawn_pos = (x + TILE_SIZE // 2, y + TILE_SIZE // 2)
 
     if old_player is None:
-        STATE.player = Player(0, 0, max_hp=old_max_hp)
+        STATE.player = Player(0, 0, max_hp=old_max_hp, scale_mobile=(old_player is None))
     else:
         STATE.player = old_player
     STATE.player.hp = min(old_hp, old_max_hp)

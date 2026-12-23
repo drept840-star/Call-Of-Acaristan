@@ -260,6 +260,19 @@ class MansionSecurityRoomTests(unittest.TestCase):
         MS._interior_hall(hall)
         self.assertGreater(len(hall.faces), 0)
 
+    def test_helipad_vip_helicopter_closed_without_clipped_actor(self):
+        from unittest.mock import patch
+
+        sc = M3.MansionScene()
+        sc._setup(4)
+        sr = SoftwareRenderer(320, 200)
+        sr.set_camera((2.5, MS.FF + 2.0, 50.0), (0.85, MS.FF + 1.4, 45.0), 48.0)
+        sr.begin()
+        with patch.object(M3._w, "actor", wraps=M3._w.actor) as mock_actor:
+            sc._draw_heli(sr, 1200.0)
+        mock_actor.assert_not_called()
+        sr.flush()
+
 
 if __name__ == "__main__":
     unittest.main()

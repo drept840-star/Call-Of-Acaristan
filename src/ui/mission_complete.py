@@ -38,7 +38,7 @@ STAMP_RED = (148, 42, 38)
 
 # key -> (location, exhibit_caption, photo_kind, stamp_accent)
 PROFILES = {
-    "MISSION0": ("WAREHOUSE DEPOT", "SUPPLY CRATE // MANIFEST 114", "depot", STAMP_GREEN),
+    "MISSION0": ("UNLISTED DEPOT", "MANIFEST 114 // Y-6 LEDGERS", "depot", STAMP_RED),
     "MISSION1": ("KILEMENO HARBOR", "LOADING ROAD // EXFIL 03:17", "notebook", STAMP_GREEN),
     "MISSION2": ("ROUTE 12", "CONTROL 04 // AUTH CHAIN SENT", "route", STAMP_GREEN),
     "MISSION3": ("STABILIZATION CENTER", "STUDIO BOOTH // 22:00 ADDRESS", "broadcast", STAMP_GREEN),
@@ -51,13 +51,13 @@ PROFILES = {
 _DEFAULT_PROFILE = ("ACARISTAN", "FIELD RECORD // VERIFIED", "depot", STAMP_GREEN)
 
 # Missions with no entry in core.mission_meta resolve to NEUTRAL_OPERATION there.
-_TITLE_OVERRIDES = {"MISSION0": "DEPOT SWEEP - MANIFEST 114"}
+_TITLE_OVERRIDES = {"MISSION0": "FILE 00 - DEPOT 114"}
 
 _DEBRIEF = {
     "MISSION0": (
-        "Perimeter swept  ·  Supply manifest 114 logged  ·  Ready for field deployment",
-        "FIELD LOG // DEPOT",
-        '"Manifest 114 verified. Guard stamp active on medical crates."',
+        "Medical-freight cover breached  ·  Blank Y-6 service ledgers logged  ·  Record suppressed",
+        "ARCHIVE LOG // REEL 00 (Y-6)",
+        '"Guard freight stamped medical. Inside: blank service forms, medal blanks. No witness was entered on the reel."',
     ),
     "MISSION1": (
         "Target escaped  ·  Notebook recovered  ·  Questions remain",
@@ -329,7 +329,7 @@ def _draw_tape(surf, cx, cy, angle_deg):
 
 
 def _draw_rubber_stamp(surf, x, y, label, color, angle_deg=-7):
-    f = _kit.font(16, "bold")
+    f = _kit.font(22, "display")
     tw, th = f.size(label)
     sw, sh = tw + 30, th + 18
     stamp = pygame.Surface((sw, sh), pygame.SRCALPHA)
@@ -446,16 +446,16 @@ def _build_sheet(state, report, key, has_next):
     pygame.draw.rect(surf, (112, 118, 122), (125, 361, 4, 16), 1, border_radius=2)
 
     _draw_text(surf, _T("mc.audio_transcript"), 142, 378, 11, KRAP_BLUE, "bold")
-    _draw_text(surf, mission_meta.radio_channel(state), 448, 378, 11, INK_MUTED, align="right")
+    _draw_text(surf, mission_meta.radio_channel(state), 448, 378, 11, INK_MUTED, "regular", align="right")
     pygame.draw.line(surf, (176, 172, 162), (120, 398), (448, 398), 1)
     qy = 410
     if quote_attr:
         _draw_text(surf, _kit.fit(quote_attr, 12, 328, "bold"), 120, qy, 12, STAMP_RED, "bold")
         qy += 22
-    for line in _wrap(quote, 328, 13):
+    for line in _wrap(quote, 328, 13, "regular"):
         if qy + 18 > 560:
             break
-        _draw_text(surf, line, 120, qy, 13, INK_DARK)
+        _draw_text(surf, line, 120, qy, 13, INK_DARK, "regular")
         qy += 21
 
     # Ruled continuation lines keep a short transcript from looking blank.
@@ -475,7 +475,7 @@ def _build_sheet(state, report, key, has_next):
         pygame.draw.line(surf, PAPER_RULE, (530, ry), (900, ry), 1)
 
     _draw_text(surf, _T("mc.krap_intel_division"), 538, 88, 11, KRAP_BLUE, "bold")
-    _draw_text(surf, _T("mc.form_code"), 892, 88, 11, INK_MUTED, align="right")
+    _draw_text(surf, _T("mc.form_code"), 892, 88, 11, INK_MUTED, "regular", align="right")
     pygame.draw.line(surf, INK_DARK, (538, 108), (892, 108), 2)
     pygame.draw.line(surf, INK_MUTED, (538, 112), (892, 112), 1)
 
@@ -493,11 +493,11 @@ def _build_sheet(state, report, key, has_next):
     bullets = [part.strip() for part in str(outcome).split("·") if part.strip()] or [str(outcome)]
     by = 220
     for item in bullets[:3]:
-        for li, line in enumerate(_wrap(item, 336, 13)):
+        for li, line in enumerate(_wrap(item, 336, 13, "regular")):
             if by + 18 > 304:
                 break
             prefix = "- " if li == 0 else "  "
-            _draw_text(surf, prefix + line, 538, by, 13, INK_DARK)
+            _draw_text(surf, prefix + line, 538, by, 13, INK_DARK, "regular")
             by += 20
 
     # Section II: typed dotted-leader record
@@ -508,11 +508,11 @@ def _build_sheet(state, report, key, has_next):
     # Bottom clearance & tilted rubber stamp
     pygame.draw.line(surf, PAPER_EDGE, (538, 474), (892, 474), 1)
     _draw_text(surf, _T("app.classified"), 538, 488, 11, STAMP_RED, "bold")
-    _draw_text(surf, _T("mc.operative_id"), 538, 508, 11, INK_DARK)
+    _draw_text(surf, _T("mc.operative_id"), 538, 508, 11, INK_DARK, "regular")
     after_action = _T("app.krap_intel_after_action_report").split(" - ")[-1]
     field_copy = _T("app.krap_intelligence_division_field").split(" - ")[-1]
-    _draw_text(surf, after_action, 538, 528, 10, INK_MID)
-    _draw_text(surf, field_copy, 538, 544, 10, INK_MUTED)
+    _draw_text(surf, after_action, 538, 528, 10, INK_MID, "regular")
+    _draw_text(surf, field_copy, 538, 544, 10, INK_MUTED, "regular")
 
     stamp_label = stamp_override or _T("mc.filed_stamp")
     _draw_rubber_stamp(surf, 744, 492, stamp_label, stamp_col, angle_deg=-7)

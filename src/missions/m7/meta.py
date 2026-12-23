@@ -71,6 +71,8 @@ M7_SCENES = {
     "m7_goat_orchard": ("m7goat", "orchard"),
     "m7_goat_potatoes": ("m7goat", "potatoes"),
     "m7_goat_bodi": ("m7goat", "bodi"),
+    "m7_flashback_duty": ("m7flashback", "draw_duty"),
+    "m7_flashback_revenge": ("m7flashback", "draw_revenge"),
 }
 
 
@@ -98,3 +100,34 @@ def film_shots(stage):
         return []
     from game import timelines as _timelines
     return _timelines.shots(timeline, [])
+
+
+def outro_shots(route=None):
+    """Cutscene shots for the post-choice flashback convergence animation."""
+    if not route:
+        try:
+            from core.state import STATE
+            route = getattr(STATE, "m8_route", None)
+        except Exception:
+            route = None
+    duty = route == "duty"
+    timeline_id = "m7.outro_duty" if duty else "m7.outro_revenge"
+    scene_id = "m7_flashback_duty" if duty else "m7_flashback_revenge"
+    fallback = [{
+        "scene": scene_id,
+        "speaker": "",
+        "text": "",
+        "min_ms": 31800,
+        "full_frame": True,
+        "self_graded": True,
+        "hide_caption": True,
+        "quiet_ui": True,
+        "hard_cut_in": True,
+        "auto_advance": True,
+        "lighting": (7, 11, 18) if duty else (14, 8, 8),
+    }]
+    try:
+        from game import timelines as _timelines
+        return _timelines.shots(timeline_id, fallback)
+    except Exception:
+        return fallback

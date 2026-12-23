@@ -15,7 +15,7 @@ from core.config import (
     C_BLOOD, ENEMY_DAMAGE, TILE_SIZE, get_scaled_mouse,
 )
 from core.state import STATE
-from core.camera import collide_bullet_walls, follow_gameplay
+from core.camera import collide_bullet_walls, bullet_path_blocked, follow_gameplay
 from entities import corpse
 from entities.player import resolve_melee
 from entities import weapons as _weapons
@@ -116,12 +116,13 @@ def _update_melee():
 
 
 def _update_shooting():
+    from core.config import get_mouse_pressed as _get_mouse_pressed
     if (STATE.player and not STATE.player_dead
             and not _world._movement_locked()
             and not getattr(STATE, "is_reloading", False)
             and getattr(STATE, "weapon_swap_timer", 0) <= 0
             and getattr(STATE, "current_weapon", "pistol") == "k9_smg"
-            and pygame.mouse.get_pressed()[0]):
+            and _get_mouse_pressed()[0]):
         _weapons.handle_shoot()
 
 
@@ -203,7 +204,8 @@ def _update_bullets():
         if bullet.get("owner") == "enemy":
             if not STATE.player_dead and math.hypot(
                     bullet["x"] - p.rect.centerx,
-                    bullet["y"] - p.rect.centery) < 22:
+                    bullet["y"] - p.rect.centery) < 22 and not bullet_path_blocked(
+                    bullet, p.rect.centerx, p.rect.centery, solid):
                 if p.take_damage(bullet.get("damage", ENEMY_DAMAGE)):
                     effects.shake(5)
                     STATE.gc_flash_timer = max(STATE.gc_flash_timer, 4)
@@ -211,7 +213,8 @@ def _update_bullets():
         elif bullet.get("owner") == "player":
             for enemy in STATE.enemies:
                 if math.hypot(bullet["x"] - enemy.rect.centerx,
-                              bullet["y"] - enemy.rect.centery) < 22:
+                              bullet["y"] - enemy.rect.centery) < 22 and not bullet_path_blocked(
+                              bullet, enemy.rect.centerx, enemy.rect.centery, solid):
                     enemy.hp -= bullet.get("damage", 50)
                     enemy.on_hit(p.rect.centerx, p.rect.centery)
                     STATE.shots_hit += 1

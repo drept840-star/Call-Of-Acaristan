@@ -8,10 +8,18 @@ lattice around the camera's ground focus:
   * sightline + roof-plane occlusion so interiors stay dry and walls clip drops
   * batched GPU line-quads on GLRenderer; clean RGB add_line3d fallback on software
 """
+from collections import OrderedDict
 import math
 
 from core.config import TILE_SIZE
 from game.topdown3d import K
+
+try:
+    import numpy as _np
+except ImportError:
+    _np = None
+
+_LATTICE_CACHE = OrderedDict()
 
 FX_LAYER = 6
 RAIN_LAYER = 5
@@ -151,6 +159,104 @@ def _lit_at(x, y, z, packed):
     )
 
 
+def _drop_lattice(gx0, gx1, gz0, gz1, q, density, seed):
+    dq = int(round(density * 100))
+    key = (gx0, gx1, gz0, gz1, q, dq, seed)
+    hit = _LATTICE_CACHE.get(key)
+    if hit is not None:
+        _LATTICE_CACHE.move_to_end(key)
+        return hit
+    ixs, izs, tiers, spds, offs, sp_hs, cycs, hs = [], [], [], [], [], [], [], []
+    for gz in range(gz0, gz1 + 1):
+        for gx in range(gx0, gx1 + 1):
+            h0 = ((gx * 73856093) ^ (gz * 19349663) ^ (seed * 83492791)) & 0xFFFFFFFF
+            n_drops = 2 if (q >= 2 and (h0 & 3) != 0) else 1
+            if q == 1 and (h0 & 7) < 3:
+                continue
+            for k in range(n_drops):
+                if k == 1 and density < 0.75 and (h0 & 1):
+                    continue
+                h = ((h0 + k * 2654435761) * 1597334677) & 0xFFFFFFFF
+                u = (h & 0xFFFF) / 65536.0
+                vv = ((h >> 16) & 0xFFFF) / 65536.0
+                ixs.append((gx + u) * _CELL_M)
+                izs.append((gz + vv) * _CELL_M)
+                if k == 1:
+                    tier = 0
+                    spd = 10.8 + ((h >> 8) & 15) * 0.14
+                elif (h & 7) == 0:
+                    tier = 2
+                    spd = 15.6 + ((h >> 8) & 15) * 0.22
+                else:
+                    tier = 1
+                    spd = 13.2 + ((h >> 8) & 15) * 0.18
+                sp_h = spd * _SPLASH_DUR
+                tiers.append(tier)
+                spds.append(spd)
+                offs.append(((h >> 12) & 0xFFF) / 4096.0)
+                sp_hs.append(sp_h)
+                cycs.append(_FALL_H + sp_h)
+                hs.append(h)
+    res = (
+        _np.asarray(ixs, dtype=_np.float64),
+        _np.asarray(izs, dtype=_np.float64),
+        _np.asarray(tiers, dtype=_np.int8),
+        _np.asarray(spds, dtype=_np.float64),
+        _np.asarray(offs, dtype=_np.float64),
+        _np.asarray(sp_hs, dtype=_np.float64),
+        _np.asarray(cycs, dtype=_np.float64),
+        _np.asarray(hs, dtype=_np.uint32),
+    )
+    if len(_LATTICE_CACHE) >= 24:
+        _LATTICE_CACHE.popitem(last=False)
+    _LATTICE_CACHE[key] = res
+    return res
+
+
+def _lit_at_batch(xs, ys, zs, packed):
+    n = len(xs)
+    if n == 0 or not packed:
+        return (
+            _np.full(n, 108.0),
+            _np.full(n, 128.0),
+            _np.full(n, 162.0),
+            _np.zeros(n),
+        )
+    np = _np
+    ar = np.zeros(n)
+    ag = np.zeros(n)
+    ab = np.zeros(n)
+    boost = np.zeros(n)
+    for lt in packed:
+        dx = xs - lt[1]
+        dy = ys - lt[2]
+        dz = zs - lt[3]
+        d2 = dx * dx + dy * dy + dz * dz
+        w = np.maximum(0.0, 1.0 - d2 * lt[7])
+        if not np.any(w > 0.0):
+            continue
+        if lt[0]:
+            dist = np.sqrt(d2)
+            dist = np.where(dist == 0.0, 1.0, dist)
+            dp = (dx * lt[9] + dy * lt[10] + dz * lt[11]) / dist
+            cone = lt[12]
+            w = np.where(dp > cone, w * np.minimum(1.0, (dp - cone) / max(0.05, 1.0 - cone)), 0.0)
+        k = (w * w) * lt[8]
+        ar += lt[4] * k
+        ag += lt[5] * k
+        ab += lt[6] * k
+        boost += k
+    has = boost > 0.01
+    b = np.minimum(1.0, boost)
+    inv = np.where(has, 1.0 / np.maximum(1e-4, boost), 0.0)
+    mix_k = np.where(has, np.minimum(0.88, b * 0.85), 0.0)
+    cr = 108.0 + (ar * inv - 108.0) * mix_k
+    cg = 128.0 + (ag * inv - 128.0) * mix_k
+    cb = 162.0 + (ab * inv - 162.0) * mix_k
+    b = np.where(has, b, 0.0)
+    return cr, cg, cb, b
+
+
 def emit(r, v, tm, lights=(), outdoor_sky=None, outdoor_ground=None,
          roof_occlude=None, puddle_fn=None, mist_lamps=(),
          intensity=1.0, seed=0):
@@ -158,6 +264,11 @@ def emit(r, v, tm, lights=(), outdoor_sky=None, outdoor_ground=None,
     q = _quality()
     if q <= 0 or intensity <= 0.0:
         return
+    try:
+        from game import perf_governor as _pg  # lazy: governor optional
+        intensity = float(intensity) * _pg.rain_density()
+    except Exception:
+        pass
     rm = _reduced_motion()
     t_s = tm * 0.001
 
@@ -193,102 +304,243 @@ def emit(r, v, tm, lights=(), outdoor_sky=None, outdoor_ground=None,
     rain_segs = []
     ground_segs = []
 
+    mob_fast = bool(getattr(r, "_mobile_fast", False))
     gx0 = math.floor((fx - 15.0) / _CELL_M)
     gx1 = math.floor((fx + 15.0) / _CELL_M)
     gz0 = math.floor((fz - 10.0) / _CELL_M)
     gz1 = math.floor((fz + 15.0) / _CELL_M)
     density = (1.0 if q >= 2 else 0.58) * min(1.3, intensity)
+    if mob_fast:
+        mob_mul = 0.45
+        try:
+            from mobile import is_low_ram as _is_lr_r
+            if _is_lr_r():
+                mob_mul = 0.32
+        except Exception:
+            pass
+        density = max(0.18, density * mob_mul)
 
-    for gz in range(gz0, gz1 + 1):
-        for gx in range(gx0, gx1 + 1):
-            h0 = ((gx * 73856093) ^ (gz * 19349663) ^ (seed * 83492791)) & 0xFFFFFFFF
-            # Tier-0 far mist drop + Tier-1/2 primary drop per cell.
-            n_drops = 2 if (q >= 2 and (h0 & 3) != 0) else 1
-            if q == 1 and (h0 & 7) < 3:
-                continue
-            for k in range(n_drops):
-                if k == 1 and density < 0.75 and (h0 & 1):
+    if use_gl and _np is not None:
+        np = _np
+        ix_a, iz_a, tier_a, spd_a, off_a, sph_a, cyc_a, h_a = _drop_lattice(
+            gx0, gx1, gz0, gz1, q, density, seed
+        )
+        if len(ix_a):
+            phase_a = (t_s * spd_a + off_a * cyc_a) % cyc_a
+            fmask = phase_a < _FALL_H
+            if np.any(fmask):
+                ph = phase_a[fmask]
+                ftier = tier_a[fmask]
+                fix = ix_a[fmask]
+                fiz = iz_a[fmask]
+                y = _FALL_H - ph
+                x = fix - wx * y
+                z = fiz - wz * y
+                base_ln = np.where(ftier == 0, 0.40, np.where(ftier == 1, 0.62, 0.86))
+                ln = np.minimum(base_ln, y + 0.08)
+                lmask = ln > 0.06
+                if np.any(lmask):
+                    x, y, z, ln, ftier = x[lmask], y[lmask], z[lmask], ln[lmask], ftier[lmask]
+                    tx = x - wx * ln
+                    ty = y + ln
+                    tz = z - wz * ln
+                    dx, dy, dz = x - cx, y - cy, z - cz
+                    pcz = dx * fw[0] + dy * fw[1] + dz * fw[2]
+                    tdx, tdy, tdz = tx - cx, ty - cy, tz - cz
+                    tpcz = tdx * fw[0] + tdy * fw[1] + tdz * fw[2]
+                    vis = (pcz > near) & (tpcz > near)
+                    if np.any(vis):
+                        x, y, z = x[vis], y[vis], z[vis]
+                        tx, ty, tz, ftier = tx[vis], ty[vis], tz[vis], ftier[vis]
+                        dx, dy, dz, pcz = dx[vis], dy[vis], dz[vis], pcz[vis]
+                        tdx, tdy, tdz, tpcz = tdx[vis], tdy[vis], tdz[vis], tpcz[vis]
+                        inv1 = foc / pcz
+                        hx = hw + (dx * rt[0] + dy * rt[1] + dz * rt[2]) * inv1
+                        hy = hh - (dx * up[0] + dy * up[1] + dz * up[2]) * inv1
+                        inv2 = foc / tpcz
+                        tx2 = hw + (tdx * rt[0] + tdy * rt[1] + tdz * rt[2]) * inv2
+                        ty2 = hh - (tdx * up[0] + tdy * up[1] + tdz * up[2]) * inv2
+                        onscr = ~(
+                            ((hx < -32.0) & (tx2 < -32.0))
+                            | ((hx > max_x) & (tx2 > max_x))
+                            | ((hy < -32.0) & (ty2 < -32.0))
+                            | ((hy > max_y) & (ty2 > max_y))
+                        )
+                        if np.any(onscr):
+                            x, y, z = x[onscr], y[onscr], z[onscr]
+                            tx, ty, tz, ftier = tx[onscr], ty[onscr], tz[onscr], ftier[onscr]
+                            cr_a, cg_a, cb_a, lb_a = _lit_at_batch(x, y, z, packed_lights)
+                            has_sky = outdoor_sky is not None
+                            has_roof = roof_occlude is not None and cy > 3.5
+                            for idx in range(len(x)):
+                                xi, yi, zi = float(x[idx]), float(y[idx]), float(z[idx])
+                                if has_sky and yi < cy - 1.5:
+                                    tg = cy / (cy - yi)
+                                    if not outdoor_sky(cx + (xi - cx) * tg, cz + (zi - cz) * tg):
+                                        continue
+                                if has_roof and yi < 2.8:
+                                    tr = (cy - 3.0) / (cy - yi)
+                                    if roof_occlude(cx + (xi - cx) * tr, cz + (zi - cz) * tr):
+                                        continue
+                                ti = int(ftier[idx])
+                                lb = float(lb_a[idx])
+                                base_a = 44 if ti == 0 else (78 if ti == 1 else 108)
+                                alpha = min(205, int(base_a + lb * 96.0))
+                                ir = min(255, int(cr_a[idx]))
+                                ig = min(255, int(cg_a[idx]))
+                                ib = min(255, int(cb_a[idx]))
+                                head_w = (xi, yi, zi)
+                                tail_w = (float(tx[idx]), float(ty[idx]), float(tz[idx]))
+                                if ti == 0 or mob_fast:
+                                    w_head = 0.9 if ti == 0 else (1.15 if ti == 1 else 1.40)
+                                    rain_segs.append((tail_w, head_w, (ir, ig, ib, alpha), w_head))
+                                else:
+                                    mid_w = (
+                                        tail_w[0] + (head_w[0] - tail_w[0]) * 0.45,
+                                        tail_w[1] + (head_w[1] - tail_w[1]) * 0.45,
+                                        tail_w[2] + (head_w[2] - tail_w[2]) * 0.45,
+                                    )
+                                    w_head = 1.15 if ti == 1 else 1.45
+                                    rain_segs.append((tail_w, mid_w, (ir, ig, ib, int(alpha * 0.40)), 0.85))
+                                    rain_segs.append((mid_w, head_w, (ir, ig, ib, alpha), w_head))
+                                    if lb > 0.35:
+                                        glint_w = (
+                                            tail_w[0] + (head_w[0] - tail_w[0]) * 0.78,
+                                            tail_w[1] + (head_w[1] - tail_w[1]) * 0.78,
+                                            tail_w[2] + (head_w[2] - tail_w[2]) * 0.78,
+                                        )
+                                        gr = min(255, int(ir * 1.15 + 24))
+                                        gg = min(255, int(ig * 1.15 + 24))
+                                        gb = min(255, int(ib * 1.15 + 24))
+                                        rain_segs.append((glint_w, head_w, (gr, gg, gb, min(225, alpha + 30)), w_head + 0.15))
+
+            smask = (~fmask) & (tier_a >= 1) if not mob_fast else np.zeros(0, dtype=bool)
+            if len(smask) and np.any(smask):
+                six = ix_a[smask]
+                siz = iz_a[smask]
+                su_a = (phase_a[smask] - _FALL_H) / sph_a[smask]
+                sh_a = h_a[smask]
+                dx, sdy, dz = six - cx, 0.025 - cy, siz - cz
+                pcz = dx * fw[0] + sdy * fw[1] + dz * fw[2]
+                vis = pcz > near
+                if np.any(vis):
+                    six, siz, su_a, sh_a = six[vis], siz[vis], su_a[vis], sh_a[vis]
+                    dx, dz, pcz = dx[vis], dz[vis], pcz[vis]
+                    inv = foc / pcz
+                    sx_p = hw + (dx * rt[0] + sdy * rt[1] + dz * rt[2]) * inv
+                    sy_p = hh - (dx * up[0] + sdy * up[1] + dz * up[2]) * inv
+                    onscr = (sx_p >= -48.0) & (sx_p <= max_x + 16.0) & (sy_p >= -48.0) & (sy_p <= max_y + 16.0)
+                    if np.any(onscr):
+                        six, siz, su_a, sh_a = six[onscr], siz[onscr], su_a[onscr], sh_a[onscr]
+                        cr_s, cg_s, cb_s, lb_s = _lit_at_batch(six, np.full(len(six), 0.08), siz, packed_lights)
+                        for idx in range(len(six)):
+                            ix_i, iz_i = float(six[idx]), float(siz[idx])
+                            if outdoor_ground is not None and not outdoor_ground(ix_i, iz_i):
+                                continue
+                            su = float(su_a[idx])
+                            hh_i = int(sh_a[idx])
+                            in_pud = bool(puddle_fn(ix_i, iz_i)) if puddle_fn is not None else False
+                            cr, cg, cb, lb = float(cr_s[idx]), float(cg_s[idx]), float(cb_s[idx]), float(lb_s[idx])
+                            eu = 1.0 - (1.0 - su) * (1.0 - su)
+                            rad = 0.045 + (0.28 if in_pud else 0.18) * eu
+                            ra = int((122 if in_pud else 68) * ((1.0 - su) ** 1.45) * (0.72 + 0.55 * lb))
+                            if ra > 8:
+                                rr, rg, rb = min(255, int(cr * 1.05 + 18)), min(255, int(cg * 1.05 + 18)), min(255, int(cb * 1.05 + 22))
+                                pts = []
+                                ok = True
+                                for hx_u, hz_u in _HEX:
+                                    wp = (ix_i + hx_u * rad, 0.025, iz_i + hz_u * rad * 0.86)
+                                    if proj(*wp) is None:
+                                        ok = False
+                                        break
+                                    pts.append(wp)
+                                if ok:
+                                    rcol = (rr, rg, rb, ra)
+                                    for i in range(6):
+                                        ground_segs.append((pts[i], pts[(i + 1) % 6], rcol, 1.05 if in_pud else 0.9))
+                                    if in_pud and su > 0.25:
+                                        su2 = (su - 0.25) / 0.75
+                                        rad2 = 0.03 + 0.16 * (1.0 - (1.0 - su2) ** 2)
+                                        ra2 = int(88 * ((1.0 - su2) ** 1.5) * (0.72 + 0.55 * lb))
+                                        if ra2 > 8:
+                                            pts2 = [(ix_i + hx_u * rad2, 0.025, iz_i + hz_u * rad2 * 0.86) for hx_u, hz_u in _HEX]
+                                            if all(proj(*p) is not None for p in pts2):
+                                                rcol2 = (rr, rg, rb, ra2)
+                                                for i in range(6):
+                                                    ground_segs.append((pts2[i], pts2[(i + 1) % 6], rcol2, 0.9))
+                                    if in_pud and lb > 0.15 and su < 0.5:
+                                        w0, w1 = (ix_i - 0.11, 0.028, iz_i), (ix_i + 0.11, 0.028, iz_i)
+                                        if proj(*w0) is not None and proj(*w1) is not None:
+                                            ground_segs.append((w0, w1, (min(255, rr + 24), min(255, rg + 24), min(255, rb + 24), min(160, ra + 24)), 1.1))
+                            if su < 0.28 and (in_pud or (hh_i & 3) == 0):
+                                cu = su / 0.28
+                                ca = int((145 if in_pud else 105) * (1.0 - cu) * (0.7 + 0.6 * lb))
+                                if ca > 10:
+                                    sh = 0.095 * math.sin(cu * math.pi)
+                                    sp_r = 0.065 * cu + 0.02
+                                    sr = min(255, int(cr * 1.1 + 22))
+                                    sg = min(255, int(cg * 1.1 + 22))
+                                    sb = min(255, int(cb * 1.1 + 26))
+                                    base_w = (ix_i, 0.025, iz_i)
+                                    if proj(*base_w) is not None:
+                                        scol = (sr, sg, sb, ca)
+                                        for ang_i in (0.4, 2.5, 4.6):
+                                            tip_w = (ix_i + math.cos(ang_i) * sp_r, 0.025 + sh, iz_i + math.sin(ang_i) * sp_r)
+                                            if proj(*tip_w) is not None:
+                                                ground_segs.append((base_w, tip_w, scol, 1.0))
+
+        if ground_segs:
+            r.add_lines3d(ground_segs, layer=GROUND_LAYER, depth_test=True)
+        if rain_segs:
+            r.add_lines3d(rain_segs, layer=RAIN_LAYER, depth_test=True)
+    else:
+        for gz in range(gz0, gz1 + 1):
+            for gx in range(gx0, gx1 + 1):
+                h0 = ((gx * 73856093) ^ (gz * 19349663) ^ (seed * 83492791)) & 0xFFFFFFFF
+                n_drops = 2 if (q >= 2 and (h0 & 3) != 0) else 1
+                if q == 1 and (h0 & 7) < 3:
                     continue
-                h = ((h0 + k * 2654435761) * 1597334677) & 0xFFFFFFFF
-                u = (h & 0xFFFF) / 65536.0
-                vv = ((h >> 16) & 0xFFFF) / 65536.0
-                ix = (gx + u) * _CELL_M
-                iz = (gz + vv) * _CELL_M
-
-                if k == 1:
-                    tier = 0
-                    spd = 10.8 + ((h >> 8) & 15) * 0.14
-                elif (h & 7) == 0:
-                    tier = 2
-                    spd = 15.6 + ((h >> 8) & 15) * 0.22
-                else:
-                    tier = 1
-                    spd = 13.2 + ((h >> 8) & 15) * 0.18
-
-                sp_h = spd * _SPLASH_DUR
-                cyc = _FALL_H + sp_h
-                off = ((h >> 12) & 0xFFF) / 4096.0
-                phase = (t_s * spd + off * cyc) % cyc
-
-                if phase < _FALL_H:
-                    y = _FALL_H - phase
-                    x = ix - wx * y
-                    z = iz - wz * y
-
-                    # Sightline indoor exclusion: never draw drops over interior floors.
-                    if outdoor_sky is not None and y < cy - 1.5:
-                        tg = cy / (cy - y)
-                        if not outdoor_sky(cx + (x - cx) * tg, cz + (z - cz) * tg):
-                            continue
-                    # Roof-plane occlusion behind uncut ~3 m buildings.
-                    if roof_occlude is not None and y < 2.8 and cy > 3.5:
-                        tr = (cy - 3.0) / (cy - y)
-                        if roof_occlude(cx + (x - cx) * tr, cz + (z - cz) * tr):
-                            continue
-
-                    ln = min((0.40 if tier == 0 else 0.62 if tier == 1 else 0.86), y + 0.08)
-                    if ln <= 0.06:
+                for k in range(n_drops):
+                    if k == 1 and density < 0.75 and (h0 & 1):
                         continue
-                    tx, ty, tz = x - wx * ln, y + ln, z - wz * ln
-                    cr, cg, cb, lb = _lit_at(x, y, z, packed_lights)
+                    h = ((h0 + k * 2654435761) * 1597334677) & 0xFFFFFFFF
+                    u = (h & 0xFFFF) / 65536.0
+                    vv = ((h >> 16) & 0xFFFF) / 65536.0
+                    ix = (gx + u) * _CELL_M
+                    iz = (gz + vv) * _CELL_M
 
-                    if use_gl:
-                        # add_lines3d takes WORLD-space endpoints; proj() is only
-                        # used here for the off-screen / near-plane cull.
-                        head_w, tail_w = (x, y, z), (tx, ty, tz)
-                        p_head = proj(*head_w)
-                        p_tail = proj(*tail_w)
-                        if p_head is None or p_tail is None:
-                            continue
-                        hx, hy = p_head
-                        tx2, ty2 = p_tail
-                        if (hx < -32.0 and tx2 < -32.0) or (hx > max_x and tx2 > max_x):
-                            continue
-                        if (hy < -32.0 and ty2 < -32.0) or (hy > max_y and ty2 > max_y):
-                            continue
-                        base_a = 44 if tier == 0 else (78 if tier == 1 else 108)
-                        alpha = min(205, int(base_a + lb * 96.0))
-                        ir, ig, ib = min(255, int(cr)), min(255, int(cg)), min(255, int(cb))
-                        if tier == 0:
-                            rain_segs.append((tail_w, head_w, (ir, ig, ib, alpha), 0.9))
-                        else:
-                            # Taper split is interpolated in world space; the
-                            # renderer projects each sub-segment itself.
-                            mid_w = (tail_w[0] + (head_w[0] - tail_w[0]) * 0.45,
-                                     tail_w[1] + (head_w[1] - tail_w[1]) * 0.45,
-                                     tail_w[2] + (head_w[2] - tail_w[2]) * 0.45)
-                            w_head = 1.15 if tier == 1 else 1.45
-                            rain_segs.append((tail_w, mid_w, (ir, ig, ib, int(alpha * 0.40)), 0.85))
-                            rain_segs.append((mid_w, head_w, (ir, ig, ib, alpha), w_head))
-                            if lb > 0.35:
-                                glint_w = (tail_w[0] + (head_w[0] - tail_w[0]) * 0.78,
-                                           tail_w[1] + (head_w[1] - tail_w[1]) * 0.78,
-                                           tail_w[2] + (head_w[2] - tail_w[2]) * 0.78)
-                                gr = min(255, int(ir * 1.15 + 24))
-                                gg = min(255, int(ig * 1.15 + 24))
-                                gb = min(255, int(ib * 1.15 + 24))
-                                rain_segs.append((glint_w, head_w, (gr, gg, gb, min(225, alpha + 30)), w_head + 0.15))
+                    if k == 1:
+                        tier = 0
+                        spd = 10.8 + ((h >> 8) & 15) * 0.14
+                    elif (h & 7) == 0:
+                        tier = 2
+                        spd = 15.6 + ((h >> 8) & 15) * 0.22
                     else:
+                        tier = 1
+                        spd = 13.2 + ((h >> 8) & 15) * 0.18
+
+                    sp_h = spd * _SPLASH_DUR
+                    cyc = _FALL_H + sp_h
+                    off = ((h >> 12) & 0xFFF) / 4096.0
+                    phase = (t_s * spd + off * cyc) % cyc
+
+                    if phase < _FALL_H:
+                        y = _FALL_H - phase
+                        x = ix - wx * y
+                        z = iz - wz * y
+                        if outdoor_sky is not None and y < cy - 1.5:
+                            tg = cy / (cy - y)
+                            if not outdoor_sky(cx + (x - cx) * tg, cz + (z - cz) * tg):
+                                continue
+                        if roof_occlude is not None and y < 2.8 and cy > 3.5:
+                            tr = (cy - 3.0) / (cy - y)
+                            if roof_occlude(cx + (x - cx) * tr, cz + (z - cz) * tr):
+                                continue
+                        ln = min((0.40 if tier == 0 else 0.62 if tier == 1 else 0.86), y + 0.08)
+                        if ln <= 0.06:
+                            continue
+                        tx, ty, tz = x - wx * ln, y + ln, z - wz * ln
+                        cr, cg, cb, lb = _lit_at(x, y, z, packed_lights)
                         k_sw = 0.28 + lb * 0.55 if tier > 0 else 0.18 + lb * 0.35
                         col_sw = (
                             max(0, min(255, int(36 + (cr - 36) * k_sw))),
@@ -296,46 +548,17 @@ def emit(r, v, tm, lights=(), outdoor_sky=None, outdoor_ground=None,
                             max(0, min(255, int(58 + (cb - 58) * k_sw))),
                         )
                         r.add_line3d((tx, ty, tz), (x, y, z), col_sw, 1, layer=RAIN_LAYER)
-                elif tier >= 1:
-                    if outdoor_ground is not None and not outdoor_ground(ix, iz):
-                        continue
-                    su = (phase - _FALL_H) / sp_h
-                    in_pud = bool(puddle_fn(ix, iz)) if puddle_fn is not None else False
-                    cr, cg, cb, lb = _lit_at(ix, 0.08, iz, packed_lights)
-                    eu = 1.0 - (1.0 - su) * (1.0 - su)
-                    rad = 0.045 + (0.28 if in_pud else 0.18) * eu
-                    ra = int((122 if in_pud else 68) * ((1.0 - su) ** 1.45) * (0.72 + 0.55 * lb))
-                    if ra > 8:
-                        rr, rg, rb = min(255, int(cr * 1.05 + 18)), min(255, int(cg * 1.05 + 18)), min(255, int(cb * 1.05 + 22))
-                        if use_gl:
-                            pts = []
-                            ok = True
-                            for hx_u, hz_u in _HEX:
-                                wp = (ix + hx_u * rad, 0.025, iz + hz_u * rad * 0.86)
-                                if proj(*wp) is None:
-                                    ok = False
-                                    break
-                                pts.append(wp)
-                            if ok:
-                                rcol = (rr, rg, rb, ra)
-                                for i in range(6):
-                                    ground_segs.append((pts[i], pts[(i + 1) % 6], rcol, 1.05 if in_pud else 0.9))
-                                if in_pud and su > 0.25:
-                                    su2 = (su - 0.25) / 0.75
-                                    rad2 = 0.03 + 0.16 * (1.0 - (1.0 - su2) ** 2)
-                                    ra2 = int(88 * ((1.0 - su2) ** 1.5) * (0.72 + 0.55 * lb))
-                                    if ra2 > 8:
-                                        pts2 = [(ix + hx_u * rad2, 0.025, iz + hz_u * rad2 * 0.86) for hx_u, hz_u in _HEX]
-                                        if all(proj(*p) is not None for p in pts2):
-                                            rcol2 = (rr, rg, rb, ra2)
-                                            for i in range(6):
-                                                ground_segs.append((pts2[i], pts2[(i + 1) % 6], rcol2, 0.9))
-                                # Subtle specular shimmer tick on puddle hits near light.
-                                if in_pud and lb > 0.15 and su < 0.5:
-                                    w0, w1 = (ix - 0.11, 0.028, iz), (ix + 0.11, 0.028, iz)
-                                    if proj(*w0) is not None and proj(*w1) is not None:
-                                        ground_segs.append((w0, w1, (min(255, rr + 24), min(255, rg + 24), min(255, rb + 24), min(160, ra + 24)), 1.1))
-                        else:
+                    elif tier >= 1:
+                        if outdoor_ground is not None and not outdoor_ground(ix, iz):
+                            continue
+                        su = (phase - _FALL_H) / sp_h
+                        in_pud = bool(puddle_fn(ix, iz)) if puddle_fn is not None else False
+                        cr, cg, cb, lb = _lit_at(ix, 0.08, iz, packed_lights)
+                        eu = 1.0 - (1.0 - su) * (1.0 - su)
+                        rad = 0.045 + (0.28 if in_pud else 0.18) * eu
+                        ra = int((122 if in_pud else 68) * ((1.0 - su) ** 1.45) * (0.72 + 0.55 * lb))
+                        if ra > 8:
+                            rr, rg, rb = min(255, int(cr * 1.05 + 18)), min(255, int(cg * 1.05 + 18)), min(255, int(cb * 1.05 + 22))
                             k_r = (0.35 if in_pud else 0.22) * (1.0 - su)
                             rcol_sw = (
                                 max(0, min(255, int(34 + (rr - 34) * k_r))),
@@ -348,30 +571,6 @@ def emit(r, v, tm, lights=(), outdoor_sky=None, outdoor_ground=None,
                                 r.add_line3d((ix + x0 * rad, 0.025, iz + z0 * rad * 0.86),
                                              (ix + x1 * rad, 0.025, iz + z1 * rad * 0.86),
                                              rcol_sw, 1, layer=GROUND_LAYER)
-                    # Upward micro splash crown right at impact.
-                    if su < 0.28 and (in_pud or (h & 3) == 0):
-                        cu = su / 0.28
-                        ca = int((145 if in_pud else 105) * (1.0 - cu) * (0.7 + 0.6 * lb))
-                        if ca > 10:
-                            sh = 0.095 * math.sin(cu * math.pi)
-                            sp_r = 0.065 * cu + 0.02
-                            sr = min(255, int(cr * 1.1 + 22))
-                            sg = min(255, int(cg * 1.1 + 22))
-                            sb = min(255, int(cb * 1.1 + 26))
-                            if use_gl:
-                                base_w = (ix, 0.025, iz)
-                                if proj(*base_w) is not None:
-                                    scol = (sr, sg, sb, ca)
-                                    for ang_i in (0.4, 2.5, 4.6):
-                                        tip_w = (ix + math.cos(ang_i) * sp_r, 0.025 + sh, iz + math.sin(ang_i) * sp_r)
-                                        if proj(*tip_w) is not None:
-                                            ground_segs.append((base_w, tip_w, scol, 1.0))
-
-    if use_gl:
-        if ground_segs:
-            r.add_lines3d(ground_segs, layer=GROUND_LAYER, depth_test=True)
-        if rain_segs:
-            r.add_lines3d(rain_segs, layer=RAIN_LAYER, depth_test=True)
 
     # Subtle humid rain-spray halo beneath the nearest outdoor streetlamps (GL High quality).
     if use_gl and q >= 2 and mist_lamps:

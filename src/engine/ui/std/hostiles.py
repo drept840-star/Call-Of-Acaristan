@@ -24,7 +24,21 @@ def draw(surface: pygame.Surface, theme: Theme, count: int, *, x: int = 20, y: i
 
     ``label`` is the legacy override: a ``{}``-template formatted with the count.
     """
-    surface.blit(theme.panel(BOX_W, BOX_H), (x, y))
     text = label.format(int(count)) if label is not None else T("hud.hostiles", n=int(count))
+    if theme.extra.get("minimal_hud", False):
+        col = theme.c_terminal if int(count) <= 0 else theme.c_amber
+        sh = theme.font_terminal_small.render(text, True, (6, 8, 10))
+        img = theme.font_terminal_small.render(text, True, col)
+        pw = img.get_width() + 22
+        ph = img.get_height() + 8
+        scrim = pygame.Surface((pw, ph), pygame.SRCALPHA)
+        scrim.fill((11, 12, 14, 180))
+        pygame.draw.rect(scrim, (54, 44, 32, 230), (0, 0, pw, ph), 1)
+        pygame.draw.rect(scrim, (*theme.c_amber[:3], 255), (0, 0, 3, ph))
+        surface.blit(scrim, (x - 8, y - 4))
+        surface.blit(sh, (x + 4, y + 1))
+        surface.blit(img, (x + 3, y))
+        return
+    surface.blit(theme.panel(BOX_W, BOX_H), (x, y))
     surface.blit(theme.font_terminal_small.render(text, True, theme.c_terminal),
                  (x + 10, y + 5))

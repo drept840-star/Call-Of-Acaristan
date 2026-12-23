@@ -33,31 +33,28 @@ class PacerTest(unittest.TestCase):
         self.assertEqual(p.n, 1)
         self.assertTrue(all(abs(d - STEP) < 1e-9 for d in dts[1:]))
 
-    def test_slow_frames_settle_on_two_steps(self):
+    def test_slow_frames_never_drop_to_two_steps(self):
         p, dts = _run(lambda i: 0.028, 200)
-        self.assertEqual(p.n, 2)
-        self.assertTrue(all(abs(d - 2 * STEP) < 1e-9 for d in dts[-100:]))
+        self.assertEqual(p.n, 1)
+        self.assertTrue(all(d >= STEP - 1e-9 for d in dts[-100:]))
 
-    def test_never_locks_below_30fps(self):
+    def test_never_locks_below_60hz_cadence(self):
         p, _ = _run(lambda i: 0.040, 200)
-        self.assertEqual(p.n, 2)
+        self.assertEqual(p.n, 1)
 
     def test_lone_spikes_keep_the_rate(self):
         p, _ = _run(lambda i: 0.09 if i % 30 == 0 else 0.008, 300)
         self.assertEqual(p.n, 1)
 
-    def test_climbs_back_after_load_drops(self):
-        p, _ = _run(lambda i: 0.028 if i < 100 else 0.006, 400)
-        self.assertEqual(p.n, 1)
-
-    def test_climbs_back_through_occasional_overruns(self):
-        # 14 ms frames with one 17 ms frame in ten: fits 60 fps, must not stay at 30
-        p, _ = _run(lambda i: 0.028 if i < 100 else (0.017 if i % 10 == 0 else 0.014), 600)
-        self.assertEqual(p.n, 1)
-
-    def test_borderline_frames_stay_at_two_steps(self):
+    def test_borderline_frames_stay_at_one_step(self):
         p, _ = _run(lambda i: 0.016, 400)
-        self.assertEqual(p.n, 2)
+        self.assertEqual(p.n, 1)
+
+    def test_frozen_clock_never_hangs(self):
+        p = Pacer(clock=lambda: 10.0, sleep=lambda _s: None)
+        p._precise = True
+        dt = p.wait()
+        self.assertGreaterEqual(dt, 0.0)
 
     def test_overrun_returns_real_duration(self):
         f = _Fake()

@@ -101,10 +101,10 @@ LAWN_SPAWNS = (
 # (kind, z, x offset from the corridor); spawned as the heli closes in.
 ROAD_SPAWNS = {
     1: (
-        ("rpg", 170, -22), ("tanker", 200, 5), ("aa", 212, 9), ("guard", 220, -2),
+        ("rpg", 170, -22), ("tanker", 200, 5), ("aa", 212, 9), ("guard", 204, -5.8), ("guard", 218, 5.8),
         ("rpg", 335, 22), ("jeep", 390, 4), ("aa", 420, -6), ("tanker", 430, -2),
         ("rpg", 545, -22), ("gunship", 630, 16), ("rpg", 745, 22), ("aa", 775, 9),
-        ("tanker", 785, 5), ("guard", 865, -3), ("rpg", 955, -22), ("aa", 1005, 8),
+        ("tanker", 785, 5), ("guard", 862, -5.6), ("guard", 872, 5.4), ("rpg", 955, -22), ("aa", 1005, 8),
         ("tanker", 1015, 4),
     ),
     2: (
@@ -1006,6 +1006,12 @@ class FlightScene:
         if self.ucilev is not None and self.ucilev.get("climax_t", -1.0) >= 0.0:
             return
         _, _, shk_s = _settings_fx()
+        try:
+            from mobile import MOBILE_HP_SCALE as _mob_hp_s, is_mobile as _is_mob_fl
+            if _is_mob_fl():
+                dmg /= _mob_hp_s
+        except Exception:
+            pass
         self.hull -= dmg
         self.hurt = min(1.0, self.hurt + dmg / 30.0)
         self.last_hurt = self.t
@@ -1237,12 +1243,12 @@ class FlightScene:
         vh = self._heli_vel()
         self.brass.append(dict(
             x=ej[0], y=ej[1], z=ej[2],
-            vx=vh[0] + rg_b[0] * 1.45 - up_b[0] * 0.65 + self.rng.uniform(-0.35, 0.35),
-            vy=vh[1] - 0.85 + self.rng.uniform(-0.25, 0.35),
-            vz=vh[2] + rg_b[2] * 1.45 - up_b[2] * 0.65 + self.rng.uniform(-0.35, 0.35),
+            vx=vh[0] + rg_b[0] * 2.35 - up_b[0] * 1.35 + self.rng.uniform(-0.25, 0.25),
+            vy=vh[1] - 1.45 + self.rng.uniform(-0.20, 0.20),
+            vz=vh[2] + rg_b[2] * 2.35 - up_b[2] * 1.35 + self.rng.uniform(-0.25, 0.25),
             ry=self.rng.uniform(0, 360), vry=self.rng.uniform(-520, 520), t0=self.t,
         ))
-        del self.brass[:-24]
+        del self.brass[:-14]
 
         best = 400.0
         if d[1] < -1e-6:
@@ -1375,9 +1381,12 @@ class FlightScene:
                 e["alive"] = False
                 continue
             if kind in ("guard", "rpg"):
-                aim_pose = dict(POSES["ready"], spine=4, lsh_p=80, rsh_p=80)
                 if kind == "rpg":
                     aim_pose = dict(POSES["ready"], rsh_p=146.0, rel=58.0, lsh_p=118.0, lel=42.0)
+                elif SECTIONS[self.cp][1] == "road":
+                    aim_pose = dict(POSES["crouch"], spine=14, lsh_p=78, rsh_p=78)
+                else:
+                    aim_pose = dict(POSES["ready"], spine=4, lsh_p=80, rsh_p=80)
                 e["pose"] = aim_pose
             if self.t < e["next"] or self.shootdown >= 0.0:
                 continue
@@ -1840,7 +1849,7 @@ class FlightScene:
                 br["vx"] *= 0.55
                 br["vz"] *= 0.55
             br["ry"] = (br["ry"] + br["vry"] * dt) % 360.0
-        self.brass = [br for br in self.brass if self.t - br["t0"] < 0.75]
+        self.brass = [br for br in self.brass if self.t - br["t0"] < 0.38]
         for pf in self.smoke_puffs:
             pf["x"] += pf["vx"] * dt
             pf["y"] += pf["vy"] * dt
@@ -2149,7 +2158,7 @@ class FlightScene:
     def _lights(self, tm):
         out = []
         now = self.t
-        # Warm interior cabin fill light so the clipped maru_gunship.glb steel & Maru stay readable at night
+        # Restrained cool-steel cockpit fill so the cabin & gunmetal LMG stay crisp (no warm muddy cast)
         hpos = self._heli_pos()
         hyaw = self._heli_yaw()
         hpitch, hroll = self._heli_tilt()
@@ -2157,7 +2166,24 @@ class FlightScene:
         _, _, _, _, info = CS.maru_gunship_parts()
         fy = float(info.get("floor_y", 0.574))
         dome_p = v_add(hpos, m_apply(hmat, (0.15, fy + 1.48, 0.55)))
-        out.append({"pos": dome_p, "color": (255, 168, 92), "intensity": 0.62, "range": 4.2})
+        out.append({"pos": dome_p, "color": (152, 168, 192), "intensity": 0.26, "range": 2.8})
+        # Strong downward volumetric white spotlight cast from Retardovici's VIP helicopter onto the wet street
+        rp = self.retardovici_pos()
+        if rp is not None and self.cp in (1, 2, 3) and self.r_down < 0.0:
+            ryaw = self.retardovici_yaw()
+            rroll = self.retardovici_roll()
+            r_nose = CS._xf((0.0, 0.52, 4.90), rp, ryaw, -6.0, rroll)
+            sw_x = math.sin(now * 1.15) * 0.22
+            f_r = R._fwd(ryaw, 0.0)
+            rg_r = R._right(ryaw)
+            dx = f_r[0] * 0.42 + rg_r[0] * sw_x
+            dy = -0.88
+            dz = f_r[2] * 0.42 + rg_r[2] * sw_x
+            dn = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+            out.append({
+                "pos": r_nose, "color": (232, 242, 255), "intensity": 3.4, "range": 84.0,
+                "kind": "spot", "dir": (dx / dn, dy / dn, dz / dn), "cone": 0.87, "shadow": True,
+            })
         if 0.0 <= now - self.last_fire < 0.055:
             _red, fl_red, _shk = _settings_fx()
             fk = 0.55 if fl_red else 1.0
@@ -2174,7 +2200,14 @@ class FlightScene:
             if u.get("light_on", True):
                 sp_w = CS._xf(UCILEV_ANCHORS["spotlight"], upos, uy, up, ur)
                 sw = 2.4 if u.get("maneuver") == "spotlight_sweep" else 1.75
-                out.append({"pos": sp_w, "color": (205, 228, 255), "intensity": sw, "range": 46.0})
+                dx = hpos[0] - sp_w[0]
+                dy = (hpos[1] - 0.6) - sp_w[1]
+                dz = hpos[2] - sp_w[2]
+                dn = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+                out.append({
+                    "pos": sp_w, "color": (205, 228, 255), "intensity": sw, "range": 54.0,
+                    "kind": "spot", "dir": (dx / dn, dy / dn, dz / dn), "cone": 0.78, "shadow": True,
+                })
             else:
                 tb_w = CS._xf(UCILEV_ANCHORS["turbine"], upos, uy, up, ur)
                 p3 = u.get("phase", 1) >= 3
@@ -2195,20 +2228,27 @@ class FlightScene:
         for fl in self.flare_fx[:2]:
             out.append({"pos": fl["pos"], "color": (255, 224, 134),
                         "intensity": 1.35, "range": 18.0})
-        if len(out) < 8:
-            out.extend(self.veh_fx.active_lights(cap=8 - len(out)))
-        if len(out) < 8:
+        if len(out) < 10:
+            out.extend(self.veh_fx.active_lights(cap=10 - len(out)))
+        if len(out) < 10:
             for e in self.targets:
                 if not e["alive"] and e["kind"] in ("aa", "tanker", "gunship") and not self.veh_fx.has_tag(id(e)):
                     out.append({"pos": (e["x"], e["y"] + 1.4, e["z"]),
                                 "color": (255, 136, 52), "intensity": 1.15, "range": 15.0})
-                    if len(out) >= 8:
+                    if len(out) >= 10:
                         break
-        return out[:8]
+        return out[:10]
 
     def _road_pools(self):
         out = []
         hp = self._heli_pos()
+        rp = self.retardovici_pos()
+        if rp is not None and self.cp in (1, 2, 3) and self.r_down < 0.0:
+            f_r = R._fwd(self.retardovici_yaw(), 0.0)
+            px = rp[0] + f_r[0] * 10.5
+            pz = rp[2] + f_r[2] * 10.5
+            out.append({"pos": (px, FS.surface_y(px, pz) + 0.5, pz), "range": 14.5,
+                        "color": (222, 236, 255), "intensity": 2.25})
         for e in self.targets:
             if e["kind"] == "aa" and e["alive"]:
                 out.append({"pos": (hp[0], 1.2, hp[2] + 8.0), "range": 10.0,
@@ -2253,9 +2293,16 @@ class FlightScene:
         cam_roll = 0.0 if red else clamp(hroll * 0.32, -7.0, 7.0)
         r = self._frame(eye, tgt, fov, tm, roll=cam_roll)
 
+        hpos = self._heli_pos()
+        in_city = self.cp in (1, 2)
+        on_r12 = (self.cp == 3)
         r.light_cap = 64
-        r.wetness = 0.48
-        fog_d = 0.0028
+        r.wetness = 0.82 if in_city else (0.70 if on_r12 else 0.44)
+        r.rain_ripples = 0.0 if red else (0.85 if (in_city or on_r12) else (0.35 if self.cp == 0 else 0.0))
+        r.lens_rain = 0.0 if red else (0.32 if (in_city or on_r12) else (0.16 if self.cp == 0 else 0.0))
+        fog_d = 0.0072 if in_city else (0.0078 if (on_r12 or self.cp == 4) else 0.0028)
+        fog_fall = 14.5 if in_city else (18.0 if (on_r12 or self.cp == 4) else 2.2)
+        fog_base = 0.0 if (in_city or self.cp == 0) else FS.surface_y(hpos[0], hpos[2])
         cloud_k = 0.0
         if self.handoff_t >= 0.0:
             hu = clamp((self.t - self.handoff_t) / HANDOFF_S, 0.0, 1.0)
@@ -2267,9 +2314,8 @@ class FlightScene:
             ck = cloud_k * cloud_k * (3.0 - 2.0 * cloud_k)
             r.fog_start = max(2.3, r.fog_start * (1.0 - 0.965 * ck))
             r.fog_end = max(4.8, r.fog_end * (1.0 - 0.975 * ck))
-        r.height_fog = (fog_d, 0.0, 2.2, FS.FOG)
+        r.height_fog = (fog_d, fog_base, fog_fall, FS.FOG)
 
-        hpos = self._heli_pos()
         if SECTIONS[self.cp][1] == "road":
             FS.draw_horizon_ring(r, hpos)
             FS.draw_corridor_fx(r, hpos, tm)
@@ -2357,17 +2403,20 @@ class FlightScene:
         self._hud(surface)
 
     def _draw_enemy_bullets(self, r, tm):
+        eye = self.eye()
         for b in self.bullets:
             u = clamp((self.t - b["t0"]) / max(1e-4, b["dur"]), 0.0, 1.0)
             a, c = b["start"], b["end"]
             u0 = max(0.0, u - (0.20 if b.get("heavy") else 0.14))
             p0 = tuple(a[i] + (c[i] - a[i]) * u0 for i in range(3))
             p1 = tuple(a[i] + (c[i] - a[i]) * u for i in range(3))
+            if math.dist(p0, eye) < 3.6 or math.dist(p1, eye) < 3.6:
+                continue
             if b.get("flak"):
                 col = (255, 112, 64)
             else:
                 col = (255, 186, 98) if b["heavy"] else (255, 218, 146)
-            r.add_line3d(p0, p1, col, 3 if b.get("flak") else (2 if b["heavy"] else 1), layer=2)
+            r.add_line3d(p0, p1, col, 2 if (b.get("flak") or b["heavy"]) else 1, layer=2)
 
     def _floor(self, x, z):
         if SECTIONS[self.cp][1] == "estate":
@@ -2377,6 +2426,8 @@ class FlightScene:
     def _draw_targets(self, r, tm):
         hp = self._heli_pos()
         estate = (SECTIONS[self.cp][1] == "estate")
+        mob_fast = bool(getattr(r, "_mobile_fast", False))
+        hz = hp[2]
         for e in self.targets:
             dead = not e["alive"]
             if dead and e["kind"] not in ("gunship", "guard", "rpg", "aa", "tanker", "jeep"):
@@ -2386,6 +2437,10 @@ class FlightScene:
             if dead and e["kind"] in ("guard", "rpg") and self.t - e["dead_t"] > 12.0:
                 continue
             kind = e["kind"]
+            if mob_fast and not estate and kind != "gunship":
+                dz_t = e["z"] - hz
+                if dz_t < -45.0 or dz_t > 200.0:
+                    continue
             pos = (e["x"], e["y"], e["z"])
             if kind in ("guard", "rpg"):
                 gk = ("guard", "heavy" if kind == "rpg" else R.GUARD_VIEW[e["slot"] % len(R.GUARD_VIEW)])
@@ -2472,6 +2527,8 @@ class FlightScene:
         return v
 
     def _hud(self, surface):
+        from core import subtitles_i18n as _i18n
+        from ui import tactical_hud as TH
         if self.hurt > 0.02:
             surface.fill((int(68 * clamp(self.hurt, 0.0, 1.0)), 0, 0), special_flags=pygame.BLEND_RGB_ADD)
         cx, cy = WIDTH // 2, HEIGHT // 2
@@ -2488,24 +2545,37 @@ class FlightScene:
             RH.callouts(surface, self)
             return
 
-        # 1. Top-Left: Objective plate
+        # 1. Top-Left: Objective plate with subtle smoked-glass micro-scrim
+        obj_head = _i18n.tr_objective(str(self._title)).upper()
+        obj_sub = _i18n.tr_objective(str(self.objective_text()))
+        w_head = H._render(font_terminal_small, obj_head, H.TEXT).get_width()
+        w_sub = H._render(font_terminal_small, obj_sub, H.DIM).get_width()
+        scrim_w = max(210, max(w_head, w_sub) + 34)
+        surface.blit(_glass_pane(scrim_w, 46, alpha=132, accent=(214, 176, 96), accent_side="left"),
+                     (H.MARGIN - 8, H.MARGIN - 5))
         H.objective(surface, self._title, self.objective_text())
 
-        # 2. Top-Center: Starboard Bay Threat Compass Tape
-        comp_w, comp_h = 260, 22
-        comp_x, comp_y = cx - comp_w // 2, 18
-        pygame.draw.rect(surface, (14, 18, 26, 170), (comp_x, comp_y, comp_w, comp_h))
-        pygame.draw.line(surface, (164, 152, 120), (cx, comp_y), (cx, comp_y + 6), 2)
+        # 2. Top-Center: Translucent smoked-glass starboard threat compass ribbon
+        comp_w, comp_h = 264, 20
+        comp_x, comp_y = cx - comp_w // 2, 16
+        surface.blit(_glass_pane(comp_w, comp_h, alpha=138, accent=None, border=(72, 68, 58)),
+                     (comp_x, comp_y))
+        for tick_d in range(-75, 76, 15):
+            tx = int(cx + (tick_d / 95.0) * (comp_w * 0.46))
+            th = 5 if (tick_d % 30 == 0) else 3
+            pygame.draw.line(surface, (76, 82, 94), (tx, comp_y + 1), (tx, comp_y + th), 1)
+        pygame.draw.polygon(surface, H.ACCENT,
+                            [(cx, comp_y + 5), (cx - 3, comp_y + 1), (cx + 3, comp_y + 1)])
         cur_rel = self._rel_yaw_cabin()
         for stop_deg, foot_dir in ((REL_YAW_LIM[0], 4), (REL_YAW_LIM[1], -4)):
             d_stop = stop_deg - cur_rel
             if abs(d_stop) <= 95.0:
                 sx_stop = int(cx + (d_stop / 95.0) * (comp_w * 0.46))
                 near = abs(d_stop) < 12.0
-                tcol = (218, 176, 86) if near else (88, 94, 108)
-                pygame.draw.line(surface, tcol, (sx_stop, comp_y + 3), (sx_stop, comp_y + comp_h - 4), 2 if near else 1)
+                tcol = (218, 176, 86) if near else (82, 88, 102)
+                pygame.draw.line(surface, tcol, (sx_stop, comp_y + 3), (sx_stop, comp_y + comp_h - 3), 2 if near else 1)
                 pygame.draw.line(surface, tcol, (sx_stop, comp_y + 3), (sx_stop + foot_dir, comp_y + 3), 1)
-                pygame.draw.line(surface, tcol, (sx_stop, comp_y + comp_h - 4), (sx_stop + foot_dir, comp_y + comp_h - 4), 1)
+                pygame.draw.line(surface, tcol, (sx_stop, comp_y + comp_h - 3), (sx_stop + foot_dir, comp_y + comp_h - 3), 1)
         aim_yaw = self.mount_yaw() + self.gy
         ex, _, ez = self.eye()
         for e in self.targets:
@@ -2514,30 +2584,34 @@ class FlightScene:
                 if abs(rel) <= 95.0:
                     px = int(cx + (rel / 95.0) * (comp_w * 0.46))
                     col = H.DANGER if e.get("ucilev") else (255, 168, 62)
-                    pygame.draw.circle(surface, col, (px, comp_y + 13), 4 if e.get("ucilev") else 3)
+                    pygame.draw.circle(surface, col, (px, comp_y + 12), 3 if e.get("ucilev") else 2)
         rp = self.retardovici_pos()
         if rp is not None:
             rel = R._wrap(R._yaw(rp[0] - ex, rp[2] - ez) - aim_yaw)
             if abs(rel) <= 95.0:
                 px = int(cx + (rel / 95.0) * (comp_w * 0.46))
-                pygame.draw.polygon(surface, H.ACCENT, [(px, comp_y + 8), (px - 4, comp_y + 16), (px + 4, comp_y + 16)])
+                pygame.draw.polygon(surface, H.ACCENT, [(px, comp_y + 7), (px - 4, comp_y + 15), (px + 4, comp_y + 15)])
         for rk in self.rockets:
             if rk["alive"] and not rk["unstoppable"] and rk.get("phase") != "ballistic":
                 rel = R._wrap(R._yaw(rk["p"][0] - ex, rk["p"][2] - ez) - aim_yaw)
                 if abs(rel) <= 95.0:
                     px = int(cx + (rel / 95.0) * (comp_w * 0.46))
-                    pygame.draw.circle(surface, H.DANGER, (px, comp_y + 13), 4)
+                    pygame.draw.circle(surface, H.DANGER, (px, comp_y + 12), 3)
 
-        # 3. Top-Right: Contextual Target Card
+        # 3. Top-Right: Contextual Target Card with smoked-glass micro-scrim
         if SECTIONS[self.cp][1] == "road" and self.cp < 4 and self.r_down < 0.0:
             frac = clamp(1.0 - (self.rdist - 44.0) / (ESCAPE_R - 44.0), 0.0, 1.0)
             col = H.DANGER if self.rdist > ESCAPE_R * 0.8 else H.ACCENT
+            tr_h = 74 if self.cp == 3 else 42
+            surface.blit(_glass_pane(208, tr_h, alpha=140, accent=col, accent_side="right"),
+                         (WIDTH - 224, 14))
             H._text(surface, font_terminal_small, "RETARDOVICI  %d M" % int(self.rdist), col,
-                    (WIDTH - 24, 18), "topright")
-            H._bar(surface, WIDTH - 204, 38, 180, frac, col, h=6)
+                    (WIDTH - 26, 18), "topright")
+            H._bar(surface, WIDTH - 208, 38, 182, frac, col, h=5, back=(34, 38, 46))
             if self.cp == 3:
-                H._text(surface, font_terminal_small, "TAIL ROTOR", H.TEXT, (WIDTH - 24, 52), "topright")
-                H._bar(surface, WIDTH - 204, 72, 180, max(0.0, self.tail_hp) / TAIL_HP_MAX, H.DANGER, h=6)
+                H._text(surface, font_terminal_small, "TAIL ROTOR", H.TEXT, (WIDTH - 26, 50), "topright")
+                H._bar(surface, WIDTH - 208, 70, 182, max(0.0, self.tail_hp) / TAIL_HP_MAX,
+                       H.DANGER, h=5, back=(44, 30, 32))
         elif self.cp == 4 and self.ucilev is not None:
             u = self.ucilev
             subs = u.get("subs", {})
@@ -2551,7 +2625,9 @@ class FlightScene:
                 ulbl = "UCILEV  //  II: ROCKET PODS"
             else:
                 ulbl = "UCILEV  //  III: TURBINE"
-            H._text(surface, font_terminal_small, ulbl, H.DANGER, (WIDTH - 24, 18), "topright")
+            surface.blit(_glass_pane(236, 44, alpha=148, accent=H.DANGER, accent_side="right"),
+                         (WIDTH - 252, 14))
+            H._text(surface, font_terminal_small, ulbl, H.DANGER, (WIDTH - 26, 18), "topright")
             seg_fracs = (
                 clamp(subs.get("spotlight", 0.0) / UCILEV_SUB_HP["spotlight"], 0.0, 1.0),
                 clamp((subs.get("pod_l", 0.0) + subs.get("pod_r", 0.0))
@@ -2560,7 +2636,7 @@ class FlightScene:
             )
             hit_flash = (self.t - u.get("sub_hit_t", -9.0)) < 0.10
             seg_w, gap_w = 66, 6
-            x0 = WIDTH - 24 - (seg_w * 3 + gap_w * 2)
+            x0 = WIDTH - 26 - (seg_w * 3 + gap_w * 2)
             for si, sf in enumerate(seg_fracs):
                 sx = x0 + si * (seg_w + gap_w)
                 if si + 1 < ph or (climax and si + 1 <= ph):
@@ -2588,7 +2664,7 @@ class FlightScene:
         gap = int((7.0 - 3.5 * ads_k) + 10.0 * self.heat)
         H.crosshair(surface, gap, hit_age=self.t - self.hit_mark, hit_kind=self.hit_kind,
                     tight=(ads_k > 0.45), lines=(ads_k < 0.45))
-        H.damage_arcs(surface, self.dmg_marks, self.t, life=0.9)
+        _draw_damage_chevrons(surface, self.dmg_marks, self.t, life=0.85)
 
         if getattr(self, "_tail_screen", None) is not None:
             scr, dist = self._tail_screen
@@ -2646,22 +2722,29 @@ class FlightScene:
                 H._text(surface, font_terminal_small, "M %dM" % int(round(dist)), col,
                         (ex_s, ey_s - 12 if ey_s > HEIGHT // 2 else ey_s + 12), anc)
 
-        # 7. Bottom-Left: Gunner Readout Card
-        x, y = 24, HEIGHT - 102
-        pygame.draw.rect(surface, (12, 14, 20, 175), (x - 8, y - 8, 268, 86))
+        # 7. Bottom-Left: Compact smoked-glass Gunner Readout Card (unified with ui/tactical_hud.py)
+        px_bl, py_bl = TH.HUD_MARGIN, HEIGHT - TH.HUD_MARGIN - 82
+        surface.blit(TH.tactical_panel_bg(258, 82, alpha=166), (px_bl, py_bl))
+        x, y = px_bl + 12, py_bl + 9
         H._text(surface, font_terminal_small, "HULL", H.TEXT, (x, y))
-        H._bar(surface, x + 70, y + 7, 180, self.hull / HULL, H.DANGER if self.hull < 35 else H.ACCENT, h=6)
+        H._bar(surface, x + 76, y + 6, 158, self.hull / HULL,
+               H.DANGER if self.hull < 35 else H.ACCENT, h=5, back=(34, 38, 46))
         H._text(surface, font_terminal_small, "BARREL" + ("  OVERHEAT" if self.overheat else ""),
-                H.DANGER if self.overheat else H.TEXT, (x, y + 24))
-        H._bar(surface, x + 70, y + 31, 180, self.heat, H.DANGER if self.heat > 0.75 else H.TEXT, h=6)
-        H._text(surface, font_terminal_small, "FLARES [F]", H.TEXT, (x, y + 48))
+                H.DANGER if self.overheat else H.TEXT, (x, y + 23))
+        H._bar(surface, x + 76, y + 29, 158, self.heat,
+               H.DANGER if self.heat > 0.75 else H.TEXT, h=5, back=(34, 38, 46))
+        H._text(surface, font_terminal_small, "FLARES [F]", H.TEXT, (x, y + 46))
         for fi in range(FLARES):
-            fcol = H.ACCENT if fi < self.flares else (48, 52, 60)
-            pygame.draw.rect(surface, fcol, (x + 92 + fi * 18, y + 51, 12, 10))
+            fcol = H.ACCENT if fi < self.flares else (40, 44, 52)
+            pygame.draw.rect(surface, fcol, (x + 92 + fi * 18, y + 49, 12, 9))
 
-        # 8. Bottom-Right: Controls Legend
-        H._text(surface, font_terminal_small, "LMB FIRE   RMB ADS   [F] FLARES", (156, 152, 138),
-                (WIDTH - 24, HEIGHT - 22), "bottomright", 200)
+        # 8. Bottom-Right: Subtle smoked-glass Controls Legend pill
+        ctrl_s = "LMB FIRE   RMB ADS   [F] FLARES"
+        cw = H._render(font_terminal_small, ctrl_s, H.DIM).get_width() + 20
+        surface.blit(_glass_pane(cw, 24, alpha=118, accent=None, border=(62, 64, 72)),
+                     (WIDTH - TH.HUD_MARGIN - cw, HEIGHT - TH.HUD_MARGIN - 24))
+        H._text(surface, font_terminal_small, ctrl_s, (186, 182, 168),
+                (WIDTH - TH.HUD_MARGIN - 10, HEIGHT - TH.HUD_MARGIN - 4), "bottomright", 220)
 
         # 9. Bottom-Center: Radio Callouts
         RH.callouts(surface, self)
@@ -2701,6 +2784,54 @@ def _charred_jeep():
 
 _SCENE = None
 _VEIL = [None]
+_GLASS = {}
+_DMG_RING = [None]
+
+
+def _glass_pane(w, h, alpha=142, accent=None, accent_side="left", border=(64, 58, 48)):
+    """Cached translucent smoked-glass backing surface (zero per-frame allocations)."""
+    key = (int(w), int(h), int(alpha), accent, accent_side, border)
+    surf = _GLASS.get(key)
+    if surf is None:
+        if len(_GLASS) > 96:
+            _GLASS.clear()
+        surf = pygame.Surface((int(w), int(h)), pygame.SRCALPHA)
+        surf.fill((10, 12, 16, int(alpha)))
+        pygame.draw.rect(surf, (*border, 196), (0, 0, int(w), int(h)), 1)
+        if accent is not None:
+            ax = 0 if accent_side == "left" else max(0, int(w) - 2)
+            pygame.draw.rect(surf, (*accent, 235), (ax, 0, 2, int(h)))
+        if pygame.display.get_init() and pygame.display.get_surface() is not None:
+            surf = surf.convert_alpha()
+        _GLASS[key] = surf
+    return surf
+
+
+def _draw_damage_chevrons(surface, marks, now, life=0.85):
+    """Subtle alpha-blended directional hit chevrons on a cached ring (replaces flat solid arc)."""
+    active = [(t0, b) for t0, b in marks if 0.0 <= now - t0 < life]
+    if not active:
+        return
+    size = 288
+    ring = _DMG_RING[0]
+    if ring is None:
+        ring = _DMG_RING[0] = pygame.Surface((size, size), pygame.SRCALPHA)
+    ring.fill((0, 0, 0, 0))
+    c = size // 2
+    rad = 124.0
+    for t0, bearing in active:
+        k = clamp(1.0 - (now - t0) / life, 0.0, 1.0)
+        ang = math.radians(-90.0 - bearing)
+        ca, sa = math.cos(ang), math.sin(ang)
+        px, py = -sa, ca
+        tip = (c + ca * (rad + 10.0), c + sa * (rad + 10.0))
+        l_pt = (c + ca * (rad - 3.0) - px * 11.0, c + sa * (rad - 3.0) - py * 11.0)
+        r_pt = (c + ca * (rad - 3.0) + px * 11.0, c + sa * (rad - 3.0) + py * 11.0)
+        in_pt = (c + ca * (rad + 2.0), c + sa * (rad + 2.0))
+        a_val = int(175 * (k ** 1.15))
+        pygame.draw.polygon(ring, (220, 52, 42, a_val), [tip, l_pt, in_pt, r_pt])
+        pygame.draw.lines(ring, (255, 136, 98, min(220, a_val + 30)), False, [l_pt, tip, r_pt], 1)
+    surface.blit(ring, (WIDTH // 2 - c, HEIGHT // 2 - c))
 
 
 def _get_veil(alpha):

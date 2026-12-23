@@ -247,6 +247,8 @@ def _dlg_press(key):
 def handle_dialogue_event(event):
     if event.type == pygame.KEYDOWN:
         _dlg_press(event.key)
+    elif event.type == pygame.MOUSEBUTTONDOWN and getattr(event, "button", 0) == 1:
+        _dlg_press(pygame.K_RETURN)
 
 
 def _finish_maru_dialogue():
@@ -317,8 +319,10 @@ def _enter_printworks():
     _snap_camera_safe()
     STATE.mission5_printworks_checkpoint_reached = True
     try:
-        from core.save_system import set_slot_progress
+        from core.save_system import set_slot_progress, record_campaign_choice
         set_slot_progress("m5", checkpoint="printworks")
+        record_campaign_choice("m5_guard_kills", int(getattr(STATE, "m5_guard_kills", 0) or 0))
+        record_campaign_choice("m5_civ_saved", bool(getattr(STATE, "m5_civ_saved", False)))
     except Exception:
         pass
     STATE.m5_maru_hp = STATE.m5_maru["hp"] if STATE.m5_maru else M5_MARU_MAX_HP

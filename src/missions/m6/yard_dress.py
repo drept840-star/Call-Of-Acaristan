@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 
 from engine3d import tex
-from engine3d.core import box, quad_xz
+from engine3d.core import box, quad_xz, rot_y
 from missions.m6 import bloc3d as B
 from missions.m6 import palette3d as P
 
@@ -23,9 +23,10 @@ from missions.m6 import palette3d as P
 SOLIDS = (
     ("container", -20.0, -18.1, 6.1, 2.4, 5.3),     # a stack of two
     ("pallets", -14.4, -18.3, 1.2, 1.2, 1.2),
-    ("barrels", -11.2, -18.4, 1.3, 0.9, 0.95),
-    ("van", 14.2, -17.9, 5.2, 2.1, 2.0),
-    ("crates", 19.2, -18.4, 1.9, 1.3, 1.5),
+    ("barrels", -11.2, -18.4, 1.4, 1.0, 0.95),
+    ("van", 10.0, -17.9, 5.0, 2.2, 2.9),            # clear of expanded Signal Box
+    ("truck", -17.5, -14.6, 5.5, 2.4, 3.2),         # west service bay (truck_m7)
+    ("crates", 21.2, -18.2, 1.9, 1.3, 1.5),
     ("tyres", 28.3, -17.7, 1.2, 1.2, 1.0),
     ("drums", -27.5, -15.6, 1.2, 1.2, 1.0),
     ("drums", -27.5, -3.6, 1.2, 1.2, 1.0),
@@ -38,10 +39,25 @@ _SNOW = (176, 186, 202)
 _POST = (34, 36, 42)
 _STEEL = (58, 66, 78)
 
-# Lamp points filled by ``skyline``: yard3d reads them every frame for halos.
+# Lamp points filled by ``skyline`` / ``dress``: yard3d reads them every frame for halos.
 BEACONS = []        # (x, y, z) aviation lamps on stacks, masts and towers
 SIGN_LAMPS = []     # (x, y, z) sodium lamp heads over the lit signs
 SEARCHLIGHTS = []   # ((x, y, z), facing) watchtower lenses
+SIGNAL_LAMPS = []   # ((x, y, z), (r, g, b)) overhead gantry & switch-stand aspects
+
+
+def _add_baked(add, ref, pos, *, scale=1.0, yaw=0.0, screen=None):
+    """Place a baked ``ae.mesh/1`` prop from ``src/game/content/meshes/``."""
+    try:
+        from game import scenery3d as _sc  # lazy: keep module load light
+        src = _sc.prop(ref, screen=screen)
+    except Exception:
+        src = None
+    if src is None:
+        return False
+    m = tuple(c * scale for c in rot_y(yaw))
+    add(src, m, pos)
+    return True
 
 
 def blockers():
@@ -182,40 +198,72 @@ def _prop(add, kind, x, z, w, d, h):
                     center=(x, 0.3 + lvl * 0.42, z)))
         add(box(w + 0.1, 0.1, d + 0.1, _SNOW, center=(x, 1.2, z)))
     elif kind == "barrels":
-        for bx, bz, col in ((-0.35, -0.2, (170, 60, 40)), (0.3, -0.1, (60, 96, 140)),
-                            (0.0, 0.25, (178, 150, 54))):
-            add(box(0.55, 0.95, 0.55, tex("rust", like=col, tint=True),
-                    center=(x + bx, 0.48, z + bz)))
-            add(box(0.58, 0.06, 0.58, (30, 32, 38), center=(x + bx, 0.7, z + bz)))
+        for i, (bx, bz, col) in enumerate(((-0.36, -0.20, (170, 60, 40)),
+                                           (0.34, -0.14, (60, 96, 140)),
+                                           (0.0, 0.28, (178, 150, 54)))):
+            if not _add_baked(add, "barrel", (x + bx, 0.04, z + bz),
+                              scale=0.88, yaw=i * 47.0):
+                add(box(0.55, 0.95, 0.55, tex("rust", like=col, tint=True),
+                        center=(x + bx, 0.48, z + bz)))
+                add(box(0.58, 0.06, 0.58, (30, 32, 38),
+                        center=(x + bx, 0.7, z + bz)))
+            else:
+                add(box(0.46, 0.035, 0.46, _SNOW,
+                        center=(x + bx, 0.85, z + bz)))
     elif kind == "van":
-        add(box(w, 1.25, d, tex("steel", like=(186, 190, 196), tint=True),
-                center=(x, 0.95, z), seg=3))
-        add(box(w * 0.55, 0.75, d * 0.92, tex("steel", like=(170, 176, 184), tint=True),
-                center=(x - 0.6, 1.95, z)))
-        add(box(w * 0.28, 0.6, d * 0.94, (28, 36, 48), center=(x + w * 0.34, 1.35, z)))
-        for wx in (-1.6, 1.7):
-            for wz in (-1.0, 1.0):
-                add(box(0.7, 0.7, 0.26, (22, 24, 28), center=(x + wx, 0.38, z + wz)))
-        for lz in (-0.7, 0.7):
-            add(box(0.04, 0.22, 0.3, (255, 251, 206),
-                    center=(x + w * 0.5 + 0.01, 0.9, z + lz), emissive=True))
-        add(box(w * 0.55 + 0.1, 0.08, d * 0.92 + 0.1, _SNOW, center=(x - 0.6, 2.34, z)))
+        placed = _add_baked(add, "krap_van", (x, 0.04, z), scale=0.68, yaw=0.0)
+        if not placed:
+            placed = _add_baked(add, "m3_van", (x, 0.04, z), scale=0.78, yaw=90.0)
+        if not placed:
+            add(box(w, 1.25, d, tex("steel", like=(186, 190, 196), tint=True),
+                    center=(x, 0.95, z), seg=3))
+            add(box(w * 0.55, 0.75, d * 0.92, tex("steel", like=(170, 176, 184), tint=True),
+                    center=(x - 0.6, 1.95, z)))
+            add(box(w * 0.28, 0.6, d * 0.94, (28, 36, 48), center=(x + w * 0.34, 1.35, z)))
+            for wx in (-1.6, 1.7):
+                for wz in (-1.0, 1.0):
+                    add(box(0.7, 0.7, 0.26, (22, 24, 28), center=(x + wx, 0.38, z + wz)))
+            for lz in (-0.7, 0.7):
+                add(box(0.04, 0.22, 0.3, (255, 251, 206),
+                        center=(x + w * 0.5 + 0.01, 0.9, z + lz), emissive=True))
+            add(box(w * 0.55 + 0.1, 0.08, d * 0.92 + 0.1, _SNOW, center=(x - 0.6, 2.34, z)))
+    elif kind == "truck":
+        if not _add_baked(add, "truck_m7", (x, 0.04, z), scale=0.88, yaw=0.0):
+            add(box(w, 1.8, d, tex("steel", like=(68, 76, 62), tint=True),
+                    center=(x, 1.1, z), seg=3))
+            add(box(1.7, 1.2, d * 0.92, tex("steel", like=(56, 64, 52), tint=True),
+                    center=(x + w * 0.32, 2.3, z)))
+            add(box(w * 0.62, 0.08, d * 0.9, _SNOW, center=(x - 0.6, 2.04, z)))
     elif kind == "crates":
-        add(box(w, 0.75, d, tex("crate", like=(124, 98, 60), tint=True),
-                center=(x, 0.38, z)))
-        add(box(w * 0.7, 0.75, d * 0.8, tex("crate", like=(108, 84, 52), tint=True),
-                center=(x + 0.2, 1.13, z)))
-        add(box(w * 0.7 + 0.08, 0.08, d * 0.8 + 0.08, _SNOW, center=(x + 0.2, 1.52, z)))
+        placed = _add_baked(add, "ammo_crate", (x - 0.48, 0.04, z - 0.12), scale=1.35, yaw=6.0)
+        if placed:
+            _add_baked(add, "ammo_crate", (x + 0.46, 0.04, z + 0.10), scale=1.35, yaw=-11.0)
+            _add_baked(add, "ammo_crate", (x + 0.04, 0.66, z - 0.04), scale=1.30, yaw=18.0)
+            add(box(0.95, 0.05, 0.56, _SNOW, center=(x + 0.04, 1.28, z - 0.04)))
+        else:
+            add(box(w, 0.75, d, tex("crate", like=(124, 98, 60), tint=True),
+                    center=(x, 0.38, z)))
+            add(box(w * 0.7, 0.75, d * 0.8, tex("crate", like=(108, 84, 52), tint=True),
+                    center=(x + 0.2, 1.13, z)))
+            add(box(w * 0.7 + 0.08, 0.08, d * 0.8 + 0.08, _SNOW, center=(x + 0.2, 1.52, z)))
     elif kind == "tyres":
         for lvl in range(4):
             add(box(0.95, 0.24, 0.95, (22, 24, 28), center=(x, 0.14 + lvl * 0.26, z)))
         add(box(0.8, 0.06, 0.8, _SNOW, center=(x, 1.06, z)))
     elif kind == "drums":
-        for dx in (-0.3, 0.3):
-            for dz in (-0.3, 0.3):
-                add(box(0.5, 0.9, 0.5, tex("rust", like=(70, 96, 70), tint=True),
-                        center=(x + dx, 0.45, z + dz)))
-                add(box(0.52, 0.05, 0.52, (28, 34, 30), center=(x + dx, 0.6, z + dz)))
+        idx = 0
+        for dx in (-0.34, 0.34):
+            for dz in (-0.34, 0.34):
+                idx += 1
+                if not _add_baked(add, "barrel", (x + dx, 0.04, z + dz),
+                                  scale=0.84, yaw=idx * 37.0):
+                    add(box(0.5, 0.9, 0.5, tex("rust", like=(70, 96, 70), tint=True),
+                            center=(x + dx, 0.45, z + dz)))
+                    add(box(0.52, 0.05, 0.52, (28, 34, 30),
+                            center=(x + dx, 0.6, z + dz)))
+                else:
+                    add(box(0.42, 0.03, 0.42, _SNOW,
+                            center=(x + dx, 0.81, z + dz)))
     elif kind == "pipes":
         for row in range(3):
             for k in range(3 - row):
@@ -228,10 +276,55 @@ def _prop(add, kind, x, z, w, d, h):
                         center=(x - w * 0.5 + 0.3 + i * 0.6 + row * 0.3, 0.16 + row * 0.27, z)))
 
 
+def _signal_gantry(add, gx):
+    """Overhead steel signal gantry tying the existing track posts (z=1.8..-7.2)."""
+    steel = tex("steel", like=_STEEL, tint=True)
+    dark = (34, 38, 44)
+    # Lattice crossbeam spanning z = -7.2 .. 1.8 at y = 5.95 .. 6.45
+    add(box(0.28, 0.14, 9.4, steel, center=(gx, 6.42, -2.7), seg=4))
+    add(box(0.28, 0.14, 9.4, steel, center=(gx, 5.92, -2.7), seg=4))
+    for i in range(10):
+        zz = -6.9 + i * 0.94
+        add(box(0.18, 0.52, 0.08, dark, center=(gx, 6.17, zz)))
+    # Top walkway grating & hand-rail
+    add(box(0.58, 0.05, 9.2, (46, 50, 58), center=(gx, 6.52, -2.7), seg=4))
+    add(box(0.05, 0.05, 9.2, dark, center=(gx - 0.26, 7.15, -2.7), seg=4))
+    add(box(0.05, 0.05, 9.2, dark, center=(gx + 0.26, 7.15, -2.7), seg=4))
+    for i in range(6):
+        zz = -7.0 + i * 1.72
+        add(box(0.05, 0.65, 0.05, dark, center=(gx - 0.26, 6.84, zz)))
+        add(box(0.05, 0.65, 0.05, dark, center=(gx + 0.26, 6.84, zz)))
+    # Twin railway signal aspect heads hanging over the main and carriage tracks
+    for sz, col in ((-4.4, (238, 56, 42)), (0.0, (74, 214, 126))):
+        add(box(0.28, 0.72, 0.26, (22, 24, 28), center=(gx, 5.45, sz)))
+        add(box(0.32, 0.10, 0.12, (28, 30, 34), center=(gx, 5.66, sz)))
+        add(box(0.18, 0.18, 0.30, col, center=(gx, 5.56, sz), emissive=True))
+        SIGNAL_LAMPS.append(((gx, 5.56, sz), col))
+
+
+def _switch_stand(add, x, z, aspect=(232, 168, 54)):
+    """Manual railway turnout switch stand: cast base, counterweight lever, lantern."""
+    add(box(0.42, 0.14, 0.42, (36, 38, 42), center=(x, 0.11, z)))
+    add(box(0.10, 0.96, 0.10, _STEEL, center=(x, 0.62, z)))
+    add(box(0.46, 0.06, 0.06, (164, 52, 42), center=(x + 0.20, 0.44, z)))
+    add(box(0.14, 0.14, 0.14, (28, 30, 34), center=(x + 0.42, 0.44, z)))
+    add(box(0.22, 0.22, 0.22, (28, 30, 34), center=(x, 1.18, z)))
+    add(box(0.16, 0.16, 0.24, aspect, center=(x, 1.18, z), emissive=True))
+    SIGNAL_LAMPS.append(((x, 1.18, z), aspect))
+
+
 def dress(add, wall_w, wall_e, wall_s, road_x):
     """Add every prop, sign, marking and drift to ``add`` (a Mesh.add)."""
+    del SIGNAL_LAMPS[:]
     for kind, x, z, w, d, h in SOLIDS:
         _prop(add, kind, x, z, w, d, h)
+    # overhead steel signal gantries spanning the tracks + rail switch stands
+    for gx in (-7.0, 13.0):
+        _signal_gantry(add, gx)
+    for sx, sz, col in ((20.5, -7.8, (236, 174, 58)),
+                        (-5.2, -7.8, (74, 214, 126)),
+                        (11.4, -2.5, (236, 174, 58))):
+        _switch_stand(add, sx, sz, col)
     # service clutter: drums, a trolley and a maintenance caddy against the
     # walls, where it frames the lanes without narrowing them
     for x, z in ((-25.9, -12.4), (-24.8, -13.1)):
@@ -249,11 +342,11 @@ def dress(add, wall_w, wall_e, wall_s, road_x):
     for i in range(3):
         add(box(1.8, 0.10, 0.34, (54, 46, 36),
                 center=(-22.8, 0.06 + i * 0.11, -8.4 + i * 0.06)))
-    # painted edge lines and an old oil stain around the service bay
-    for z0 in (-14.0, -8.0, -2.0, 4.0):
-        add(quad_xz(-20.5, z0, -15.2, z0 + 0.08, 0.058, (162, 140, 68)))
-    add(quad_xz(-19.6, -11.4, -15.6, -8.2, 0.052, (30, 34, 40)))
-    add(quad_xz(-19.0, -10.8, -16.2, -8.8, 0.055, (42, 48, 58)))
+    # painted edge lines and an old oil stain framing the west truck service bay
+    for z0 in (-16.2, -13.0, -8.0, -2.0):
+        add(quad_xz(-20.8, z0, -14.2, z0 + 0.08, 0.058, (162, 140, 68)))
+    add(quad_xz(-20.2, -15.8, -14.8, -13.4, 0.052, (28, 32, 38)))
+    add(quad_xz(-19.4, -15.4, -15.6, -13.8, 0.055, (40, 46, 56)))
 
     # a pipe run and wall lamps along the south wall; warning signs
     add(box(wall_e - wall_w - 2.0, 0.16, 0.16, _STEEL,
@@ -274,29 +367,51 @@ def dress(add, wall_w, wall_e, wall_s, road_x):
     for bx, text in ((-18.0, "МИР"), (18.0, "ТРУД")):
         B.banner(add, text, (bx, 3.6, wall_s + 0.06), "+z", px=0.10)
     # painted ground: the road's centre line, stop line and hazard bars at the
-    # south gate, puddles, a manhole and the drifts piled against the walls
+    # south gate, reflective puddles, a manhole and sculpted drifts
     for z0 in range(-19, 8, 3):
         add(quad_xz(road_x - 0.08, z0, road_x + 0.08, z0 + 1.6, 0.052, (150, 154, 150)))
     add(quad_xz(road_x - 2.0, -16.8, road_x + 2.2, -16.55, 0.052, (176, 172, 150)))
     for i in range(10):
         add(quad_xz(road_x - 2.1 + i * 0.44, wall_s + 0.5, road_x - 1.8 + i * 0.44,
                     wall_s + 1.0, 0.054, (200, 160, 40) if i % 2 else (40, 40, 44)))
-    for px, pz, pw, pd in ((2.0, -11.0, 3.4, 1.8), (-12.0, -9.6, 4.2, 2.2),
-                           (10.4, -4.8, 2.6, 1.6), (-20.0, -4.0, 3.0, 1.6),
-                           (6.0, -16.0, 2.4, 1.2), (28.0, -4.0, 1.8, 2.8)):
-        add(quad_xz(px - pw * 0.5, pz - pd * 0.5, px + pw * 0.5, pz + pd * 0.5, 0.056,
-                    (52, 66, 88)))
-        add(quad_xz(px - pw * 0.3, pz - pd * 0.3, px + pw * 0.3, pz + pd * 0.3, 0.058,
-                    (70, 86, 112)))
+    for px, pz, pw, pd in ((2.0, -11.8, 3.8, 2.0), (-12.0, -6.2, 4.2, 2.0),
+                           (10.4, -3.2, 3.2, 1.8), (-20.0, -3.6, 3.4, 1.8),
+                           (6.0, -15.6, 2.8, 1.5), (27.8, -4.0, 2.0, 3.2),
+                           (17.5, -12.2, 2.4, 1.2)):
+        # Layered icy rim + dark specular core (picks up GL r.wetness reflections)
+        add(quad_xz(px - pw * 0.54, pz - pd * 0.54, px + pw * 0.54, pz + pd * 0.54,
+                    0.053, (88, 102, 124), layer=1))
+        add(quad_xz(px - pw * 0.46, pz - pd * 0.46, px + pw * 0.46, pz + pd * 0.46,
+                    0.056, (34, 46, 66), layer=1))
+        add(quad_xz(px - pw * 0.28, pz - pd * 0.28, px + pw * 0.28, pz + pd * 0.28,
+                    0.058, (54, 72, 98), layer=1))
     add(box(0.9, 0.04, 0.9, (30, 32, 38), center=(-4.0, 0.06, -3.4)))
     add(box(0.55, 0.045, 0.55, (46, 50, 58), center=(-4.0, 0.065, -3.4)))
     snow = tex("snow", like=_SNOW)
+    snow_hi = tex("snow", like=(196, 206, 222))
     for i in range(34):
-        add(box(0.8 + 0.7 * _hash(i, 11), 0.10 + 0.10 * _hash(i, 12), 0.45, snow,
-                center=(wall_w + 1.2 + i * 1.7, 0.07, wall_s + 0.55 + 0.2 * _hash(i, 13))))
+        w0 = 0.9 + 0.8 * _hash(i, 11)
+        h0 = 0.14 + 0.16 * _hash(i, 12)
+        cx0 = wall_w + 1.2 + i * 1.7
+        cz0 = wall_s + 0.55 + 0.25 * _hash(i, 13)
+        add(box(w0, h0, 0.65, snow, center=(cx0, h0 * 0.5, cz0)))
+        add(box(w0 * 0.62, h0 * 0.55, 0.36, snow_hi,
+                center=(cx0 + 0.1, h0 + h0 * 0.22, cz0 - 0.12)))
     for i in range(14):
-        add(box(0.45, 0.10 + 0.10 * _hash(i, 14), 0.8 + 0.6 * _hash(i, 15), snow,
-                center=(wall_w + 0.65, 0.07, wall_s + 1.0 + i * 1.6)))
+        d0 = 0.9 + 0.7 * _hash(i, 15)
+        h0 = 0.14 + 0.15 * _hash(i, 14)
+        cz0 = wall_s + 1.0 + i * 1.6
+        add(box(0.65, h0, d0, snow, center=(wall_w + 0.65, h0 * 0.5, cz0)))
+        add(box(0.36, h0 * 0.55, d0 * 0.62, snow_hi,
+                center=(wall_w + 0.45, h0 + h0 * 0.22, cz0)))
+    # low wind-sculpted snow drifts near the tracks and corners
+    for dx, dz, dw, dd, dh in ((-24.5, -16.4, 3.2, 1.4, 0.24),
+                               (-4.5, -18.8, 4.4, 1.3, 0.26),
+                               (4.0, -18.7, 3.8, 1.2, 0.22),
+                               (26.5, -15.0, 1.5, 3.4, 0.22),
+                               (26.8, -1.5, 1.4, 2.8, 0.20)):
+        add(box(dw, dh, dd, snow, center=(dx, dh * 0.5, dz)))
+        add(box(dw * 0.6, dh * 0.6, dd * 0.6, snow_hi, center=(dx, dh * 1.1, dz)))
     for i, (dx, dz) in enumerate(((-24.0, 7.0), (-9.0, -17.0), (-1.0, -15.5), (24.0, -18.0),
                                   (-16.0, -14.5), (12.0, -2.0), (-27.2, -10.0))):
         add(quad_xz(dx - 0.7 - _hash(i, 16) * 0.6, dz - 0.5, dx + 0.7 + _hash(i, 16) * 0.6,

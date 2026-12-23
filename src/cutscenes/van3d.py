@@ -206,6 +206,28 @@ class _Part:
                 rows[:, 1] += dy
             r.add_packed(rows)
             return
+        try:
+            import numpy as np
+            vnp = getattr(self, "_verts_np", None)
+            if vnp is None:
+                vnp = self._verts_np = np.asarray(self.verts, dtype=np.float32)
+            if spin or dx or dy:
+                vnp = vnp.copy()
+                if spin:
+                    cx, cy, _cz = self.centre
+                    c, s = math.cos(spin), math.sin(spin)
+                    px = vnp[:, 0] - cx
+                    py = vnp[:, 1] - cy
+                    vnp[:, 0] = cx + px * c - py * s
+                    vnp[:, 1] = cy + px * s + py * c
+                if dx:
+                    vnp[:, 0] += dx
+                if dy:
+                    vnp[:, 1] += dy
+            r.add_dynamic(vnp, self.faces)
+            return
+        except Exception:
+            pass
         verts = self.verts
         if spin:
             cx, cy, _cz = self.centre
@@ -541,49 +563,49 @@ def _build_cabin():
         r.bake(textured(m))
 
     # Floor (ribbed rubberized steel; extended forward to z = -3.05 for clean two-shot framing)
-    bake(quad_xz(-1.9, -3.05, 1.9, 2.7, 0.0, (24, 26, 30), seg=0.9))
+    bake(quad_xz(-1.62, -3.05, 1.62, 2.7, 0.0, (24, 26, 30), seg=0.9))
     for z in (-2.4, -1.6, -0.8, 0.0, 0.8, 1.6, 2.3):
-        bake(box(3.4, 0.014, 0.06, (34, 38, 44), center=(0.0, 0.007, z)))
+        bake(box(2.9, 0.014, 0.06, (34, 38, 44), center=(0.0, 0.007, z)))
 
     # Side walls (subdivided for safe near-clipping) + structural ribs + gear racks
     for side in (-1, 1):
-        bake(box(0.14, 2.26, 5.8, (34, 38, 46), center=(side * 1.88, 1.13, -0.18), seg=0.9))
-        bake(box(0.06, 0.82, 5.7, (24, 28, 36), center=(side * 1.79, 0.44, -0.18), seg=0.9))
+        bake(box(0.14, 2.26, 5.8, (34, 38, 46), center=(side * 1.58, 1.13, -0.18), seg=0.9))
+        bake(box(0.06, 0.82, 5.7, (24, 28, 36), center=(side * 1.49, 0.44, -0.18), seg=0.9))
         # Subtle KRAP tactical blue trim stripe along upper side walls
-        bake(box(0.03, 0.06, 5.6, (44, 96, 164), center=(side * 1.79, 1.64, -0.18), seg=1.2))
+        bake(box(0.03, 0.06, 5.6, (44, 96, 164), center=(side * 1.49, 1.64, -0.18), seg=1.2))
         for z in (-2.6, -1.5, -0.4, 0.7, 1.8, 2.5):
-            bake(box(0.11, 2.22, 0.12, (46, 52, 62), center=(side * 1.76, 1.11, z)))
-        # Side padded tactical benches
-        bake(box(0.56, 0.46, 3.4, (28, 30, 36), center=(side * 1.48, 0.23, 0.48), seg=0.8))
-        bake(box(0.60, 0.10, 3.45, (44, 48, 56), center=(side * 1.46, 0.50, 0.48), seg=0.8))
-        bake(box(0.10, 0.58, 3.4, (38, 42, 50), center=(side * 1.74, 0.88, 0.48), seg=0.8))
+            bake(box(0.11, 2.22, 0.12, (46, 52, 62), center=(side * 1.46, 1.11, z)))
+        # Side padded tactical benches (cushion top y=0.47 flush under seated thighs, x=[±0.84, ±1.44])
+        bake(box(0.56, 0.39, 3.4, (28, 30, 36), center=(side * 1.16, 0.195, 0.48), seg=0.8))
+        bake(box(0.60, 0.08, 3.45, (44, 48, 56), center=(side * 1.14, 0.43, 0.48), seg=0.8))
+        bake(box(0.10, 0.58, 3.4, (38, 42, 50), center=(side * 1.44, 0.80, 0.48), seg=0.8))
         # Overhead grab rail + wall-mounted tactical gear pouch / rifle rack
-        bake(box(0.04, 0.04, 2.8, (64, 70, 80), center=(side * 1.56, 2.02, 0.45)))
-        bake(box(0.09, 0.22, 0.68, (46, 54, 44), center=(side * 1.75, 1.38, 1.65)))
-        bake(box(0.07, 0.08, 0.78, (28, 30, 34), center=(side * 1.76, 1.42, -0.65)))
+        bake(box(0.04, 0.04, 2.8, (64, 70, 80), center=(side * 1.28, 2.02, 0.45)))
+        bake(box(0.09, 0.22, 0.68, (46, 54, 44), center=(side * 1.45, 1.38, 1.65)))
+        bake(box(0.07, 0.08, 0.78, (28, 30, 34), center=(side * 1.46, 1.42, -0.65)))
 
     # Ceiling (y = 2.26 for generous headroom) + structural ribs
-    bake(box(3.8, 0.14, 5.9, (26, 30, 36), center=(0.0, 2.26, -0.18), seg=0.9))
+    bake(box(3.3, 0.14, 5.9, (26, 30, 36), center=(0.0, 2.26, -0.18), seg=0.9))
     for z in (-2.4, -1.3, -0.2, 0.9, 2.0):
-        bake(box(3.6, 0.10, 0.12, (44, 49, 58), center=(0.0, 2.16, z)))
+        bake(box(3.1, 0.10, 0.12, (44, 49, 58), center=(0.0, 2.16, z)))
 
     # Front bulkhead (z = -3.02) with tactical radio rack & route screen
-    bake(box(3.8, 2.26, 0.18, (24, 28, 35), center=(0.0, 1.13, -3.02), seg=0.9))
-    bake(box(3.5, 0.08, 0.02, (44, 98, 168), center=(0.0, 1.58, -2.92)))
-    bake(box(0.86, 0.62, 0.30, (22, 26, 30), center=(-0.95, 1.18, -2.78)))
-    bake(box(0.72, 0.18, 0.03, (28, 68, 52), center=(-0.95, 1.27, -2.62), emissive=True))
+    bake(box(3.3, 2.26, 0.18, (24, 28, 35), center=(0.0, 1.13, -3.02), seg=0.9))
+    bake(box(3.0, 0.08, 0.02, (44, 98, 168), center=(0.0, 1.58, -2.92)))
+    bake(box(0.86, 0.62, 0.30, (22, 26, 30), center=(-0.85, 1.18, -2.78)))
+    bake(box(0.72, 0.18, 0.03, (28, 68, 52), center=(-0.85, 1.27, -2.62), emissive=True))
     for k in range(5):
         col = (80, 224, 118) if k != 3 else (228, 146, 54)
-        bake(box(0.036, 0.036, 0.03, col, center=(-1.22 + k * 0.12, 1.06, -2.62), emissive=True))
+        bake(box(0.036, 0.036, 0.03, col, center=(-1.12 + k * 0.12, 1.06, -2.62), emissive=True))
     bake(box(0.98, 0.68, 0.06, (18, 22, 28), center=(0.15, 1.30, -2.90)))
     bake(box(0.88, 0.56, 0.02, (36, 54, 68), center=(0.15, 1.30, -2.86), emissive=True))
 
     # Rear bulkhead (z = 2.60) with twin armored window apertures looking out at the wet night city
-    bake(box(3.8, 0.96, 0.18, (28, 32, 38), center=(0.0, 0.48, 2.60), seg=0.9))
-    bake(box(3.8, 0.44, 0.18, (28, 32, 38), center=(0.0, 2.04, 2.60), seg=0.9))
-    bake(box(0.56, 0.92, 0.18, (30, 34, 42), center=(-1.62, 1.40, 2.60)))
+    bake(box(3.3, 0.96, 0.18, (28, 32, 38), center=(0.0, 0.48, 2.60), seg=0.9))
+    bake(box(3.3, 0.44, 0.18, (28, 32, 38), center=(0.0, 2.04, 2.60), seg=0.9))
+    bake(box(0.56, 0.92, 0.18, (30, 34, 42), center=(-1.38, 1.40, 2.60)))
     bake(box(0.32, 0.92, 0.18, (30, 34, 42), center=(0.0, 1.40, 2.60)))
-    bake(box(0.56, 0.92, 0.18, (30, 34, 42), center=(1.62, 1.40, 2.60)))
+    bake(box(0.56, 0.92, 0.18, (30, 34, 42), center=(1.38, 1.40, 2.60)))
     # Armored door latch & window rubber gaskets
     bake(box(0.10, 0.24, 0.08, (64, 68, 74), center=(0.0, 0.72, 2.48)))
     for wx in (-0.75, 0.75):
@@ -611,7 +633,7 @@ def _cabin_sit_pose(t, seed, upper):
     br = math.sin(sec * 2.1 + seed * 1.7)
     p = {
         "lhip_p": 86.0, "rhip_p": 86.0, "lkn": 90.0, "rkn": 90.0,
-        "lhip_r": 6.0, "rhip_r": -6.0, "lift": 0.04,
+        "lhip_r": 6.0, "rhip_r": -6.0, "lift": 0.0,
         "spine": 6.0 + br * 1.4,
         "head_p": 4.0 + br * 1.2,
     }
@@ -740,8 +762,8 @@ def _render_cabin(surface, t, mode="interior", item=None):
     v_hum.set_expression("stern", v_mouth)
     b_hum.set_expression("neutral", b_mouth)
 
-    r.add_humanoid(v_hum, v_pose, (-0.88, 0.0, 0.64), 76.0, rifle_on=False)
-    r.add_humanoid(b_hum, b_pose, (0.88, 0.0, 0.56), -78.0, rifle_on=False)
+    r.add_humanoid(v_hum, v_pose, (-1.08, 0.0, 0.64), 76.0, rifle_on=False)
+    r.add_humanoid(b_hum, b_pose, (1.08, 0.0, 0.56), -78.0, rifle_on=False)
 
     # Table props (briefing folder + coffee thermos in interior; pistol case or 3D Molotov crate in handoffs)
     props = Mesh()

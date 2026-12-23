@@ -31,6 +31,8 @@ FOLEY = (
     "m6_door_creak", "m6_truck_arrive", "m6_tailgate",
     "m6_keyclick", "m6_switch_click", "m6_heli_land", "m6_heli_door",
     "m6_rifle_rack",
+    "m6_barrel_boom", "m6_flare_pop", "m6_train_horn", "m6_steam_hiss",
+    "m6_cover_hit", "m6_heavy_shot", "m6_marksman_crack", "m6_glass_pop",
 )
 
 # Scene -> looping stems.  Every film scene is listed; unlisted scenes (the
@@ -71,6 +73,9 @@ _FOLEY_GAIN = {
     "m6_door_creak": 0.5, "m6_truck_arrive": 0.6, "m6_tailgate": 0.6,
     "m6_keyclick": 0.4, "m6_switch_click": 0.55,
     "m6_heli_land": 0.7, "m6_heli_door": 0.65, "m6_rifle_rack": 0.6,
+    "m6_barrel_boom": 0.88, "m6_flare_pop": 0.65, "m6_train_horn": 0.62,
+    "m6_steam_hiss": 0.48, "m6_cover_hit": 0.65, "m6_heavy_shot": 0.72,
+    "m6_marksman_crack": 0.82, "m6_glass_pop": 0.55,
 }
 
 
@@ -397,6 +402,76 @@ def foley_pcm(name):
         bang = (np.sin(2 * math.pi * 120 * t) + 0.5 * np.sin(2 * math.pi * 330 * t))             * np.exp(-np.maximum(t - 0.32, 0.0) * 14.0) * (t > 0.32) * 0.7
         chain = _highpass(_noise(n, 233), 3200.0) * np.exp(-np.maximum(t - 0.34, 0.0) * 9.0)             * (t > 0.34) * 0.25
         x = pins + bang + chain
+    elif name == "m6_barrel_boom":
+        # Fuel drum detonation: sub-bass punch, metallic rupture, roaring flame tail.
+        n = int(1.95 * RATE); t = _t(n)
+        sub = np.sin(2 * math.pi * (82.0 - 44.0 * np.clip(t / 0.35, 0.0, 1.0)) * t) \
+            * np.exp(-t * 5.2) * 1.15
+        crack = _lowpass(_noise(n, 281), 3600.0) * np.exp(-t * 16.0) * 0.95
+        roar = _lowpass(_noise(n, 283), 680.0) * np.exp(-t * 2.0) * 0.85
+        shrap = _highpass(_noise(n, 285), 2400.0) \
+            * np.exp(-np.maximum(t - 0.08, 0.0) * 7.5) * (t > 0.08) * 0.28
+        x = sub + crack + roar + shrap
+    elif name == "m6_flare_pop":
+        # Signal pistol thump + whistling climb + airy magnesium crackle.
+        n = int(1.45 * RATE); t = _t(n)
+        thump = np.sin(2 * math.pi * (135.0 - 65.0 * np.clip(t / 0.14, 0.0, 1.0)) * t) \
+            * np.exp(-t * 18.0) * 0.85
+        whistle = np.sin(2 * math.pi * (780.0 + 420.0 * np.clip(t / 0.55, 0.0, 1.0)) * t) \
+            * 0.14 * np.exp(-t * 3.8)
+        sizzle = _highpass(_noise(n, 291), 1900.0) \
+            * np.clip(t / 0.18, 0.0, 1.0) * np.exp(-t * 1.7) * 0.38
+        x = thump + whistle + sizzle
+    elif name == "m6_train_horn":
+        # Distant Eastern-bloc diesel horn: cold minor-third chord with yard echo.
+        n = int(2.6 * RATE); t = _t(n)
+        env = np.clip(t / 0.16, 0.0, 1.0) * np.clip((1.65 - t) / 0.45, 0.0, 1.0)
+        env = np.maximum(env, 0.0)
+        f1, f2 = 212.0, 252.0
+        horn = (np.sin(2 * math.pi * f1 * t) + 0.45 * np.sin(2 * math.pi * 2 * f1 * t)
+                + 0.22 * np.sin(2 * math.pi * 3 * f1 * t)
+                + 0.85 * np.sin(2 * math.pi * f2 * t)
+                + 0.35 * np.sin(2 * math.pi * 2 * f2 * t)) * 0.24 * env
+        horn = _lowpass(horn, 1300.0, 2)
+        x = horn.copy()
+        for delay, gain in ((0.32, 0.35), (0.68, 0.18)):
+            k = int(delay * RATE)
+            x[k:] += horn[:-k] * gain
+    elif name == "m6_steam_hiss":
+        # Pressurized carriage brake/steam vent release.
+        n = int(1.65 * RATE); t = _t(n)
+        hiss = _highpass(_noise(n, 301), 1100.0) \
+            * np.clip(t / 0.09, 0.0, 1.0) * np.exp(-t * 1.85) * 0.65
+        body = _lowpass(_noise(n, 303), 900.0) \
+            * np.clip(t / 0.05, 0.0, 1.0) * np.exp(-t * 2.4) * 0.35
+        x = hiss + body
+    elif name == "m6_cover_hit":
+        # Round slamming into the timber/sandbag cover right in front of Biribel.
+        n = int(0.32 * RATE); t = _t(n)
+        thud = np.sin(2 * math.pi * (140.0 - 75.0 * np.clip(t / 0.08, 0.0, 1.0)) * t) \
+            * np.exp(-t * 24.0) * 0.90
+        splint = _highpass(_noise(n, 311), 1400.0) * np.exp(-t * 32.0) * 0.72
+        x = thud + splint
+    elif name == "m6_heavy_shot":
+        # Deep heavy-calibre Guard burst report.
+        n = int(0.58 * RATE); t = _t(n)
+        punch = np.sin(2 * math.pi * (78.0 - 24.0 * np.clip(t / 0.14, 0.0, 1.0)) * t) \
+            * np.exp(-t * 10.5) * 0.95
+        bark = _lowpass(_noise(n, 321), 2800.0) * np.exp(-t * 18.0) * 1.05
+        x = punch + bark
+    elif name == "m6_marksman_crack":
+        # High-velocity supersonic whip-crack + cold yard tail.
+        n = int(0.75 * RATE); t = _t(n)
+        whip = _highpass(_noise(n, 331), 1600.0) * np.exp(-t * 42.0) * 1.10
+        body = _lowpass(_noise(n, 333), 2400.0) * np.exp(-t * 9.5) * 0.75
+        x = whip + body
+    elif name == "m6_glass_pop":
+        # Shattering sodium lamp / truck headlight glass + brief arc zap.
+        n = int(0.48 * RATE); t = _t(n)
+        pop = _lowpass(_noise(n, 341), 1600.0) * np.exp(-t * 48.0) * 0.65
+        shards = _highpass(_noise(n, 343), 3000.0) * np.exp(-t * 13.0) * 0.68
+        buzz = np.sin(2 * math.pi * 180.0 * t) * np.exp(-t * 19.0) * 0.22
+        x = pop + shards + buzz
     else:
         raise ValueError("Unknown M6 foley: " + name)
 
@@ -482,8 +557,10 @@ class M6FilmAudio:
             self._start_scene(scene)
         master = float(getattr(self.manager, "master_volume", 0.8))
         sfx = float(getattr(self.manager, "sfx_volume", 1.0))
+        trim_fn = getattr(self.manager, "_sfx_asset_trim", None)
         for name, ch in self.channels.items():
-            ch.set_volume(max(0.0, min(1.0, master * sfx * _STEM_GAIN.get(name, 0.4))))
+            trim = trim_fn(name) if trim_fn is not None else 1.0
+            ch.set_volume(max(0.0, min(1.0, master * sfx * trim * _STEM_GAIN.get(name, 0.4))))
 
     def pause(self):
         self.paused = True
@@ -525,11 +602,18 @@ class M6TrainAudio:
     # synthesised on first use (numpy), so a name that is not warmed before
     # the fight pops the frame it first plays - the truck arriving (16 ms),
     # the train departing (8 ms), a round whizzing past (7 ms).
-    WARM = ("gunshot", "bullet_impact", "bullet_impact_enemy", "empty_click",
+    WARM = ("gunshot", "gunshot_rifle", "gunshot_suppressed",
+            "bullet_impact", "bullet_impact_enemy", "empty_click",
             "reload", "m6_rifle_crack", "m6_breath", "m6_tink", "m6_whiz",
             "m6_headshot", "m6_body_thud", "m6_truck_arrive", "m6_tailgate",
             "m6_door_creak", "m6_tinnitus", "m6_report_far", "m6_doors_close",
-            "m6_train_depart", "m6_train_idle", "m6_wind_bed")
+            "m6_train_depart", "m6_train_idle", "m6_wind_bed",
+            "m6_barrel_boom", "m6_flare_pop", "m6_train_horn", "m6_steam_hiss",
+            "m6_cover_hit", "m6_heavy_shot", "m6_marksman_crack", "m6_glass_pop",
+            "sniper_crack", "m8_cloth_1", "m8_bolt_cycle", "m6_rifle_rack",
+            "footstep_snow_1", "footstep_snow_2", "footstep_snow_3",
+            "footstep_gravel_1", "footstep_gravel_2", "footstep_gravel_3",
+            "footstep_wood_1", "footstep_wood_2", "footstep_wood_3")
 
     def __init__(self, manager):
         self.manager = manager
@@ -569,8 +653,10 @@ class M6TrainAudio:
             return
         master = float(getattr(self.manager, "master_volume", 0.8))
         sfx = float(getattr(self.manager, "sfx_volume", 1.0))
+        trim_fn = getattr(self.manager, "_sfx_asset_trim", None)
+        trim = trim_fn(name) if trim_fn is not None else 1.0
         try:
-            ch.set_volume(max(0.0, min(1.0, master * sfx * gain)))
+            ch.set_volume(max(0.0, min(1.0, master * sfx * trim * gain)))
         except Exception:
             pass
 
@@ -586,10 +672,37 @@ class M6TrainAudio:
                               if c.get_busy() and c.get_sound() is s]
 
     def shot(self, suppressed=True):
-        self._one("gunshot", 0.34 if suppressed else 0.7)
+        if suppressed:
+            self._one("gunshot_suppressed", 0.58)
+        else:
+            self._one("gunshot_rifle", 0.78)
 
     def guard_shot(self):
         self._one("m6_rifle_crack", 0.42)
+
+    def heavy_shot(self):
+        self._one("m6_heavy_shot", 0.52)
+
+    def marksman_crack(self):
+        self._one("m6_marksman_crack", 0.60)
+
+    def barrel_boom(self):
+        self._one("m6_barrel_boom", 0.88)
+
+    def flare_pop(self):
+        self._one("m6_flare_pop", 0.62)
+
+    def train_horn(self):
+        self._one("m6_train_horn", 0.64)
+
+    def steam_hiss(self):
+        self._one("m6_steam_hiss", 0.48)
+
+    def cover_hit(self):
+        self._one("m6_cover_hit", 0.65)
+
+    def glass_pop(self):
+        self._one("m6_glass_pop", 0.54)
 
     def impact(self, on_enemy=False):
         self._one("bullet_impact_enemy" if on_enemy else "bullet_impact",
@@ -603,6 +716,26 @@ class M6TrainAudio:
 
     def crack(self):
         self._one("m6_rifle_crack", 0.95)
+
+    def sniper_crack(self):
+        self._one("sniper_crack", 0.95)
+
+    def cloth(self):
+        self._one("m8_cloth_1", 0.55)
+
+    def bolt_cycle(self):
+        self._one("m8_bolt_cycle", 0.78)
+
+    def rifle_rack(self):
+        self._one("m6_rifle_rack", 0.72)
+
+    def duck_for_shot(self):
+        self._apply_loop_gain("m6_train_idle", 0.05)
+        self._apply_loop_gain("m6_wind_bed", 0.36)
+
+    def restore_depart_bed(self):
+        self._apply_loop_gain("m6_train_idle", 0.22)
+        self._apply_loop_gain("m6_wind_bed", 0.30)
 
     def doors(self):
         self._one("m6_doors_close", 0.7)
@@ -639,6 +772,23 @@ class M6TrainAudio:
 
     def thud(self):
         self._one("m6_body_thud", 0.7)
+
+    def step(self, material="snow", volume=0.28):
+        if self.closed:
+            return
+        try:
+            play_fs = getattr(self.manager, "play_footstep", None)
+            if play_fs is not None:
+                ch = play_fs(material, volume=volume)
+                if ch is not None:
+                    self.one_shots.append((ch, ch.get_sound()))
+            else:
+                self._one("m6_snow_step", volume)
+        except Exception:
+            pass
+        if len(self.one_shots) > 24:
+            self.one_shots = [(c, s) for c, s in self.one_shots
+                              if c.get_busy() and c.get_sound() is s]
 
     def pause(self):
         if self.paused or self.closed:

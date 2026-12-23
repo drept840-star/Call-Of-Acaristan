@@ -123,10 +123,18 @@ TOOL_TARGETS = {
                       "tools/build_windows.py", []),
     "build-windows-clean": ("Windows PyInstaller build with --clean",
                             "tools/build_windows.py", ["--clean"]),
+    "build-android-check": ("Check Android export readiness (WSL2 / Buildozer / spec)",
+                            "tools/build_mobile.py", ["--check"]),
+    "build-android": ("Export Android debug APK into dist/mobile/ (build_mobile.py)",
+                      "tools/build_mobile.py", ["--debug"]),
     "ae-package": ("Engine package build (tools/ae_package.py)",
                    "tools/ae_package.py", []),
     "ae-package-check": ("Engine package check (ae_package.py --check)",
                          "tools/ae_package.py", ["--check"]),
+    "rpe6-exporter": ("RPE6 standalone Engine & Starter Project Exporter App",
+                      "rpe6_exporter.py", []),
+    "build-rpe6-exporter": ("Build standalone apps/RPE6 Exporter.exe + icon",
+                            "tools/build_rpe6_exporter_exe.py", []),
     "mp-server": ("KRAPNET master server on 127.0.0.1 (mp_server.py)",
                   "tools/mp_server.py", []),
     "mp-server-lan": ("KRAPNET master server on the LAN (--host 0.0.0.0)",
@@ -146,7 +154,9 @@ TOOL_GROUPS = [
     ("Packaging", ["zip", "zip-slim", "zip-handoff"]),
     ("Checks", ["smoke", "ae-ci", "ae-ci-quick"]),
     ("Builds", ["build-windows", "build-windows-clean",
-                "ae-package", "ae-package-check"]),
+                "build-android-check", "build-android",
+                "ae-package", "ae-package-check", "rpe6-exporter",
+                "build-rpe6-exporter"]),
     ("Multiplayer tools", ["mp-server", "mp-server-lan", "mp-host-tool",
                            "mp-host-check", "mp-arena-duo", "mp-bot",
                            "mp-net-soak"]),
@@ -212,14 +222,17 @@ def grouped_targets():
         yield label, [(n, DEV_JUMPS[n][1]) for n in names if n in DEV_JUMPS]
 
 
-def build_launch_cmd(target, extra_args=()):
+def build_launch_cmd(target, extra_args=(), mobile=False):
     """Pure helper (headless-testable): argv to launch the game at target.
 
     Trailer takes also get ``--trailer-bot --trailer-act <act>`` appended
     (unless the user already passed ``--trailer-bot``), otherwise the button
     would boot a plain mission start instead of the described bot take.
+    When ``mobile`` is True, appends ``--mobile`` for Android Preview mode.
     """
     cmd = [sys.executable, str(ROOT / "acaristan.py"), "--jump", target]
+    if mobile and "--mobile" not in extra_args and "--android" not in extra_args:
+        cmd.append("--mobile")
     cmd.extend(a for a in extra_args if a != "--")
     act = TRAILER_ACTS.get(target)
     if act is not None and "--trailer-bot" not in cmd:
@@ -960,7 +973,7 @@ class DevPanel(tk.Tk):
         foot.columnconfigure(1, weight=1)
 
         tk.Frame(foot, bg=THEME["border"], height=1).grid(
-            row=0, column=0, columnspan=4, sticky="ew"
+            row=0, column=0, columnspan=5, sticky="ew"
         )
 
         tk.Label(
@@ -993,14 +1006,40 @@ class DevPanel(tk.Tk):
         )
         self.extra.bind("<Return>", self._on_extra_return)
 
+        self._mobile_preview = False
+        self.mobile_btn = tk.Button(
+            foot,
+            text="MODE: PC",
+            command=self._toggle_mobile_preview,
+            font=self.font_button,
+            bd=0,
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=THEME["border"],
+            highlightcolor=THEME["accent"],
+            bg=THEME["button"],
+            fg=THEME["muted"],
+            activebackground=THEME["button_hover"],
+            activeforeground=THEME["muted"],
+            padx=10,
+            pady=5,
+            cursor="hand2",
+            anchor="center",
+            takefocus=0,
+        )
+        self.mobile_btn.grid(
+            row=1, column=2,
+            padx=(8, 4), pady=(10, 6)
+        )
+
         self._flat_button(
             foot,
             "COPY CMD",
             self._copy_last,
             fg=THEME["cyan"],
         ).grid(
-            row=1, column=2,
-            padx=(8, 4), pady=(10, 6)
+            row=1, column=3,
+            padx=(4, 4), pady=(10, 6)
         )
 
         self._flat_button(
@@ -1010,7 +1049,7 @@ class DevPanel(tk.Tk):
             fg=THEME["danger"],
             hover=THEME["danger_hover"],
         ).grid(
-            row=1, column=3,
+            row=1, column=4,
             padx=(4, 14), pady=(10, 6)
         )
 
@@ -1021,7 +1060,7 @@ class DevPanel(tk.Tk):
             highlightbackground=THEME["border"],
         )
         status_shell.grid(
-            row=2, column=0, columnspan=4,
+            row=2, column=0, columnspan=5,
             sticky="ew",
             padx=14, pady=(0, 11)
         )
@@ -1304,6 +1343,30 @@ class DevPanel(tk.Tk):
     def _extra_args(self):
         return parse_extra_args(self.extra.get())
 
+    def _toggle_mobile_preview(self):
+        self._mobile_preview = not self._mobile_preview
+        if self._mobile_preview:
+            self.mobile_btn.configure(
+                text="MODE: ANDROID",
+                fg=THEME["on_accent"],
+                bg=THEME["amber"],
+                activebackground=THEME["amber"],
+                activeforeground=THEME["on_accent"],
+            )
+            self._set_status(
+                "Android Preview ON — mission jumps will launch with --mobile (19.5:9 + touch overlay).",
+                "warn",
+            )
+        else:
+            self.mobile_btn.configure(
+                text="MODE: PC",
+                fg=THEME["muted"],
+                bg=THEME["button"],
+                activebackground=THEME["button_hover"],
+                activeforeground=THEME["muted"],
+            )
+            self._set_status("PC mode restored — mission jumps launch the desktop version.", "ok")
+
     def _apply_filter(self):
         query = self.filter_var.get().strip().lower()
         per_group = {}
@@ -1368,7 +1431,9 @@ class DevPanel(tk.Tk):
         if name in TOOL_TARGETS:
             cmd = " ".join(build_tool_cmd(name, self._extra_args()))
         else:
-            cmd = " ".join(build_launch_cmd(name, self._extra_args()))
+            cmd = " ".join(build_launch_cmd(
+                name, self._extra_args(), mobile=self._mobile_preview
+            ))
         self.clipboard_clear()
         self.clipboard_append(cmd)
         self._set_status(f"Copied: {cmd}", "ok")
@@ -1394,7 +1459,9 @@ class DevPanel(tk.Tk):
         if target in TOOL_TARGETS:
             cmd = build_tool_cmd(target, self._extra_args())
         else:
-            cmd = build_launch_cmd(target, self._extra_args())
+            cmd = build_launch_cmd(
+                target, self._extra_args(), mobile=self._mobile_preview
+            )
         try:
             proc = subprocess.Popen(cmd, cwd=str(ROOT))
         except Exception as exc:  # e.g. python not on PATH for the child

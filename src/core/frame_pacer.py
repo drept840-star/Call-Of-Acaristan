@@ -15,13 +15,13 @@ A frame that overruns re-anchors and returns its real duration.
 import time
 
 STEP = 1.0 / 60
-MAX_N = 2           # never lock below 30 fps; slower frames run free on the accumulator
+MAX_N = 1           # never lock down to 30 fps; render interpolation smooths 45-59 fps
 MARGIN = 0.001      # headroom a frame's work must leave inside its budget
 LATE = 0.002        # a wake this far past the deadline counts as an overrun
 DROP_WORK = 0.0245  # ~41 fps: only lock to 30 fps once frames enter the heavy 2/1 judder zone
 RECOVER_WORK = 0.0215  # ~46.5 fps: hysteresis threshold to climb back out of 30 fps
 STALL_WORK = 0.25   # ignore OS stalls / scene loads / window drags in adaptation
-SPIN_GUARD = 0.0015 # sleep up to 1.5 ms early and spin the tail for sub-ms wake accuracy
+SPIN_GUARD = 0.0025 # sleep up to 2.5 ms early and spin the tail to absorb OS wakeup jitter
 UP = 10.0           # net slow frames (each fast one pays back half) before 30 fps
 DOWN = 30           # net fast frames (~1 s at 30 fps) before climbing back
 DOWN_COST = 2       # fast frames one slow frame takes back
@@ -33,17 +33,44 @@ _REAL_SLEEP = time.sleep
 class Pacer(object):
     def __init__(self, clock=time.perf_counter, sleep=time.sleep):
         self._clock, self._sleep = clock, sleep
-        self._precise = (clock is _REAL_CLOCK and sleep is _REAL_SLEEP)
+        _android = False
+        try:
+            from mobile import is_android as _is_android
+            _android = _is_android()
+        except Exception:
+            pass
+        # Disable busy-spin tail on Android so mobile SoCs sleep cleanly
+        # instead of pinning a big core and triggering thermal throttling.
+        self._precise = (clock is _REAL_CLOCK and sleep is _REAL_SLEEP and not _android)
+        self._base_n = 1
         self.n = 1
         self._t = self._wake = clock()
         self._up = 0.0
         self._down = 0
 
+    def set_target_fps(self, fps: int) -> None:
+        """Set target presentation cadence: 60 Hz (base_n=1) or 30 Hz battery mode (base_n=2).
+
+        At 30 Hz each presented frame advances 2 fixed 60 Hz simulation steps so
+        gameplay physics stay 100% real-time while halving GPU/readback work and
+        preventing 90/120/144 Hz panels from spinning needlessly.
+        """
+        want = 2 if int(fps) <= 30 else 1
+        if want != self._base_n:
+            self._base_n = want
+            self.n = want
+            self._up = 0.0
+            self._down = 0
+
+    def target_fps(self) -> int:
+        return 30 if self._base_n >= 2 else 60
+
     def _adapt(self, work):
         if work > STALL_WORK:
             return
-        if self.n == 1:
-            if work >= DROP_WORK and self.n < MAX_N:
+        max_n = max(MAX_N, self._base_n)
+        if self.n <= self._base_n:
+            if work >= DROP_WORK and self.n < max_n:
                 self._down = 0
                 self._up += 1.0
                 if self._up >= UP:
@@ -56,7 +83,7 @@ class Pacer(object):
             self._up = 0.0
             self._down += 1
             if self._down >= DOWN:
-                self.n, self._down = self.n - 1, 0
+                self.n, self._down = max(self._base_n, self.n - 1), 0
         elif work >= DROP_WORK:
             # each slow frame costs two fast ones: recovers quickly once load eases
             self._down = max(0, self._down - DOWN_COST)
@@ -76,12 +103,23 @@ class Pacer(object):
                 if rem > SPIN_GUARD:
                     self._sleep(rem - SPIN_GUARD)
                     now = self._clock()
+                _stalls = 0
                 while now < due:
+                    prev = now
                     now = self._clock()
+                    if now <= prev:
+                        _stalls += 1
+                        if _stalls >= 64:
+                            break
+                    else:
+                        _stalls = 0
             else:
                 self._sleep(rem)
                 now = self._clock()
         if now - due > LATE:
             due = now
-        dt, self._t, self._wake = due - self._t, due, now
+            dt = due - self._t
+        else:
+            dt = self.n * STEP
+        self._t, self._wake = due, now
         return dt

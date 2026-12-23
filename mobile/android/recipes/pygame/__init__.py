@@ -1,0 +1,108 @@
+"""Local python-for-android recipe for pygame 2.6.x on Android SDL2.
+
+Fixes upstream pygame 2.5+/2.6.x ``buildconfig/Setup.Android.SDL2.in`` omitting
+``src_c/simd_blitters_sse2.c`` and ``src_c/simd_blitters_avx2.c`` from the
+``surface`` extension. Without them, ``pygame/surface.so`` on ``arm64-v8a``
+ships with 27 unresolved dynamic symbols (``alphablit_alpha_sse2_*``,
+``blit_blend_*_sse2/avx2``, ``pg_has_avx2``, ``pg_*_at_runtime_but_uncompiled``),
+causing Android's eager linker to reject ``dlopen("surface.so")`` at boot.
+"""
+from os.path import join
+
+from pythonforandroid.recipe import CompiledComponentsPythonRecipe
+from pythonforandroid.toolchain import current_directory
+
+_OLD_SURFACE_LINE = "surface src_c/surface.c src_c/alphablit.c src_c/surface_fill.c"
+_NEW_SURFACE_LINE = (
+    "surface src_c/simd_blitters_sse2.c src_c/simd_blitters_avx2.c "
+    "src_c/surface.c src_c/alphablit.c src_c/surface_fill.c"
+)
+
+
+class Pygame2Recipe(CompiledComponentsPythonRecipe):
+    """Build SDL2-based pygame 2.6.x with SIMD blitter objects linked."""
+
+    version = "2.6.1"
+    url = "https://github.com/pygame/pygame/archive/{version}.tar.gz"
+
+    site_packages_name = "pygame"
+    name = "pygame"
+
+    depends = [
+        "sdl2",
+        "sdl2_image",
+        "sdl2_mixer",
+        "sdl2_ttf",
+        "setuptools",
+        "jpeg",
+        "png",
+    ]
+    call_hostpython_via_targetpython = False  # Due to setuptools
+    install_in_hostpython = False
+
+    def prebuild_arch(self, arch):
+        super().prebuild_arch(arch)
+        with current_directory(self.get_build_dir(arch.arch)):
+            with open(join("buildconfig", "Setup.Android.SDL2.in"), encoding="utf-8") as fh:
+                setup_template = fh.read()
+            if _OLD_SURFACE_LINE in setup_template and "simd_blitters_sse2.c" not in setup_template:
+                setup_template = setup_template.replace(_OLD_SURFACE_LINE, _NEW_SURFACE_LINE, 1)
+            if "simd_blitters_sse2.c" not in setup_template:
+                raise RuntimeError(
+                    "Setup.Android.SDL2.in did not contain expected surface line; "
+                    "cannot inject SIMD blitters."
+                )
+
+            png = self.get_recipe("png", self.ctx)
+            png_lib_dir = join(png.get_build_dir(arch.arch), ".libs")
+            png_inc_dir = png.get_build_dir(arch)
+
+            jpeg = self.get_recipe("jpeg", self.ctx)
+            jpeg_inc_dir = jpeg_lib_dir = jpeg.get_build_dir(arch.arch)
+
+            sdl_mixer_includes = ""
+            sdl2_mixer_recipe = self.get_recipe("sdl2_mixer", self.ctx)
+            for include_dir in sdl2_mixer_recipe.get_include_dirs(arch):
+                sdl_mixer_includes += f"-I{include_dir} "
+
+            sdl2_image_includes = ""
+            sdl2_image_recipe = self.get_recipe("sdl2_image", self.ctx)
+            for include_dir in sdl2_image_recipe.get_include_dirs(arch):
+                sdl2_image_includes += f"-I{include_dir} "
+
+            setup_file = setup_template.format(
+                sdl_includes=(
+                    " -I" + join(self.ctx.bootstrap.build_dir, "jni", "SDL", "include")
+                    + " -L" + join(self.ctx.bootstrap.build_dir, "libs", str(arch))
+                    + " -L" + png_lib_dir
+                    + " -L" + jpeg_lib_dir
+                    + " -L" + arch.ndk_lib_dir_versioned
+                ),
+                sdl_ttf_includes="-I" + join(self.ctx.bootstrap.build_dir, "jni", "SDL2_ttf"),
+                sdl_image_includes=sdl2_image_includes,
+                sdl_mixer_includes=sdl_mixer_includes,
+                jpeg_includes="-I" + jpeg_inc_dir,
+                png_includes="-I" + png_inc_dir,
+                freetype_includes="",
+            )
+            with open("Setup", "w", encoding="utf-8") as fh:
+                fh.write(setup_file)
+            with open(".acaristan_opt_v2", "w", encoding="utf-8") as fh:
+                fh.write("O3-ftree-vectorize\n")
+
+    def get_recipe_env(self, arch):
+        env = super().get_recipe_env(arch)
+        env["USE_SDL2"] = "1"
+        env["PYGAME_CROSS_COMPILE"] = "TRUE"
+        env["PYGAME_ANDROID"] = "TRUE"
+        # Prevent setup.py from injecting x86 -mavx2 flags into ARM cross-compilers.
+        if not arch.arch.startswith("x86"):
+            env.pop("PYGAME_DETECT_AVX2", None)
+            cflags = env.get("CFLAGS", "")
+            if "-O3" not in cflags:
+                env["CFLAGS"] = f"{cflags} -O3 -ftree-vectorize -fno-math-errno".strip()
+            env["OPT"] = "-DNDEBUG -O3 -ftree-vectorize"
+        return env
+
+
+recipe = Pygame2Recipe()

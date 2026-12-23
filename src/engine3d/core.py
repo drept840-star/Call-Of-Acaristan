@@ -7,10 +7,29 @@ builders below and you never have to think about it.
 """
 from collections import OrderedDict
 import math
+import os
+import sys
 
 import pygame
 
 from .textures import Tex
+
+
+def _sw_textures_enabled():
+    """Skip slow per-triangle numpy affine texture rasterization on Android CPU."""
+    env = os.environ.get("ACA_SW_TEX", "").strip()
+    if env == "1":
+        return True
+    if env == "0":
+        return False
+    if (
+        sys.platform == "android"
+        or os.environ.get("ANDROID_ARGUMENT")
+        or os.environ.get("ANDROID_PRIVATE")
+        or os.environ.get("P4A_BOOTSTRAP")
+    ):
+        return False
+    return True
 
 __all__ = [
     "v_add", "v_sub", "v_mul", "v_dot", "v_cross", "v_len", "v_norm", "v_lerp",
@@ -372,11 +391,12 @@ def disc_xz(cx, cz, r, y, col, n=9, layer=1, wobble=None):
 # ── world objects ───────────────────────────────────────────────────────
 class Obj:
     """A static mesh baked into world space with pre-lit face colours."""
-    __slots__ = ("verts", "faces", "center", "radius", "visible", "tag")
+    __slots__ = ("verts", "faces", "center", "radius", "visible", "tag", "_np_pack")
 
     def __init__(self, mesh, light, m=M_IDENT, t=(0.0, 0.0, 0.0), tag=""):
         self.tag = tag
         self.visible = True
+        self._np_pack = None
         self.verts = [v_add(m_apply(m, v), t) for v in mesh.verts]
         self.faces = []
         for idx, col, layer, ds, em in mesh.faces:
@@ -448,6 +468,25 @@ class SoftwareRenderer:
         self.wetness = 0.0
         self.marble_refl = 0.0
         self.height_fog = None
+        self.volumetrics = 0.0
+        self.sun_volumetrics = 0.0
+        self.vol_cap = 16
+        self.aa_enabled = True
+        self.wind_strength = 0.0
+        self.wind_dir = (0.85, 0.52)
+        self.snow_accum = 0.0
+        self.fog_exp = True
+        self.fog_scatter = None
+        self.viewmodel_mode = False
+        self.ground_bounce = None
+        self.rain_ripples = 0.0
+        self.macro_weather = 1.0
+        self.lens_rain = 0.0
+        self.lens_frost = 0.0
+        self.heat_sources = []
+        self.dof_strength = 0.0
+        self.dof_focus = 0.0
+        self.cam_fx_cap = 1
         self.frustum_cull = True
         self.textures = {}        # tex_id -> numpy (h, w, 3) (P11 step 9)
         self._blob_cache = OrderedDict()
@@ -572,6 +611,15 @@ class SoftwareRenderer:
         self.wetness = 0.0
         self.marble_refl = 0.0
         self.height_fog = None
+        self.volumetrics = 0.0
+        self.sun_volumetrics = 0.0
+        self.wind_strength = 0.0
+        self.snow_accum = 0.0
+        self.fog_scatter = None
+        self.viewmodel_mode = False
+        self.ground_bounce = None
+        self.rain_ripples = 0.0
+        self.macro_weather = 1.0
 
     def _fog_k(self, z):
         if z <= self.fog_start:
@@ -644,6 +692,38 @@ class SoftwareRenderer:
         The strongest ``cap`` win - the per-set light budget (§6.7 step 2)."""
         ls = sorted(lights, key=lambda L: -float(L.get("intensity", 1.0)))
         self.lights = ls[:cap]
+        self._lights_packed = None
+
+    def invalidate_static(self):
+        """Clear cached static-object vector packs after in-place edits."""
+        for o in self.objs:
+            o._np_pack = None
+
+    def _get_lights_packed(self):
+        lp = getattr(self, "_lights_packed", None)
+        if lp is not None:
+            return lp
+        out = []
+        for L in self.lights:
+            pos = L["pos"]
+            rng = float(L.get("range", 6.0))
+            inten = float(L.get("intensity", 1.0))
+            lc = L["color"]
+            is_spot = (L.get("kind") == "spot")
+            if is_spot:
+                ddir = L["dir"]
+                cone = float(L.get("cone", 0.7))
+            else:
+                ddir = (0.0, 0.0, 0.0)
+                cone = -2.0
+            out.append((
+                float(pos[0]), float(pos[1]), float(pos[2]),
+                rng, rng * rng, inten, is_spot,
+                float(ddir[0]), float(ddir[1]), float(ddir[2]), cone,
+                float(lc[0]), float(lc[1]), float(lc[2]),
+            ))
+        self._lights_packed = out
+        return out
 
     def set_pools(self, pools, cap=32):
         """Lamp pools for this frame: dicts with pos (the lamp head), range
@@ -693,8 +773,327 @@ class SoftwareRenderer:
                 b_ += lc[2] * k
         return (min(255, int(r_)), min(255, int(g_)), min(255, int(b_)))
 
+    @staticmethod
+    def _pack_faces_only_np(faces, sw_tex):
+        """Pack tri/quad face topology & attributes into contiguous NumPy arrays."""
+        import numpy as np
+        t_idx, t_col, t_lay, t_ds, t_nrm, t_em, t_fb = [], [], [], [], [], [], []
+        q_idx, q_col, q_lay, q_ds, q_nrm, q_em, q_fb = [], [], [], [], [], [], []
+        t_has_nrm = True
+        q_has_nrm = True
+        fallback = []
+        for face in faces:
+            if sw_tex and len(face) > 7:
+                fallback.append(face)
+                continue
+            idx = face[0]
+            n = len(idx)
+            if n == 3:
+                t_idx.append(idx)
+                col = face[1]
+                t_col.append((col[0], col[1], col[2]))
+                t_lay.append(face[2])
+                t_ds.append(bool(face[3]))
+                nrm = face[4]
+                if nrm is None:
+                    t_has_nrm = False
+                else:
+                    t_nrm.append(nrm)
+                t_em.append(bool(face[5]))
+                t_fb.append(face[6] if len(face) > 6 else 0.0)
+            elif n == 4:
+                q_idx.append(idx)
+                col = face[1]
+                q_col.append((col[0], col[1], col[2]))
+                q_lay.append(face[2])
+                q_ds.append(bool(face[3]))
+                nrm = face[4]
+                if nrm is None:
+                    q_has_nrm = False
+                else:
+                    q_nrm.append(nrm)
+                q_em.append(bool(face[5]))
+                q_fb.append(face[6] if len(face) > 6 else 0.0)
+            else:
+                fallback.append(face)
+        groups = []
+        for idx_l, col_l, lay_l, ds_l, nrm_l, has_nrm, em_l, fb_l in (
+            (t_idx, t_col, t_lay, t_ds, t_nrm, t_has_nrm, t_em, t_fb),
+            (q_idx, q_col, q_lay, q_ds, q_nrm, q_has_nrm, q_em, q_fb),
+        ):
+            if not idx_l:
+                continue
+            nrm_arr = (
+                np.asarray(nrm_l, dtype=np.float32)
+                if (has_nrm and len(nrm_l) == len(idx_l))
+                else None
+            )
+            groups.append((
+                np.asarray(idx_l, dtype=np.int32),
+                np.asarray(col_l, dtype=np.float32),
+                np.asarray(lay_l, dtype=np.float32),
+                np.asarray(ds_l, dtype=np.bool_),
+                nrm_arr,
+                np.asarray(em_l, dtype=np.bool_),
+                np.asarray(fb_l, dtype=np.float32),
+            ))
+        return groups, fallback
+
+    def _get_face_pack(self, faces, sw_tex):
+        cache = getattr(self, "_face_pack_cache", None)
+        if cache is None:
+            cache = self._face_pack_cache = OrderedDict()
+        fid = id(faces)
+        flen = len(faces)
+        ent = cache.get(fid)
+        if ent is not None and ent[0] is faces and ent[1] == flen and ent[2] == sw_tex:
+            cache.move_to_end(fid)
+            return ent[3]
+        packed = self._pack_faces_only_np(faces, sw_tex)
+        if len(cache) >= 256:
+            cache.popitem(last=False)
+        cache[fid] = (faces, flen, sw_tex, packed)
+        return packed
+
+    def _emit_np(self, pack, wverts, dynamic_light=None, bias=0.0, tint=None, char=False):
+        """Vectorized NumPy transform/cull/light/project/fog for SoftwareRenderer."""
+        import numpy as np
+        wv, groups, fallback = pack
+        if not len(wv):
+            return
+        cam = np.asarray(self.cam, dtype=np.float32)
+        m_cam = np.array((
+            (self.right[0], self.up[0], self.fwd[0]),
+            (self.right[1], self.up[1], self.fwd[1]),
+            (self.right[2], self.up[2], self.fwd[2]),
+        ), dtype=np.float32)
+        cv = (wv - cam) @ m_cam
+        near = float(self.NEAR)
+        foc = float(self.focal)
+        hw = float(self.w) * 0.5
+        hh = float(self.h) * 0.5
+        W = float(self.w)
+        H = float(self.h)
+        fog_r, fog_g, fog_b = float(self.fog[0]), float(self.fog[1]), float(self.fog[2])
+        fs, fe = float(self.fog_start), float(self.fog_end)
+        inv_fog = (1.0 / (fe - fs)) if fe > fs else 0.0
+        items = self._items
+        lights_packed = self._get_lights_packed() if self.lights else ()
+        light_albedo = bool(self.light_albedo)
+        light_gain = float(self.light_gain)
+        light = dynamic_light
+        if light is not None:
+            ld = np.asarray(light.dir, dtype=np.float32)
+            l_amb = float(light.ambient)
+            l_dif = float(light.diffuse)
+            l_sky = float(light.sky)
+            l_tint = np.asarray(light.tint, dtype=np.float32)
+
+        for idx_arr, col_arr, lay_arr, ds_arr, nrm_arr, em_arr, fb_arr in groups:
+            # 1. Near-plane quick reject before anything else
+            f_cv = cv[idx_arr]                       # (N, V, 3)
+            vz = f_cv[:, :, 2]                       # (N, V)
+            zmax = vz.max(axis=1)
+            keep = zmax >= near
+            if not keep.any():
+                continue
+
+            # 2. Face normals & backface culling on surviving faces
+            p0 = wv[idx_arr[:, 0]]
+            if nrm_arr is None:
+                u = wv[idx_arr[:, 1]] - p0
+                v = wv[idx_arr[:, 2]] - p0
+                nrm = np.cross(u, v)
+                ln = np.linalg.norm(nrm, axis=1, keepdims=True)
+                ln = np.where(ln > 1e-12, ln, 1.0)
+                nrm = nrm / ln
+            else:
+                nrm = nrm_arr
+            to_cam = cam - p0
+            facing = np.einsum("ij,ij->i", nrm, to_cam)
+            keep &= (facing > 0.0) | ds_arr
+            if not keep.any():
+                continue
+
+            zmin = vz.min(axis=1)
+            # Split into normal (zmin >= near) vs rare near-straddling faces
+            straddle = keep & (zmin < near)
+            clean = keep & (~straddle)
+
+            if straddle.any():
+                s_indices = np.flatnonzero(straddle)
+                # Build compact vertex list ONLY for straddling faces so
+                # _emit_scalar never re-transforms a 10k-vertex static mesh.
+                s_verts = []
+                s_faces = []
+                for si in s_indices.tolist():
+                    v_ids = idx_arr[si].tolist()
+                    base_i = len(s_verts)
+                    for vid in v_ids:
+                        p = wv[vid]
+                        s_verts.append((float(p[0]), float(p[1]), float(p[2])))
+                    s_faces.append((
+                        tuple(range(base_i, base_i + len(v_ids))),
+                        (int(col_arr[si, 0]), int(col_arr[si, 1]), int(col_arr[si, 2])),
+                        int(lay_arr[si]),
+                        bool(ds_arr[si]),
+                        tuple(float(x) for x in nrm[si]),
+                        bool(em_arr[si]),
+                        float(fb_arr[si]),
+                    ))
+                self._emit_scalar(s_verts, s_faces, dynamic_light=dynamic_light,
+                                  bias=bias, tint=tint, char=char)
+
+            if not clean.any():
+                continue
+
+            ci = np.flatnonzero(clean)
+            c_cv = f_cv[ci]                          # (M, V, 3)
+            c_vz = c_cv[:, :, 2]
+            inv_z = foc / c_vz
+            sx = hw + c_cv[:, :, 0] * inv_z
+            sy = hh - c_cv[:, :, 1] * inv_z
+
+            # 3. Screen-bounds & sub-pixel cull BEFORE lighting
+            sxmin = sx.min(axis=1)
+            sxmax = sx.max(axis=1)
+            symin = sy.min(axis=1)
+            symax = sy.max(axis=1)
+            min_px = 1.25 if (os.environ.get("ACA_MOBILE_3D_FAST", "").strip().lower() in ("1", "true", "on")) else 0.75
+            on_scr = (
+                (sxmax >= 0.0)
+                & (sxmin <= W)
+                & (symax >= 0.0)
+                & (symin <= H)
+                & (((sxmax - sxmin) >= min_px) | ((symax - symin) >= min_px))
+            )
+            if not on_scr.any():
+                continue
+
+            ci = ci[on_scr]
+            sx = sx[on_scr]
+            sy = sy[on_scr]
+            depth = c_vz[on_scr].mean(axis=1)
+
+            base_col = col_arr[ci]                   # (K, 3) float32
+            col = base_col.copy()
+            em = em_arr[ci]
+            non_em = ~em
+
+            # 4. Directional & local lighting on visible non-emissive faces only
+            if non_em.any() and (light is not None or lights_packed):
+                c_nrm = nrm[ci]
+                c_facing = facing[ci]
+                flip = (c_facing <= 0.0)[:, None]
+                n2 = np.where(flip, -c_nrm, c_nrm)
+                if light is not None:
+                    if char:
+                        vd = to_cam[ci]
+                        vln = np.linalg.norm(vd, axis=1, keepdims=True)
+                        vln = np.where(vln > 1e-12, vln, 1.0)
+                        vd = vd / vln
+                        ndv = np.maximum(0.0, np.einsum("ij,ij->i", n2, vd))
+                        nd_l = np.maximum(0.0, (n2 @ ld + 0.2) / 1.2)
+                        k = l_amb + l_dif * 1.12 * nd_l + l_sky * n2[:, 1] + 0.12 * ndv + 0.7 * (1.0 - ndv) ** 3
+                    else:
+                        nd_l = np.maximum(0.0, n2 @ ld)
+                        k = l_amb + l_dif * nd_l + l_sky * n2[:, 1]
+                    lit = np.minimum(255.0, np.floor(col * k[:, None] * l_tint[None, :]))
+                    col = np.where(non_em[:, None], lit, col)
+                if lights_packed:
+                    centre = wv[idx_arr[ci]].mean(axis=1)  # (K, 3)
+                    add_rgb = np.zeros_like(col)
+                    for lx, ly, lz, rng, rng2, inten, is_spot, ddx, ddy, ddz, cone, lcr, lcg, lcb in lights_packed:
+                        dx = lx - centre[:, 0]
+                        dy = ly - centre[:, 1]
+                        dz = lz - centre[:, 2]
+                        d2 = dx * dx + dy * dy + dz * dz
+                        active = non_em & (d2 < rng2) & (d2 > 1e-9)
+                        if not active.any():
+                            continue
+                        ai = np.flatnonzero(active)
+                        adx, ady, adz = dx[ai], dy[ai], dz[ai]
+                        d = np.sqrt(d2[ai])
+                        inv_d = 1.0 / d
+                        nd = (n2[ai, 0] * adx + n2[ai, 1] * ady + n2[ai, 2] * adz) * inv_d
+                        pos_nd = nd > 0.0
+                        if not pos_nd.any():
+                            continue
+                        ai = ai[pos_nd]
+                        adx, ady, adz = adx[pos_nd], ady[pos_nd], adz[pos_nd]
+                        d = d[pos_nd]
+                        inv_d = inv_d[pos_nd]
+                        nd = nd[pos_nd]
+                        fall = ((1.0 - d / rng) ** 2) * inten
+                        if is_spot:
+                            cosang = -(adx * ddx + ady * ddy + adz * ddz) * inv_d
+                            in_cone = cosang > cone
+                            if not in_cone.any():
+                                continue
+                            ai = ai[in_cone]
+                            nd = nd[in_cone]
+                            fall = fall[in_cone] * np.minimum(1.0, (cosang[in_cone] - cone) / 0.12)
+                        k = fall * nd
+                        if light_albedo:
+                            k *= (light_gain / 255.0)
+                            add_rgb[ai, 0] += lcr * base_col[ai, 0] * k
+                            add_rgb[ai, 1] += lcg * base_col[ai, 1] * k
+                            add_rgb[ai, 2] += lcb * base_col[ai, 2] * k
+                        else:
+                            add_rgb[ai, 0] += lcr * k
+                            add_rgb[ai, 1] += lcg * k
+                            add_rgb[ai, 2] += lcb * k
+                    col = np.where(non_em[:, None], np.minimum(255.0, col + add_rgb), col)
+
+            if tint is not None and non_em.any():
+                tr, tg, tb = float(tint[0][0]), float(tint[0][1]), float(tint[0][2])
+                tk = float(tint[1])
+                tinted = np.empty_like(col)
+                tinted[:, 0] = col[:, 0] + (tr - col[:, 0]) * tk
+                tinted[:, 1] = col[:, 1] + (tg - col[:, 1]) * tk
+                tinted[:, 2] = col[:, 2] + (tb - col[:, 2]) * tk
+                col = np.where(non_em[:, None], tinted, col)
+
+            # 5. Linear fog
+            if inv_fog > 0.0 and non_em.any():
+                fk = np.clip((depth - fs) * inv_fog, 0.0, 1.0)
+                fk = np.where(non_em, fk, 0.0)[:, None]
+                col[:, 0] = col[:, 0] + (fog_r - col[:, 0]) * fk[:, 0]
+                col[:, 1] = col[:, 1] + (fog_g - col[:, 1]) * fk[:, 0]
+                col[:, 2] = col[:, 2] + (fog_b - col[:, 2]) * fk[:, 0]
+
+            col_u8 = np.clip(col, 0.0, 255.0).astype(np.uint8)
+            keys = (lay_arr[ci] * 1e6 - depth - float(bias) + fb_arr[ci]).tolist()
+            scr_l = np.stack((sx, sy), axis=2).tolist()
+            items.extend(zip(keys, map(tuple, col_u8.tolist()), scr_l))
+
+        if fallback:
+            self._emit_scalar(wverts, fallback, dynamic_light=dynamic_light,
+                              bias=bias, tint=tint, char=char)
+
     def _emit(self, wverts, faces, dynamic_light=None, bias=0.0, tint=None, char=False):
         """Transform + cull + clip + project faces of one object into items."""
+        if not faces or len(wverts) == 0:
+            return
+        sw_tex = bool(self.textures) and _sw_textures_enabled()
+        if len(faces) >= 8:
+            try:
+                import numpy as np
+                groups, fallback = self._get_face_pack(faces, sw_tex)
+                if isinstance(wverts, np.ndarray) and wverts.dtype == np.float32:
+                    wv = wverts
+                else:
+                    wv = np.asarray(wverts, dtype=np.float32)
+                self._emit_np((wv, groups, fallback), wverts, dynamic_light=dynamic_light,
+                              bias=bias, tint=tint, char=char)
+                return
+            except Exception:
+                pass
+        self._emit_scalar(wverts, faces, dynamic_light=dynamic_light,
+                          bias=bias, tint=tint, char=char)
+
+    def _emit_scalar(self, wverts, faces, dynamic_light=None, bias=0.0, tint=None, char=False):
+        """Scalar reference emitter (also used for near-clipped / textured / N-gon faces)."""
         cam = self.cam
         r, u, f = self.right, self.up, self.fwd
         cx, cy, cz = cam
@@ -712,11 +1111,14 @@ class SoftwareRenderer:
         fs, fe = self.fog_start, self.fog_end
         items = self._items
         light = dynamic_light
+        has_lights = bool(self.lights)
+        sw_tex = bool(self.textures) and _sw_textures_enabled()
+        inv_fog = (1.0 / (fe - fs)) if fe > fs else 0.0
         for face in faces:
             idx, col, layer, ds, nrm, em = face[:6]
             fb = face[6] if len(face) > 6 else 0.0
             base_col = col
-            tex = face[7] if len(face) > 7 else None
+            tex = face[7] if (sw_tex and len(face) > 7) else None
             clipped = False
             p0 = wverts[idx[0]]
             if nrm is None:
@@ -731,14 +1133,14 @@ class SoftwareRenderer:
             facing = (nrm[0] * (cx - p0[0]) + nrm[1] * (cy - p0[1]) + nrm[2] * (cz - p0[2]))
             if facing <= 0 and not ds:
                 continue
-            if not em and (light is not None or self.lights):
+            if not em and (light is not None or has_lights):
                 n2 = nrm if facing > 0 else (-nrm[0], -nrm[1], -nrm[2])
                 if light is not None and char:
                     vd = v_norm((cx - p0[0], cy - p0[1], cz - p0[2]))
                     col = light.shade_char(col, n2, vd)
                 elif light is not None:
                     col = light.shade(col, n2)
-                if self.lights:
+                if has_lights:
                     inv = 1.0 / len(idx)
                     centre = (sum(wverts[i][0] for i in idx) * inv,
                               sum(wverts[i][1] for i in idx) * inv,
@@ -772,8 +1174,8 @@ class SoftwareRenderer:
             depth /= len(pts)
             lit_col = col
             fog_k = 0.0
-            if not em and depth > fs:
-                fog_k = (depth - fs) / (fe - fs)
+            if not em and depth > fs and inv_fog > 0.0:
+                fog_k = (depth - fs) * inv_fog
                 if fog_k > 1: fog_k = 1.0
                 col = (int(col[0] + (fog[0] - col[0]) * fog_k), int(col[1] + (fog[1] - col[1]) * fog_k),
                        int(col[2] + (fog[2] - col[2]) * fog_k))
@@ -787,14 +1189,28 @@ class SoftwareRenderer:
                 items.append((layer * 1e6 - depth - bias + fb, col, scr))
 
     def add_static(self):
+        sw_tex = bool(self.textures) and _sw_textures_enabled()
         for o in self.objs:
             if not o.visible or not o.faces:
                 continue
             if not self.visible_sphere(o.center, o.radius):
                 continue
-            self._emit(o.verts, o.faces)
+            if len(o.faces) >= 8:
+                pack = o._np_pack
+                if pack is None or pack[0] != (len(o.verts), len(o.faces), sw_tex):
+                    try:
+                        import numpy as np
+                        groups, fallback = self._pack_faces_only_np(o.faces, sw_tex)
+                        wv = np.asarray(o.verts, dtype=np.float32)
+                        pack = o._np_pack = ((len(o.verts), len(o.faces), sw_tex), (wv, groups, fallback))
+                    except Exception:
+                        pack = None
+                if pack is not None:
+                    self._emit_np(pack[1], o.verts)
+                    continue
+            self._emit_scalar(o.verts, o.faces)
 
-    def add_dynamic(self, wverts, faces, bias=0.0, tint=None, char=False):
+    def add_dynamic(self, wverts, faces, bias=0.0, tint=None, char=False, smooth_deg=0.0):
         """faces: (idx, colour, layer, double, None, emissive) - lit per frame."""
         self._emit(wverts, faces, dynamic_light=self.light, bias=bias, tint=tint, char=char)
 
@@ -868,7 +1284,8 @@ class SoftwareRenderer:
         _draw.bounds = (int(c[0] - wpx / 2), int(c[1] - hpx / 2), wpx, hpx)
         return _draw, c
 
-    def set_sun_shadow(self, travel, center, half, k=0.6, col=(0.12, 0.15, 0.32)):
+    def set_sun_shadow(self, travel, center, half, k=0.6, col=(0.12, 0.15, 0.32),
+                       depth_span=40.0):
         """GL only (see ``GLRenderer.set_sun_shadow``); False tells the caller
         to draw its own fallback shadows."""
         return False
@@ -942,6 +1359,14 @@ class SoftwareRenderer:
         if self._decals or self._particles:
             self._emit_fallback_fx()
         surface = surface or self.surface
+        scale_back = None
+        if surface.get_size() != (self.w, self.h):
+            scale_back = surface
+            surface = self.surface
+            if bg is not None:
+                surface.fill(bg)
+            else:
+                pygame.transform.scale(scale_back, (self.w, self.h), surface)
         items = self._items
         items.sort(key=lambda it: it[0])
         draw_poly = pygame.draw.polygon
@@ -974,10 +1399,17 @@ class SoftwareRenderer:
             if pxv is not None:
                 del pxv
             self._items = []
+        if scale_back is not None:
+            pygame.transform.scale(surface, scale_back.get_size(), scale_back)
 
     def flush_split(self, surface, split_depth, mid_fn):
         """Draw items farther than split_depth, call mid_fn(surface), then the
         rest (used for depth-of-field: blur the background in between)."""
+        scale_back = None
+        if surface.get_size() != (self.w, self.h):
+            scale_back = surface
+            surface = self.surface
+            pygame.transform.scale(scale_back, (self.w, self.h), surface)
         items = self._items
         items.sort(key=lambda it: it[0])
         far = []
@@ -991,11 +1423,18 @@ class SoftwareRenderer:
         mid_fn(surface)
         self._items = near
         self.flush(surface)
+        if scale_back is not None:
+            pygame.transform.scale(surface, scale_back.get_size(), scale_back)
 
 
     def flush_near_blur(self, surface, split_depth, blur_fn):
         """Sharp background, blurred foreground (rack focus to the distance).
         blur_fn(layer_surface) -> blurred surface blitted over ``surface``."""
+        scale_back = None
+        if surface.get_size() != (self.w, self.h):
+            scale_back = surface
+            surface = self.surface
+            pygame.transform.scale(scale_back, (self.w, self.h), surface)
         items = self._items
         items.sort(key=lambda it: it[0])
         far, near = [], []
@@ -1012,6 +1451,8 @@ class SoftwareRenderer:
             self.flush(tmp)
             surface.blit(blur_fn(tmp), (0, 0))
         self._items = []
+        if scale_back is not None:
+            pygame.transform.scale(surface, scale_back.get_size(), scale_back)
 
 
 Renderer = SoftwareRenderer

@@ -78,10 +78,17 @@ def handle_hotwire_click(pos):
     if getattr(STATE, "hotwire_panel_timer", 0) < 28:
         return
     nodes = _hotwire_wire_nodes()
+    hit_r = 24
+    try:
+        from mobile import is_mobile as _is_mob_hw
+        if _is_mob_hw():
+            hit_r = 38
+    except Exception:
+        pass
     clicked = None
     for name, data in nodes.items():
         x, y = data["pos"]
-        if math.hypot(pos[0] - x, pos[1] - y) <= 24:
+        if math.hypot(pos[0] - x, pos[1] - y) <= hit_r:
             clicked = name
             break
     if clicked is None:
@@ -125,6 +132,11 @@ def handle_hotwire_click(pos):
             STATE.exfil_reached = True
             STATE.request_escape_cutscene = True
             STATE.truck_hotwiring = False
+            try:
+                from core.save_system import record_campaign_choice
+                record_campaign_choice("m1_stealth", bool(getattr(STATE, "stealth_clean", True)))
+            except Exception:
+                pass
     else:
         STATE.hotwire_wrong_attempts += 1
         STATE.hotwire_fail_flash = 18

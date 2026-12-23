@@ -28,8 +28,9 @@ class Harness:
         self.clock=0;self.audio_events=[];self.dialogue=[];self.ends=[];self.pauses=[]
         self.tick=pygame.time.get_ticks;pygame.time.get_ticks=lambda:self.clock;_pin_wall(ms=lambda:self.clock)
         from audio import voice
-        self.real_voice=voice;self.play_line=voice.play_line
+        self.real_voice=voice;self.play_line=voice.play_line;self.voice_busy=voice.busy
         voice.play_line=lambda who,text,radio=False:self.dialogue.append((self.clock,who,text,radio))
+        voice.busy=lambda:False
         tree=ast.parse((ROOT/'src/app.py').read_text(encoding='utf-8-sig'))
         names=('CutscenePlayer','_CutsceneState','_GameState_','_MissionCompleteState')
         nodes=[n for n in tree.body if isinstance(n,ast.ClassDef) and n.name in names]
@@ -59,7 +60,7 @@ class Harness:
     def frame(self,elapsed):
         self.at(elapsed);s=pygame.Surface((1000,700));self.state.render(s);return s
     def close(self):
-        pygame.time.get_ticks=self.tick;_unpin_wall();self.real_voice.play_line=self.play_line
+        pygame.time.get_ticks=self.tick;_unpin_wall();self.real_voice.play_line=self.play_line;self.real_voice.busy=self.voice_busy
 
 
 def playback_check():

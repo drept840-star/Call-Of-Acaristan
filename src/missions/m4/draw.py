@@ -2190,11 +2190,14 @@ def _draw_m4_dialogue(surface):
     body = font_dialogue
     line_h = body.get_height()
 
-    full = _m4_flow._beat_text(beat)
-    shown = full[:dlg["char_idx"]]
+    from core import subtitles_i18n as _i18n
+    orig_full = _m4_flow._beat_text(beat)
+    is_choice = beat.get("type") == "choice"
+    full = _i18n.tr_choice(orig_full) if is_choice else _i18n.tr_line(orig_full)
+    c_shown, _ = _i18n.tr_shown(orig_full, full, dlg["char_idx"])
+    shown = full[:c_shown]
     lines = _m4_wrap(shown, body, max_text_w) if shown else [""]
 
-    is_choice = beat.get("type") == "choice"
     typed = _m4_flow._line_fully_typed()
     options = beat.get("options", []) if is_choice else []
     opt_line_h = font_terminal_small.get_height() + 6
@@ -2211,7 +2214,7 @@ def _draw_m4_dialogue(surface):
     pygame.draw.rect(bg, (*color, 210), bg.get_rect(), 1, border_radius=6)
     surface.blit(bg, (px, py))
 
-    surface.blit(font_speaker.render(beat.get("speaker", ""), True, color),
+    surface.blit(font_speaker.render(_i18n.tr_speaker(beat.get("speaker", "")), True, color),
                  (px + pad, py + 8))
 
     y = py + head_h
@@ -2222,12 +2225,17 @@ def _draw_m4_dialogue(surface):
     if is_choice and typed:
         y += 6
         sel = dlg["choice"]
+        rects = []
         for i, (label, _follow) in enumerate(options):
             mark = "> " if i == sel else "  "
             col = (240, 214, 120) if i == sel else (150, 165, 180)
-            surface.blit(font_terminal_small.render(mark + label, True, col),
+            surface.blit(font_terminal_small.render(mark + _i18n.tr_choice(label), True, col),
                          (px + pad, y))
+            rects.append(pygame.Rect(px + pad - 4, y - 2, panel_w - pad * 2 + 8, opt_line_h))
             y += opt_line_h
+        dlg["choice_rects"] = rects
+    else:
+        dlg["choice_rects"] = []
 
     hint = ("\u2190\u2192 pick    ENTER confirm" if (is_choice and typed)
             else "ENTER / E  continue")
@@ -2478,9 +2486,11 @@ def _draw_m4_hud(surface, cam_x, cam_y):
     The magazine-icon + clock-plate looks are ported from the M3 HUD language
     (values local; the m3 module is not imported)."""
     from engine.ui import objective_banner as _hud_objective
+    from core import subtitles_i18n as _i18n
     from ui.tactical_hud import HUD_MARGIN, PANEL_GAP, TACTICAL_THEME, place_minimap, tactical_panel_bg
     m = HUD_MARGIN
-    _hud_objective.draw(surface, _m4_maps._objective, TACTICAL_THEME, x=m, y=m + 26 + 8)
+    _hud_objective.draw(surface, _i18n.tr_objective(_m4_maps._objective), TACTICAL_THEME,
+                        x=m, y=m + 26 + 8, label=_i18n.tr_objective_label())
 
     draw_pinned_radio(surface)
 
@@ -2495,7 +2505,7 @@ def _draw_m4_hud(surface, cam_x, cam_y):
 
     _hud_weapon_panel.draw(surface, TACTICAL_THEME, _hud_weapon_panel.WeaponInfo.from_state(STATE),
                            panel_bg=tactical_panel_bg, mag_icon=_draw_m4_mag_icon,
-                           x=m, y=hp_y - PANEL_GAP + 2)
+                           x=WIDTH - m - 246, y=HEIGHT - m + 2)
 
     # ── Hostiles counter ──
     _hud_hostiles.draw(surface, TACTICAL_THEME, len(STATE.enemies), x=m, y=m)

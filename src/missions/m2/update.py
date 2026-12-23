@@ -38,7 +38,7 @@ from entities.weapons import (
     handle_shoot,
 )
 from fx import effects
-from core.camera import update_camera, reset_camera_state, collide_bullet_walls, draw_bullets
+from core.camera import update_camera, reset_camera_state, collide_bullet_walls, bullet_path_blocked, draw_bullets
 from core.camera import tick_camera_fx, CAM_EASE_FOCUS, CAM_EASE_M2, CAM_DEADZONE_PX, CAM_LOOKAHEAD_PX
 
 from missions.m2 import world as _m2_world  # _last_keys owner
@@ -434,7 +434,8 @@ def _update_weapon_timers():
             and getattr(STATE, "weapon_swap_timer", 0) <= 0
             and getattr(STATE, "current_weapon", "pistol") == "os12"
             and getattr(STATE, "os12_unlocked", False)):
-        if pygame.mouse.get_pressed()[0]:
+        from core.config import get_mouse_pressed as _get_mouse_pressed
+        if _get_mouse_pressed()[0]:
             if getattr(STATE, "os12_shot_cooldown", 0) <= 0:
                 handle_shoot()
     if STATE.melee_active:
@@ -601,7 +602,10 @@ def _update_bullets_enemies(solid_walls):
         # ── Player bullets vs enemies ──
         if not hit and b.get("owner") == "player":
             for e in STATE.enemies:
-                if math.hypot(b["x"] - e.rect.centerx, b["y"] - e.rect.centery) < 22:
+                if (
+                    math.hypot(b["x"] - e.rect.centerx, b["y"] - e.rect.centery) < 22
+                    and not bullet_path_blocked(b, e.rect.centerx, e.rect.centery, solid_walls)
+                ):
 
                     # You cannot pistol-snipe the sniper from the open road.
                     # If your bullet can reach him, he has already seen you.
@@ -640,7 +644,10 @@ def _update_bullets_enemies(solid_walls):
                     )
                     break
         if not hit and b.get("owner") == "enemy" and STATE.player and not STATE.player_dead:
-            if math.hypot(b["x"] - STATE.player.rect.centerx, b["y"] - STATE.player.rect.centery) < 22:
+            if (
+                math.hypot(b["x"] - STATE.player.rect.centerx, b["y"] - STATE.player.rect.centery) < 22
+                and not bullet_path_blocked(b, STATE.player.rect.centerx, STATE.player.rect.centery, solid_walls)
+            ):
                 # AEGIS Pass E: route through take_damage() so i-frames apply.
                 # The mission2_grace_timer (post-sniper narrative protection)
                 # is preserved as the outer gate - if a grace window is
@@ -715,8 +722,9 @@ def _update_pickups():
         if kind == "mag" and STATE.spare_mags >= 5:
             continue
         if kind == "bandage":
+            from mobile import scale_campaign_hp as _scale_hp
             old = STATE.player.hp
-            STATE.player.hp = min(STATE.player.max_hp, STATE.player.hp + 35)
+            STATE.player.hp = min(STATE.player.max_hp, STATE.player.hp + _scale_hp(35))
             STATE.floating_texts.append([pu[0], pu[1] - 16, f"+{int(STATE.player.hp - old)} HP", (100, 220, 100), 70])
         elif kind == "mag":
             STATE.spare_mags = min(5, STATE.spare_mags + 1)

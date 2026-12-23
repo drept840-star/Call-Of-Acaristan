@@ -4,9 +4,29 @@ budget_tokens: 2000
 ---
 # Cerebrum
 
+- The creator prefers a grounded location for the loading crew. Extend streets beyond the camera move and keep rooftops or ground visible under airborne action. Check the full camera sweep for foreground occlusion and keep captions clear of the action.
+
+- For Enemy POV continuity, sample the same world path on both sides of each camera cut. Check posed mesh vertices against the fixed crates during the full jump and fall. Thumbnail-size samples missed intersections on the first cut.
+
+- For close prop contact in George, GL face bias can show the moustache through objects. Keep the shot-local low-bias face pass. Inspect the entire hand arc and quilt clearance between key poses.
+
+- Render devlog thumbnails inside Acaristan’s engine with the actual game assets and presenter rig. The creator explicitly rejects AI-generated thumbnail images. Use outputs/devlog_01/work/ten_thumbnail.py as the reference.
+- Devlog mic preference, 2026-12-21. Keep the original room noise and speech. The denoised result sounded worse to the creator. Use natural_mic.py as the reference for levels and edit fades. No speech enhancement, noise gate or hum filtering for future takes.
+
+- Give every devlog miniature a moving subject, distinct materials and a readable background. The empty train horizon and repeated block city felt lifeless to the creator. See work/ten_cinema.py for the rebuilt shots.
+- For the devlog, favor original animated props specific to each joke. The creator loves the custom CRT and tactical plan. The finale uses a longer music-led montage and a handmade thank-you banner in the actual game style. Keep names legible as the cast moves. Use real source becoming gameplay, physical interaction with subtitles and quiet beats. Keep Part 8’s retired premise out. Wait for the creator’s whole recording batch when asked.
+- Filming a no-hit run requires disabling record_fresh_action.Driver._invulnerable() in the local subclass. That method refills HP and ammo on every tick. Use the actual damage trace and disclose scripted controls.
+
+- In devlog close-ups keep a single mouth silhouette. Use tools/sebi.py presenter() for speaking Sebi. The game rig layers lip segments over its opening, which reads as a double mouth at this scale.
+
+- For PC devlogs, capture gameplay here. The presenter is Sebi (CEO), a new character on the regular blocky in-game cast rig. Keep Biribel unchanged. Use the supplied photos as visual references only.
+- Devlog direction: actual game locations, chunky pixel lettering with a hard shadow and one short joke. Avoid grids, numbered labels, badges, teal/gold dashboards and geometric backdrops.
+
+- M8 finale stays additive. Preserve the existing plot, spoken lines and chase mechanics. Profile full update + draw before lowering resolution. The parked tractor needs resident rows and the moving portrait needs cached local-space rows, or CPU mesh packing dominates frame time.
+
 > OpenWolf's learning memory. Updated automatically as the AI learns from interactions.
 > Do not edit manually unless correcting an error.
-> Last updated: 2026-10-20
+> Last updated: 2026-11-29
 
 ## User Preferences
 
@@ -15,8 +35,142 @@ budget_tokens: 2000
 - [2026-11-07] M3's between-stage cutscenes need proper 3D staging, not more
   effects over the old illustrated/gameplay-camera takes. User approved
   starting that pass; first implemented bridge is cell block -> Comms.
+- [2026-11-29] Skip long verifications unless explicitly requested: no full
+  `smoke_test.py`, no `ae_ci.py`, no repeated broad probes/gates. User says they
+  take way too long. At most run a fast syntax check (`compileall -q` on touched
+  packages) or one narrowly scoped check when genuinely needed; ask before
+  anything slow. Do not treat standing "final handoff" gate commands in
+  AGENTS.md as automatic for this user.
 
 ## Key Learnings
+
+- [2026-12-01] A supplied geometry contract can contain literals that violate its own bounds probe: the tanker wreck's yaw-rotated front bumper and rear ladder reached x≈±4.16 m against an asserted ±4.05 m bound. Compute rotated + strut-halfwidth extents before applying, then clamp the offending placements - never weaken the probe to fit the code.
+
+- [2026-11-30] PyInstaller `launcher` / `launcher.*` hidden imports must be scoped to the LAUNCHER analysis only: the game analysis has ROOT/ ahead of src/, so those names resolve to root `launcher.py` and log `Hidden import ... not found`. Keep them out of `game_hidden` (`tools/build_windows.py`).
+- [2026-11-30] A frozen EXE force-killed with `Stop-Process` leaves an empty `crash_reports/hang-*.txt` marker (removed only on clean exit), which looks like a hang. For boot probes use `$p.CloseMainWindow()` and then check `crash_reports/` is empty.
+
+- [2026-11-30] For a K-9 rig in a cutscene, `hold.MODES["ready"]` anchors the gun at the shoulder pocket and leaves a ~0.022 m support-hand gap on a hand-anchored carry pose; `"port"` anchors at the grip and solves to 0.000 m. Apply `life_pose` BEFORE `hold_weapon`/`_k9_stance` and pass `amp=0` to the actor, or the breath re-opens the gap. Verify with `tools/ae_hold_check.py`, not by eye.
+- [2026-11-30] `tools/ae_d6_gate.py --update` writes the new baseline but computes its `problems` against the OLD baseline loaded before the write, so the `--update` run always reports the old deltas and exits 1. Rerun the plain command to confirm green.
+
+- [2026-11-30] A host that fans out gameplay events to peers must also accept
+  its own packet locally; otherwise the shooter sees no killfeed, hit markers
+  or blood while clients do. Always pair `_send(pkt)` with `_accept_events(pkt)`
+  on the authority side.
+
+- [2026-11-30] A new baked gun needs three mirrored references kept in sync:
+  the `*.mesh.json` meta landmarks, `engine3d.hold.GRIPS[key]`, and the MP
+  rig's `HOLD_BY_RIG`/`_BAKED_STEM` entry. Story Mode's existing entry (ak74)
+  must stay untouched when the new rig is MP-only.
+
+- [2026-11-30] A UDP LAN scanner left unpolled while a match is open fills the
+  OS receive buffer with stale beacons. On resume, discard the backlog and
+  re-probe before trusting any room; never let two UI modules bind the same
+  port - use one process-wide shared scanner. Beacons need bye packets and
+  room_id/instance/machine/phase tagging to dead/joinable rooms from
+  self-echoes.
+- [2026-11-30] When a client interface gains a method (`MPRelayClient.target()`),
+  smoke-test fakes must implement it too; a browser that reads `target()` each
+  sync otherwise crashes with AttributeError on an old stand-in.
+
+- [2026-11-30] `Font.render(text, False, color)` returns an 8-bit surface; any
+  caller that still uses `pygame.transform.smoothscale` on text will crash with
+  "Only 24-bit or 32-bit surfaces can be smoothly scaled". A `_CrispFont`
+  wrapper must keep antialias=False but `convert()` (or `convert_alpha()`) the
+  result to display depth before returning it.
+
+- [2026-11-30] Font files are optional runtime assets, not code dependencies:
+  `core.config._pick_font()` and `ui.kit.font()` candidate tuples must always
+  degrade to Oswald/IBM Plex Mono, and build-time font download failures are
+  warnings only. Never make a screen depend on a newly downloaded .ttf being
+  present, and keep compact HUD text on IBM Plex Mono or `ae_text_check.py`'s
+  21 fit slots fail.
+
+- [2026-11-30] When the user supplies a diff and then explicitly CORRECTS one
+  hunk in the same message, apply the corrected block, not the original diff.
+  For the same-PC self-join host check, the rejection condition is
+  `if not peer_machine or hmac.compare_digest(peer_machine, self._machine_tag)`
+  (reject missing or SAME machine tag); the uncorrected diff had it inverted.
+- [2026-11-30] `check_host_left_ends_session` is inherently timing-sensitive:
+  it ages `_last_recv` then calls `update()` once, so a packet arriving in that
+  same frame re-arms the watchdog and fails the assertion. It flakes
+  intermittently in `smoke --fast` and passes on rerun; not a code regression.
+
+- [2026-11-29] Profile writes must go through `profile_store.save()`/`_write()`;
+  a direct `json_store.atomic_write(PROFILE_FILE, ...)` produces an unsigned
+  file that `load()` silently resets to a fresh wallet. Tests that forge a
+  wallet on purpose must re-sign with `_sign(_normalize(data))`, and tests that
+  expect a tampered file to be rejected should write it unsigned.
+
+- [2026-11-29] Hand-written unified diffs in user requests can carry stale
+  "old" lines from a different tree revision. When the context applier reports
+  NO MATCH, compare against the actual file and rebuild the hunk with the tree's
+  real old text while keeping the requested new values - never weaken the
+  applier or silently drop the change. Two `core/appearance.py` hunks
+  (`shotgun_synthetic`, `pistol_redline`) needed this.
+- [2026-11-29] `tools/ae_hold_check.py` has a pre-existing baseline failure on
+  five m5/m6 support-hold shots. Verify before blaming a new change by reverting
+  only the suspect patch (reverse hunk file + backup), rerunning, then
+  restoring. Cosmetic rig additions (harness/camo/headgear) do not touch the
+  IK support-hand solver.
+
+- [2026-11-29] `tools/mp_net_soak.py` measures network impairment through a
+  proxy, but direct P2P UDP candidate exchange bypasses that proxy entirely
+  with zero latency, which breaks the lag-shot and TCP-fallback assertions.
+  When testing proxy behavior, disable `_send_client_udp_candidates` /
+  `_send_host_udp_candidates` (and `_start_client_udp` for blocked-UDP runs) so
+  all datagrams stay on the proxy. Do not "fix" the game to ignore direct UDP.
+- [2026-11-29] PyInstaller names the entry module after the script file. A root
+  `launcher.py` whose code does `from launcher import ...` works in dev (src/ on
+  path) but in a frozen EXE the entry module shadows the `src/launcher` package
+  and the import returns the script itself. Use a generated shim entry with a
+  different module name and load the real CLI file under an alias (bundle that
+  file as data) - do not rename the package.
+- [2026-11-29] `GLRenderer.flush_to()` drops to an 8-bit SDR readback and forces
+  `bloom = 0.0` whenever ANY CPU sprite callback is queued. A "volumetric"
+  effect built from `add_sprite` callbacks therefore looks flat in GL. Build
+  big gameplay FX from GPU-native `add_dynamic` geometry + `add_particles` +
+  layer-6 `_fx.glow` instead, and verify the queued sprite count stays zero.
+- [2026-11-29] Boundary E4 forbids game/UI code from importing
+  `engine.<pkg>.<module>` directly. When a pure helper submodule (e.g.
+  `engine.render3d.blast_sprites`) is meant for game-side use, re-export its
+  public functions from `engine.<pkg>/__init__.py` and import through the
+  package (`import engine.render3d as _bs`) - then re-record
+  `tools/ae_api_snapshot.py record`. Do not weaken the checker.
+- [2026-11-29] `arena.hitscan3d()` zone must come only from the sphere actually
+  hit. An old post-check promoted any impact above 1.40 m to `head` by comparing
+  its height to fixed 1.60/1.15 centres, so level fire at `EYE_H_3D = 1.48`
+  became a 1.45x headshot even when the head sphere was missed. Symptom:
+  players die instantly despite "body" hits. Verify with a direct level-shot
+  probe (`hitscan3d(..., pitch_deg=0)` must return `chest`), not just gameplay.
+- [2026-11-29] When applying hand-written diffs with a context-matching applier
+  that uses the `@@ -N` hint to break ties, two similar functions can collide:
+  a hunk for `make_input` (`msg["w"] = ...; if cycle: msg["c"] = 1`) landed in
+  `make_action` because its hint was closer there, duplicating flags while the
+  real function got none. Always re-verify wire codec roundtrips after applying
+  protocol patches (`make_action`/`parse_action`, `make_input`/`parse_input`),
+  not just `compileall`.
+- [2026-11-29] Articulated GLB import for the SZ-84 bomb: `sz84_case_bomb.glb`
+  is right-handed (glTF +Z = front handle/latches, -Z = hinge/open lid),
+  engine3d is left-handed (+Z away), so mirror Z and flip triangle winding, and
+  centre/ground from `case_base` not from the open lid's bounding box. Cluster
+  each moving node group independently into `meta.part_faces` so the lid/guard/
+  lever/dial/wire never weld to the base; store `pivots`, `keys` and
+  `lid_closed_deg` in `meta` for runtime articulation. One shared
+  `bomb_rig_state()` must drive FPV, TPV IK and the world bomb or the three
+  views drift apart mid-defuse.
+- [2026-11-29] `tools/ae_import_k93d.py` APIs for new importers: `_scan()` returns
+  `(vertex_index_triple, material_id, group, uv_hint)` (indices into its raw
+  vertex list), NOT coordinate points; `_cluster()` expects
+  `(idx, mat, group, uv_hint, rgb)` with a colour resolved by `_face_colour()`
+  (after `_textures(g, binbuf)`), and returns faces as `(idx, rgb, group)`.
+  A bomb/weapon importer copied from an older `_scan` contract fails with
+  `TypeError: 'int' object is not subscriptable`.
+- [2026-11-29] Smoke gates that iterate `AR.ARENAS` for floor weapon pickups
+  must use `AR.maps_for_mode(AR.MODE_TDM)`: adding the two Defusal maps to
+  `ARENAS` breaks those checks because Defusal loadouts come from the Buy Menu.
+  Also the pre-existing real-only monitor has `CHAT_POOL = []`, so smoke must
+  not inject "fiction" chat, and STUN DNS threads from `net.udp_punch` are not
+  port-forward route searches in `check_mp_host_and_portmap`.
 
 - **Project:** first-try
 - **Description:** Top-down action game by **Retardovici Inc.**, running on the in-house
@@ -231,6 +385,24 @@ budget_tokens: 2000
 - **[2026-11-23] Owner-supplied ridge patch had two import/draw-time traps.** A parenthesised generator cannot be concatenated to a tuple (`(x for ...) + (y,)` raises `TypeError` at import) - wrap it in `tuple(...)` when extending an existing generator-built constant such as `ridge3d._PAD_LIGHTS`. Also `ridge3d._off(dx, dz)` returns a 3-tuple `(x, 0.0, z)`, so `for (mx, mz) in (_off(...), ...)` fails at draw time; unpack `(mx, _my, mz)`. Render the owner's contact-sheet probe before declaring a visual patch done - neither error is caught by `compileall` or `smoke --only m8`.
 
 - **[2026-11-24] A missing render pass can be a truncated file, not a logic bug.** If a function ends mid-expression and a queued-delta probe reports 0 (e.g. `m8duty_crowd.draw_maru_with_crutches` stopped at `cuff_m = _basis_from_xy(...)`), check the file tail before debugging conditions/caches. Probe shape: compare `len(getattr(r, "_dyn", getattr(r, "_tris", [])))` before/after calling the draw helper - `delta=1` confirms the final `r.add_dynamic(...)` now runs. `compileall` and `smoke --only m8` both pass on a truncated tail, so only the delta probe catches it.
+
+- [2026-11-28] `tools/mp_net_soak.py --lag-shot-check` is a 2D-input contract: it moves the mover with `K_s` and aims via mouse coordinates derived from `ArenaView.cam_x/cam_y`. With Direct-3D (`F_LOCAL_MOVE`), `K_s` is camera-relative and mouse aim is ignored, so the "off-line target" condition never arises. `smoke_test.py` pins only that subprocess to `ACA_MP_2D=1`. Also: an OTS convergence probe with heavy recoil can legitimately miss by a few millimetres - the recoil-lifted crosshair may clear the head sphere, and converging on the wall behind is correct (do not add aim-snap to satisfy such a probe).
+
+- [2026-11-27] `GLRenderer.add_line3d` discards vertex Z: `SpriteBatch.render` encodes every line at `_enc(layer, z=0.0)` (layer 3 = 0.500), which passes over layer-2 walls/players, so bullets and rings punch through cover. Any depth-correct gameplay line must be a real mesh (`add_dynamic` camera-facing ribbon on layer 2 for tracers, 4-vert floor quads on layer 1 for rings), never `add_line3d(layer=3)`. When a baked static set's geometry changes (e.g. removing SPAWN_PAINT), bump its `static_scene` key or the old bake is replayed forever.
+
+- [2026-11-27] Direct-3D MP movement must be scaled once at the SIM layer, not in the view: `AR.MOVE_3D_MUL=0.45` is applied in both `ArenaSim._step_player` and `Predictor._speed_for` only when `F_LOCAL_MOVE` is set, so host and prediction stay identical and 2D/bots keep the legacy px/tick speeds. The 2D `_collide` truncates `int(dx)`/`int(dy)` (a 4.5 px/tick move lands as 4 px), while `_collide_f` stays float - account for that when measuring parity. Gait/breath thresholds in `arena_view3d`/`arena_fp3d` are in px/tick of the OLD scale and must be retuned together (bob `/3.4`, sprint `>4.4`) or walking plays the sprint gait.
+
+- [2026-11-27] A gun's bore tip is a 3-D vector, not a scalar Z: `ui.mp3d.gun_muzzle(rig)` is the owner of exact gun-space `(x,y,z)` and `mp3d.hum` publishes it as `h._muzzle`; `engine3d.rig.Humanoid._placements` uses it through the rifle matrix `R`, keeping the `_muzzle_z`/y=0.015 fallback for casts that only set the scalar. Never hardcode muzzle Y in a viewmodel spec. In `arena_fp3d.compute_frame`, GL `loc_cols` (c0/c1) must be the exact algebraic match of the sequential `xform` (all `sp` terms negative) or recoil shears the viewmodel off `muzzle_world`. Tracers spawned during update() must be ANCHORED on first draw to the current-frame live muzzle and stepped by at least 16 ms, else frame 0 is zero-length and later frames detach from the barrel.
+
+- [2026-11-27] Any snapshot ingress path must reconcile client prediction, not just feed `MatchSession._accept_snapshot`. `_pump_udp_client` (UDP) and `_update_client` (TCP) both need `_reconcile_local`, guarded by a wrap-safe "newer tick" test (`sess._seq_after`) so reordered/duplicate snapshots cannot rewind the predictor. Death/respawn is a discontinuous host teleport: `Predictor.push` must no-op while `dead` and `reconcile` must drop `pending` when `dead` changes, or up to 64 death-screen inputs replay from the new spawn. The 2D/3D views also disagree on the respawn HUD field name: `ArenaView._draw_remote_respawn` reads `_respawn_remote`, so an override that writes `_respawn` silently loses the remote countdown.
+
+- [2026-11-27] `smoke_test.py --only mp,arena,match` fails `check_mp_host_and_portmap` with `AttributeError: STATE.reduced_motion`: that field is only set by an earlier full-suite check (smoke_test.py:2235), so a bare subset never creates it. Always verify multiplayer with the FULL `python tools/smoke_test.py`; don't "fix" the test by adding the attribute. The direct-3D arena view is not exercised by smoke at all - probe `ArenaView3D.draw()` in OTS and FP on both backends.
+
+- **[2026-11-27] Off-phase GPU sprites must set `_gl_spec = {"kind": "noop"}`, not omit `_gl_spec`.** `m6fx3d.beacon()` omitted `_gl_spec` during its OFF phase (58% of its cycle), so `SpriteBatch.partition` treated every OFF beacon as a CPU sprite and forced `GLRenderer.flush_to` onto the 2x-readback + `_read_depth` + `_read_phys8` + CPU `_composite` + `upload_bg` + `bloom=0.0` slow path on 100% of frames in M6 `train3d`, M6 `yard3d`, and M8 `flight3d`. Also `train3d._renderer()`/`_snapshot_for_blend()` compared `(r.w, r.h)` against `buffer_size()`: once `perf_governor` called `set_active_scale(<1.0)`, `(r.w, r.h)` never matched `buffer_size()` again, triggering a per-frame `resize()` AND permanent 35% `_resolution_blend` double-vision ghosting whenever the camera moved. Always compare against `(r._tex_w, r._tex_h)` and use `perf_governor.apply(r, resize=False)` on already-scaled 3D hosts.
+
+- **[2026-11-27] `net/protocol.parse_events` silently dropped EVERY event** with `int(float(ev[3]) & 0x7FFFFFFF)` - `float & int` raises TypeError and the `except` discards the entry, so EV_HIT/EV_KILL never reached `MatchScreen` on real clients. Cast first: `int(float(ev[3])) & 0x7FFFFFFF`. Also: a 3D head-zone hit at y=1.62 m geometrically enters the upper torso mesh (head AABB starts ~1.67 m), so authoritative `zone == "head"` / EV_HEADSHOT must still map `hit_slot = 2` for the skull impulse while the hole stays on the exact struck polygon. Hand-written owner diffs can contain wrong hunk counts, missing blank context lines, context lines that disagree with the file (`self.head_wound` vs `is_headshot`) and whole omitted hunks: apply by exact context matching and assert each hunk's old sequence occurs exactly once before writing.
+
+- **[2026-11-28] ModernGL `fbo.use()` resets `ctx.viewport` to the full FBO texture size, breaking `set_active_scale(<1.0)`.** Every GPU pass (`SkyPass`, `SpriteBatch`, `ParticleBatch`, `DecalPass` in `src/engine3d/gl_sprites.py`, plus all `gl_post.py` passes) must set `ctx.viewport = (0, 0, r.w, r.h)` immediately after `fbo.use()`, and every shader sampling `u_pdepth` (`_SPRITE_VERT`, `_SPRITE_FRAG`, `_SURF_FRAG`, `_PART_FRAG`, `_DECAL_FRAG`) must multiply screen UVs by `u_uv_scale`. Without the viewport restore, `PerfGovernor` tiers 2–5 (`scale < 1.0`) render all sprites/rings/glows into the full 1000×700 FBO while `PostPipeline` crops the bottom-left `(r.w, r.h)` sub-rect, teleporting Biribel's `tac_ring` + shadow up-right at ~2× scale project-wide.
 
 ## Do-Not-Repeat
 

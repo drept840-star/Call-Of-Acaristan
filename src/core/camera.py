@@ -297,26 +297,64 @@ def reset_camera_state():
     STATE.cam_kick_y = 0.0
 
 
+def clamp_bullet_spawn(ox, oy, bx, by, walls, pad=2.0):
+    """Keep a bullet muzzle spawn outside solid walls/doors.
+
+    ``barrel_tip()`` / ``_gun_pos()`` extend 39-56 px ahead of the shooter's
+    center, which pokes inside a 64 px wall or completely past a closed door
+    when standing flush against cover. If any wall intersects ``(ox, oy) ->
+    (bx, by)``, pull the spawn back ``pad`` px in front of the nearest hit so
+    the bullet starts strictly outside the wall and strikes it on frame 1.
+    """
+    dx = bx - ox
+    dy = by - oy
+    dist = math.hypot(dx, dy)
+    if dist <= 1e-6 or not walls:
+        return bx, by
+    best_dist = None
+    for wall in walls:
+        clipped = wall.clipline((ox, oy), (bx, by))
+        if not clipped:
+            continue
+        for hx, hy in clipped:
+            d = math.hypot(hx - ox, hy - oy)
+            if best_dist is None or d < best_dist:
+                best_dist = d
+    if best_dist is None:
+        return bx, by
+    clamped = max(0.0, best_dist - pad)
+    scale = clamped / dist
+    return ox + dx * scale, oy + dy * scale
+
+
+def bullet_path_blocked(b, tx, ty, solid_walls):
+    """True if any wall blocks ``(prev_x, prev_y) -> (tx, ty)``.
+
+    Used to guard entity-before-wall hit checks: a target hugging cover on the
+    near side has an unblocked path from ``prev``, whereas a target on the far
+    side of a wall/door is blocked and cannot be shot through the wall.
+    """
+    p0 = (b.get("prev_x", b["x"]), b.get("prev_y", b["y"]))
+    p1 = (tx, ty)
+    for wall in solid_walls:
+        if wall.clipline(p0, p1):
+            return True
+    return False
+
+
 def collide_bullet_walls(b, solid_walls):
     """Swept bullet-vs-wall collision.
 
     Uses ``wall.clipline(prev_pos, cur_pos)`` so that fast bullets (24 px/frame
-    and up) cannot tunnel through thin walls. Returns True if the bullet hit
-    a wall; the caller is responsible for spawning impact particles / sounds.
-
-    Important: a bullet that SPAWNS inside a wall (e.g. an enemy whose gun
-    position is inside a cover rect) and moves outward is NOT counted as a
-    wall hit. Only bullets that cross from outside a wall into it register.
-    Without this exception, enemies standing behind cover fire bullets that
-    are absorbed instantly and never reach the player.
+    and up) cannot tunnel through thin walls, and never exempts bullets whose
+    previous position sits inside a wall. Returns True if the bullet hit a
+    wall; the caller is responsible for spawning impact particles / sounds.
     """
+    p0 = (b.get("prev_x", b["x"]), b.get("prev_y", b["y"]))
+    p1 = (b["x"], b["y"])
     for wall in solid_walls:
-        if wall.clipline((b["prev_x"], b["prev_y"]), (b["x"], b["y"])):
-            # Skip if the bullet was already inside this wall on the previous
-            # frame - it spawned there (enemy gun pos inside cover) and is
-            # moving outward, not entering the wall from outside.
-            if not wall.collidepoint(b["prev_x"], b["prev_y"]):
-                return True
+        if wall.clipline(p0, p1):
+            return True
     return False
 
 

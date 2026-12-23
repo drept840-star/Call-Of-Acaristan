@@ -7,17 +7,94 @@
    "speaker": "VASILE",
    "text": "His whole guard is on tonight. Drive, forecourt, balconies - and the helicopter on the back terrace.",
    "radio": true,
-   "min_ms": 5400,
+   "min_ms": 5800,
+   "self_graded": true,
+   "auto_advance": true,
    "cues": [
     [
-     200,
+     180,
      "squelch_head",
      0.22
+    ],
+    [
+     240,
+     "braam_downpitch",
+     0.26
     ],
     [
      900,
      "wind_gust",
      0.24
+    ],
+    [
+     2050,
+     "m5_laser_switch",
+     0.28
+    ],
+    [
+     3850,
+     "wind_gust",
+     0.34
+    ]
+   ]
+  },
+  {
+   "scene": "m8d_approach_hall",
+   "speaker": "",
+   "text": "",
+   "min_ms": 4200,
+   "quiet_ui": true,
+   "self_graded": true,
+   "auto_advance": true
+  },
+  {
+   "scene": "m8d_approach_raid",
+   "speaker": "",
+   "text": "",
+   "min_ms": 4600,
+   "self_graded": true,
+   "auto_advance": true,
+   "quiet_ui": true,
+   "cues": [
+    [
+     220,
+     "terminal_glitch",
+     0.24
+    ],
+    [
+     420,
+     "glass_shatter",
+     0.28
+    ],
+    [
+     480,
+     "crt_thunk",
+     0.26
+    ],
+    [
+     1500,
+     "braam_downpitch",
+     0.28
+    ],
+    [
+     2450,
+     "rig_impact_crack",
+     0.24
+    ],
+    [
+     3400,
+     "m6_rifle_rack",
+     0.32
+    ],
+    [
+     3850,
+     "rifle_handle",
+     0.26
+    ],
+    [
+     4150,
+     "m5_sling",
+     0.22
     ]
    ]
   },
@@ -26,7 +103,7 @@
    "speaker": "VASILE",
    "text": "Perimeter feed is looping. Up the drive, through the house, and don't let him reach that helicopter.",
    "radio": true,
-   "min_ms": 4600,
+   "min_ms": 5200,
    "full_frame": true,
    "self_graded": true,
    "cut_to_play": true,
@@ -38,9 +115,59 @@
      0.2
     ],
     [
-     1800,
+     820,
+     "rig_impact_crack",
+     0.32
+    ],
+    [
+     860,
+     "rig_metal_collapse",
+     0.24
+    ],
+    [
+     920,
+     "braam_downpitch",
+     0.24
+    ],
+    [
+     1750,
      "m8_cloth_1",
-     0.16
+     0.2
+    ],
+    [
+     1980,
+     "footstep",
+     0.18
+    ],
+    [
+     2300,
+     "footstep",
+     0.18
+    ],
+    [
+     2620,
+     "footstep",
+     0.18
+    ],
+    [
+     2940,
+     "footstep",
+     0.18
+    ],
+    [
+     3260,
+     "footstep",
+     0.18
+    ],
+    [
+     3580,
+     "footstep",
+     0.18
+    ],
+    [
+     3900,
+     "footstep",
+     0.18
     ]
    ]
   }

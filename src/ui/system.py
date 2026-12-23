@@ -32,7 +32,188 @@ SETTINGS_RESOLUTIONS = ["1920x1080", "1600x900", "1280x720"]
 
 DISPLAY_MODES = ["WINDOWED", "FULLSCREEN"]
 
-SETTINGS_TABS = ["VIDEO", "AUDIO", "GAMEPLAY", "IMAGE", "CONTROLS", "ACCESS"]
+SETTINGS_TABS = ["VIDEO", "AUDIO", "GAMEPLAY", "IMAGE", "CONTROLS", "ACCESS", "JUMP"]
+
+# Curated save-safe chapter/scene jump menu (all targets map to core.dev_jumps.DEV_JUMPS).
+SETTINGS_JUMP_GROUPS = (
+    ("M0-M2", (
+        ("m0", "FILE 00 // DEPOT 114", "Unlisted archive tape — Manifest 114"),
+        ("walk", "HARBOR WALK", "Opening harbor exploration"),
+        ("m1-game", "M1 WAREHOUSE", "Mission 1 playable start"),
+        ("m1-safe", "M1 SAFE KEYPAD", "Notebook safe puzzle (742)"),
+        ("m2", "M2 INTRO", "Mission 2 intro cutscene"),
+        ("m2-game", "M2 ROUTE 12", "Mission 2 start"),
+        ("m2-sniper", "M2 SNIPER 3D", "Route 12 sniper ambush"),
+        ("m2-after-sniper", "M2 POST-SNIPER", "After sniper fight"),
+        ("m2-flank", "M2 FLANK", "Flank phase & cutscene"),
+        ("m2-truck", "M2 TRUCK", "Truck escape stage"),
+    )),
+    ("M3-M5", (
+        ("m3-game", "M3 BREAKOUT", "Prison cell breakout"),
+        ("m3-comms", "M3 COMMS WING", "Service door & comms wing"),
+        ("m3-archives", "M3 ARCHIVES", "Archives wing checkpoint"),
+        ("m3-kill-order", "M3 KILL ORDER", "Ground floor w/ Volkov"),
+        ("m3-broadcast", "M3 BROADCAST", "Broadcast wing gauntlet"),
+        ("m4-game", "M4 AFTERMATH", "Street aftermath start"),
+        ("m4-station", "M4 STATION", "Radio station interior"),
+        ("m4-tower", "M4 TOWER SIEGE", "Transmitter holdout"),
+        ("m5-hq", "M5 GUARD HQ", "Vasile's office walk"),
+        ("m5-printworks", "M5 PRINTWORKS", "MAG print works raid"),
+    )),
+    ("M6", (
+        ("m6", "M6 INTRO", "Mission 6 intro cutscene"),
+        ("m6-game", "M6 CUSTOMS", "Border customs start"),
+        ("m6-crossing", "M6 CROSSING", "No-man's-land crossing"),
+        ("m6-rail", "M6 RAIL YARD", "Top-down rail yard"),
+        ("m6-boxcar", "M6 BOXCAR", "Volkov's boxcar talk"),
+        ("m6-train", "M6 TRAIN 3D", "3D train checkpoint"),
+        ("m6-3d", "M6 SHOOTOUT 3D", "3D train shootout"),
+        ("m6-yard", "M6 YARD 3D", "'Who is Ucilev?' 3D yard"),
+        ("m6-ending", "M6 ENDING", "Mission 6 ending film"),
+        ("m6-heli", "M6 HELI FINALE", "Helicopter finale"),
+    )),
+    ("M7", (
+        ("m7", "M7 ARRIVAL", "Fallow Ground intro film"),
+        ("m7-chores", "M7 FARM CHORES", "Top-down farm chores"),
+        ("m7-runner", "M7 RUNNER FILM", "Alex on the bike"),
+        ("m7-prep", "M7 FARM PREP", "Pick 2 of 3 defenses"),
+        ("m7-raid", "M7 RAID 3D", "3D farm raid (base)"),
+        ("m7-raid-prepped", "M7 RAID PREPPED", "3D raid (all 3 preps)"),
+        ("m7-raid-w2", "M7 RAID WAVE 2", "Trucks wave checkpoint"),
+        ("m7-raid-w3", "M7 RAID WAVE 3", "Barn fire checkpoint"),
+        ("m7-finale", "M7 FINALE FILM", "Burning-farm night film"),
+        ("m7-choice", "M7 RADIO CHOICE", "Pick Revenge or Duty"),
+    )),
+    ("M8 REV", (
+        ("m8", "M8 REVENGE", "Revenge route from start"),
+        ("m8-trap", "M8 TRAP 3D", "Route 12 3D trap fight"),
+        ("m8-gantry", "M8 GANTRY 3D", "3D gantry climb to Vasile"),
+        ("m8-friends", "M8 CATWALK", "Catwalk beat w/ Vasile"),
+        ("m8-kill", "M8 STANDOFF", "Catwalk standoff shot"),
+        ("m8-chase", "M8 CHASE 3D", "3D tractor chase"),
+        ("m8-heli", "M8 HELI BOSS", "Chase helicopter mini-boss"),
+        ("m8-ending", "M8 CROSSING END", "Chase ending at crossing"),
+        ("m8-epilogue", "M8 EPILOGUE", "Revenge epilogue films"),
+        ("m8-credits", "M8 CREDITS", "End credits"),
+    )),
+    ("M8 DUTY", (
+        ("m8-duty", "M8 DUTY START", "Head of State approach"),
+        ("m8-mansion", "M8 MANSION 3D", "3D Mansion w/ Bodi & Alex"),
+        ("m8-hall", "M8 GRAND HALL", "Security room checkpoint"),
+        ("m8-study", "M8 STUDY DOOR", "Kick Retardovici's door"),
+        ("m8-helipad", "M8 HELIPAD", "Helipad terrace holdout"),
+        ("m8-liftoff", "M8 LIFTOFF FILM", "Study & heli liftoff"),
+        ("m8-flight", "M8 FLIGHT 3D", "Last Flight door-gunner"),
+        ("m8-flight-tail", "M8 TAIL ROTOR", "Route 12 tail-rotor"),
+        ("m8-flight-ucilev", "M8 UCILEV DUEL", "Ucilev gunship duel"),
+        ("m8-ridge", "M8 RIDGE 3D", "Sniper ridge finale"),
+    )),
+)
+
+# Progressive unlock mapping: jump key -> (required completed mission key, short label).
+# Completing a mission unlocks that mission's jumps across all slots.
+JUMP_REQUIREMENTS = {
+    "m0": ("MISSION1", "M1"),
+    "walk": ("MISSION1", "M1"),
+    "m1-game": ("MISSION1", "M1"),
+    "m1-safe": ("MISSION1", "M1"),
+    "m2": ("MISSION2", "M2"),
+    "m2-game": ("MISSION2", "M2"),
+    "m2-sniper": ("MISSION2", "M2"),
+    "m2-after-sniper": ("MISSION2", "M2"),
+    "m2-flank": ("MISSION2", "M2"),
+    "m2-truck": ("MISSION2", "M2"),
+    "m3-game": ("MISSION3", "M3"),
+    "m3-comms": ("MISSION3", "M3"),
+    "m3-archives": ("MISSION3", "M3"),
+    "m3-kill-order": ("MISSION3", "M3"),
+    "m3-broadcast": ("MISSION3", "M3"),
+    "m4-game": ("MISSION4", "M4"),
+    "m4-station": ("MISSION4", "M4"),
+    "m4-tower": ("MISSION4", "M4"),
+    "m5-hq": ("MISSION5", "M5"),
+    "m5-printworks": ("MISSION5", "M5"),
+    "m6": ("MISSION6", "M6"),
+    "m6-game": ("MISSION6", "M6"),
+    "m6-crossing": ("MISSION6", "M6"),
+    "m6-rail": ("MISSION6", "M6"),
+    "m6-boxcar": ("MISSION6", "M6"),
+    "m6-train": ("MISSION6", "M6"),
+    "m6-3d": ("MISSION6", "M6"),
+    "m6-yard": ("MISSION6", "M6"),
+    "m6-ending": ("MISSION6", "M6"),
+    "m6-heli": ("MISSION6", "M6"),
+    "m7": ("MISSION7", "M7"),
+    "m7-chores": ("MISSION7", "M7"),
+    "m7-runner": ("MISSION7", "M7"),
+    "m7-prep": ("MISSION7", "M7"),
+    "m7-raid": ("MISSION7", "M7"),
+    "m7-raid-prepped": ("MISSION7", "M7"),
+    "m7-raid-w2": ("MISSION7", "M7"),
+    "m7-raid-w3": ("MISSION7", "M7"),
+    "m7-finale": ("MISSION7", "M7"),
+    "m7-choice": ("MISSION7", "M7"),
+    "m8": ("MISSION8_REVENGE", "M8 REV"),
+    "m8-trap": ("MISSION8_REVENGE", "M8 REV"),
+    "m8-gantry": ("MISSION8_REVENGE", "M8 REV"),
+    "m8-friends": ("MISSION8_REVENGE", "M8 REV"),
+    "m8-kill": ("MISSION8_REVENGE", "M8 REV"),
+    "m8-chase": ("MISSION8_REVENGE", "M8 REV"),
+    "m8-heli": ("MISSION8_REVENGE", "M8 REV"),
+    "m8-ending": ("MISSION8_REVENGE", "M8 REV"),
+    "m8-epilogue": ("MISSION8_REVENGE", "M8 REV"),
+    "m8-credits": ("MISSION8_REVENGE", "M8 REV"),
+    "m8-duty": ("MISSION8_DUTY", "M8 DUTY"),
+    "m8-mansion": ("MISSION8_DUTY", "M8 DUTY"),
+    "m8-hall": ("MISSION8_DUTY", "M8 DUTY"),
+    "m8-study": ("MISSION8_DUTY", "M8 DUTY"),
+    "m8-helipad": ("MISSION8_DUTY", "M8 DUTY"),
+    "m8-liftoff": ("MISSION8_DUTY", "M8 DUTY"),
+    "m8-flight": ("MISSION8_DUTY", "M8 DUTY"),
+    "m8-flight-tail": ("MISSION8_DUTY", "M8 DUTY"),
+    "m8-flight-ucilev": ("MISSION8_DUTY", "M8 DUTY"),
+    "m8-ridge": ("MISSION8_DUTY", "M8 DUTY"),
+}
+
+
+def jump_requirement(j_key):
+    """Return ``(mission_key, short_label)`` required to unlock ``j_key``."""
+    return JUMP_REQUIREMENTS.get(j_key, ("MISSION1", "M1"))
+
+
+def _resolve_unlocked_missions(unlocked_missions):
+    if unlocked_missions is not None:
+        return {str(m).strip().upper() for m in unlocked_missions if str(m).strip()}
+    try:
+        from core import save_system as _save_sys  # lazy: keep ui.system load light
+        return _save_sys.get_unlocked_missions()
+    except Exception:
+        return set()
+
+
+def is_jump_unlocked(j_key, unlocked_missions=None):
+    """Return True if jump target ``j_key`` is unlocked by completed missions."""
+    req_key, _label = jump_requirement(j_key)
+    unlocked = _resolve_unlocked_missions(unlocked_missions)
+    return req_key in unlocked
+
+
+def jump_group_progress(group_idx, unlocked_missions=None):
+    """Return ``(unlocked_count, total_count)`` for a ``SETTINGS_JUMP_GROUPS`` entry."""
+    unlocked = _resolve_unlocked_missions(unlocked_missions)
+    _, items = SETTINGS_JUMP_GROUPS[group_idx]
+    ok = sum(1 for j_key, _t, _s in items if jump_requirement(j_key)[0] in unlocked)
+    return (ok, len(items))
+
+
+def _draw_padlock(surf, cx, cy, color):
+    """Draw a crisp 9x11 pixel-aligned padlock icon centered at ``(cx, cy)``."""
+    body = pygame.Rect(cx - 4, cy - 1, 9, 7)
+    pygame.draw.arc(surf, color, pygame.Rect(cx - 3, cy - 6, 7, 9), 0.0, math.pi, 1)
+    pygame.draw.line(surf, color, (cx - 3, cy - 2), (cx - 3, cy - 1), 1)
+    pygame.draw.line(surf, color, (cx + 3, cy - 2), (cx + 3, cy - 1), 1)
+    pygame.draw.rect(surf, color, body, 1)
+    surf.fill(color, (cx, cy + 1, 1, 2))
 
 CROSSHAIR_SIZES = [3, 6, 10]
 
@@ -108,6 +289,13 @@ ROW_RES_Y = CONTENT_Y + SECTION_H
 
 ROW_DISPLAY_Y = ROW_RES_Y + ROW_H
 
+ROW_MOBILE_FILL_Y = ROW_DISPLAY_Y + ROW_H + 16
+ROW_MOBILE_PERF_Y = ROW_MOBILE_FILL_Y + ROW_H
+
+MOBILE_FILL_LABELS = ("WIDE (16:9)", "FULL (STRETCH)", "FIT (10:7)")
+MOBILE_QUALITY_LABELS = ("AUTO", "LOW", "MEDIUM", "HIGH")
+MOBILE_FPS_LABELS = {60: "60 FPS", 30: "30 FPS (BATTERY)"}
+
 settings_res_left_rect     = pygame.Rect(CONTROL_X, ROW_RES_Y - 4, 28, 28)
 
 settings_res_right_rect    = pygame.Rect(CONTROL_X + 250, ROW_RES_Y - 4, 28, 28)
@@ -115,6 +303,19 @@ settings_res_right_rect    = pygame.Rect(CONTROL_X + 250, ROW_RES_Y - 4, 28, 28)
 settings_display_left_rect = pygame.Rect(CONTROL_X, ROW_DISPLAY_Y - 4, 28, 28)
 
 settings_display_right_rect= pygame.Rect(CONTROL_X + 250, ROW_DISPLAY_Y - 4, 28, 28)
+
+settings_mobile_fill_left  = pygame.Rect(CONTROL_X, ROW_MOBILE_FILL_Y - 4, 28, 28)
+settings_mobile_fill_right = pygame.Rect(CONTROL_X + 250, ROW_MOBILE_FILL_Y - 4, 28, 28)
+settings_mobile_quality_left  = pygame.Rect(CONTROL_X, ROW_MOBILE_FILL_Y - 4, 28, 28)
+settings_mobile_quality_right = pygame.Rect(CONTROL_X + 250, ROW_MOBILE_FILL_Y - 4, 28, 28)
+settings_mobile_res_left   = pygame.Rect(CONTROL_X, ROW_MOBILE_FILL_Y - 4, 28, 28)
+settings_mobile_res_right  = pygame.Rect(CONTROL_X + 38 + 150 + 8, ROW_MOBILE_FILL_Y - 4, 28, 28)
+settings_mobile_res_bar    = pygame.Rect(CONTROL_X + 38, ROW_MOBILE_FILL_Y + 3, 150, 14)
+settings_mobile_fps_left   = pygame.Rect(CONTROL_X, ROW_MOBILE_FILL_Y - 4, 28, 28)
+settings_mobile_fps_right  = pygame.Rect(CONTROL_X + 250, ROW_MOBILE_FILL_Y - 4, 28, 28)
+settings_mobile_perf_mode_rect = pygame.Rect(CONTROL_X, ROW_MOBILE_PERF_Y - 3, 56, 26)
+settings_mobile_perf_rect  = pygame.Rect(CONTROL_X, ROW_MOBILE_PERF_Y - 3, 56, 26)
+settings_mobile_diag_btn   = pygame.Rect(CONTROL_X + 128, ROW_MOBILE_PERF_Y - 3, 168, 26)
 
 
 
@@ -126,11 +327,13 @@ VOL_BAR_X = CONTROL_X + 38
 
 ROW_MASTER_Y = CONTENT_Y + SECTION_H
 
-ROW_MUSIC_Y  = ROW_MASTER_Y + ROW_H
+ROW_MUSIC_Y  = ROW_MASTER_Y + 50
 
-ROW_SFX_Y    = ROW_MUSIC_Y + ROW_H
+ROW_SFX_Y    = ROW_MUSIC_Y + 50
 
-ROW_MUTE_Y   = ROW_SFX_Y + ROW_H
+ROW_VOICE_Y  = ROW_SFX_Y + 50
+
+ROW_MUTE_Y   = ROW_VOICE_Y + 66
 
 settings_master_left_rect  = pygame.Rect(CONTROL_X, ROW_MASTER_Y - 4, 28, 28)
 
@@ -150,6 +353,12 @@ settings_sfx_right_rect    = pygame.Rect(VOL_BAR_X + VOL_BAR_W + 8, ROW_SFX_Y - 
 
 settings_sfx_bar_rect      = pygame.Rect(VOL_BAR_X, ROW_SFX_Y + 3, VOL_BAR_W, 14)
 
+settings_voice_left_rect   = pygame.Rect(CONTROL_X, ROW_VOICE_Y - 4, 28, 28)
+
+settings_voice_right_rect  = pygame.Rect(VOL_BAR_X + VOL_BAR_W + 8, ROW_VOICE_Y - 4, 28, 28)
+
+settings_voice_bar_rect    = pygame.Rect(VOL_BAR_X, ROW_VOICE_Y + 3, VOL_BAR_W, 14)
+
 settings_mute_rect         = pygame.Rect(CONTROL_X, ROW_MUTE_Y - 3, 56, 26)
 
 ROW_DYN_MUSIC_Y = ROW_MUTE_Y + ROW_H
@@ -158,73 +367,66 @@ settings_dyn_music_rect    = pygame.Rect(CONTROL_X, ROW_DYN_MUSIC_Y - 3, 56, 26)
 
 
 
-# ── GAMEPLAY tab rows ── (header "COMBAT" at top, "PRESENTATION" before subtitles)
-
-ROW_CROSSHAIR_Y      = CONTENT_Y + SECTION_H
-
-ROW_CROSSHAIR_SIZE_Y = ROW_CROSSHAIR_Y + ROW_H
-
-ROW_AUTO_RELOAD_Y    = ROW_CROSSHAIR_SIZE_Y + ROW_H
-
-ROW_AIM_ASSIST_Y     = ROW_AUTO_RELOAD_Y + ROW_H
-
-# "PRESENTATION" header before subtitles - push subtitles down by SECTION_H
-
-ROW_SUBTITLES_Y      = ROW_AIM_ASSIST_Y + ROW_H + SECTION_H
-
+# ── GAMEPLAY tab rows ── (compact pitch so COMBAT + PRESENTATION + hints fit cleanly inside plate)
+_GP_ROW_H            = 50
+ROW_CROSSHAIR_Y      = CONTENT_Y + 22
+ROW_CROSSHAIR_SIZE_Y = ROW_CROSSHAIR_Y + _GP_ROW_H
+ROW_AUTO_RELOAD_Y    = ROW_CROSSHAIR_SIZE_Y + _GP_ROW_H
+ROW_AIM_ASSIST_Y     = ROW_AUTO_RELOAD_Y + _GP_ROW_H
+ROW_SUBTITLES_Y      = ROW_AIM_ASSIST_Y + _GP_ROW_H + 26
 settings_crosshair_rect      = pygame.Rect(CONTROL_X, ROW_CROSSHAIR_Y - 3, 56, 26)
-
 settings_crosshair_size_left = pygame.Rect(CONTROL_X, ROW_CROSSHAIR_SIZE_Y - 4, 28, 28)
-
 settings_crosshair_size_right= pygame.Rect(CONTROL_X + 250, ROW_CROSSHAIR_SIZE_Y - 4, 28, 28)
-
 settings_auto_reload_rect    = pygame.Rect(CONTROL_X, ROW_AUTO_RELOAD_Y - 3, 56, 26)
-
 settings_aim_assist_rect     = pygame.Rect(CONTROL_X, ROW_AIM_ASSIST_Y - 3, 56, 26)
-
 settings_subtitles_rect      = pygame.Rect(CONTROL_X, ROW_SUBTITLES_Y - 3, 56, 26)
 
 # RPE6 P9: dialogue typewriter rate (row under Subtitles)
-ROW_TEXT_SPEED_Y             = ROW_SUBTITLES_Y + ROW_H
+ROW_TEXT_SPEED_Y             = ROW_SUBTITLES_Y + _GP_ROW_H
 settings_text_speed_left     = pygame.Rect(CONTROL_X, ROW_TEXT_SPEED_Y - 4, 28, 28)
 settings_text_speed_right    = pygame.Rect(CONTROL_X + 250, ROW_TEXT_SPEED_Y - 4, 28, 28)
 TEXT_SPEED_LABELS            = ("SLOW", "NORMAL", "FAST")
 
+# Subtitle & objective language stepper (row under Text Speed)
+ROW_SUBTITLE_LANG_Y          = ROW_TEXT_SPEED_Y + _GP_ROW_H
+settings_subtitle_lang_left  = pygame.Rect(CONTROL_X, ROW_SUBTITLE_LANG_Y - 4, 28, 28)
+settings_subtitle_lang_right = pygame.Rect(CONTROL_X + 250, ROW_SUBTITLE_LANG_Y - 4, 28, 28)
+SUBTITLE_LANG_CODES          = ("en", "ro")
+SUBTITLE_LANG_LABELS         = ("ENGLISH", "ROMÂNĂ")
 
 
-# ── GRAPHICS tab rows ── (header "IMAGE" at top, "POST-PROCESSING" before scanlines)
 
-ROW_BRIGHTNESS_Y    = CONTENT_Y + SECTION_H
-
-# "POST-PROCESSING" header before scanlines - push down by SECTION_H
-
-ROW_SCANLINES_Y     = ROW_BRIGHTNESS_Y + ROW_H + SECTION_H
-
-ROW_GRAIN_Y         = ROW_SCANLINES_Y + ROW_H
-
-ROW_PARTICLES_Y     = ROW_GRAIN_Y + ROW_H
-
+# ── GRAPHICS tab rows ── (compact pitch so IMAGE + POST + 3D EFFECTS fit cleanly)
+_G_ROW_H            = 52
+ROW_BRIGHTNESS_Y    = CONTENT_Y + 24
+ROW_SCANLINES_Y     = ROW_BRIGHTNESS_Y + _G_ROW_H + 24
+ROW_GRAIN_Y         = ROW_SCANLINES_Y + _G_ROW_H
+ROW_PARTICLES_Y     = ROW_GRAIN_Y + _G_ROW_H
 settings_brightness_left  = pygame.Rect(CONTROL_X, ROW_BRIGHTNESS_Y - 4, 28, 28)
-
 settings_brightness_right = pygame.Rect(VOL_BAR_X + VOL_BAR_W + 8, ROW_BRIGHTNESS_Y - 4, 28, 28)
-
 settings_brightness_bar   = pygame.Rect(VOL_BAR_X, ROW_BRIGHTNESS_Y + 3, VOL_BAR_W, 14)
-
 settings_scanlines_rect   = pygame.Rect(CONTROL_X, ROW_SCANLINES_Y - 3, 56, 26)
-
 settings_grain_rect       = pygame.Rect(CONTROL_X, ROW_GRAIN_Y - 3, 56, 26)
-
 settings_particles_left   = pygame.Rect(CONTROL_X, ROW_PARTICLES_Y - 4, 28, 28)
-
 settings_particles_right  = pygame.Rect(VOL_BAR_X + VOL_BAR_W + 8, ROW_PARTICLES_Y - 4, 28, 28)
-
 settings_particles_bar    = pygame.Rect(VOL_BAR_X, ROW_PARTICLES_Y + 3, VOL_BAR_W, 14)
 
-# quality_3d tier (0/1/2): 3D render resolution + lights/shadows extras
-ROW_QUALITY_3D_Y          = ROW_PARTICLES_Y + ROW_H
+# quality_3d tier (0/1/2/3): 3D render resolution + lights/shadows/volumetrics preset
+ROW_QUALITY_3D_Y          = ROW_PARTICLES_Y + _G_ROW_H
 settings_quality_3d_left  = pygame.Rect(CONTROL_X, ROW_QUALITY_3D_Y - 4, 28, 28)
 settings_quality_3d_right = pygame.Rect(CONTROL_X + 250, ROW_QUALITY_3D_Y - 4, 28, 28)
-QUALITY_3D_LABELS         = ("LOW (2D)", "MEDIUM", "HIGH")
+QUALITY_3D_LABELS         = ("LOW (2D)", "MEDIUM", "HIGH", "ULTRA")
+
+# Granular 3D effect toggles (compact 3+2 grid below 3D Quality)
+ROW_GFX_FX_HDR_Y          = ROW_QUALITY_3D_Y + 56
+ROW_GFX_FX1_Y             = ROW_GFX_FX_HDR_Y + 22
+ROW_GFX_FX2_Y             = ROW_GFX_FX1_Y + 34
+_GFX_C0, _GFX_C1, _GFX_C2 = LABEL_X, LABEL_X + 262, LABEL_X + 524
+settings_gfx_volumetrics_rect = pygame.Rect(_GFX_C0 + 132, ROW_GFX_FX1_Y - 2, 52, 24)
+settings_gfx_ssr_rect         = pygame.Rect(_GFX_C1 + 132, ROW_GFX_FX1_Y - 2, 52, 24)
+settings_gfx_aa_rect          = pygame.Rect(_GFX_C2 + 132, ROW_GFX_FX1_Y - 2, 52, 24)
+settings_gfx_shadows_rect     = pygame.Rect(_GFX_C0 + 132, ROW_GFX_FX2_Y - 2, 52, 24)
+settings_gfx_camera_fx_rect   = pygame.Rect(_GFX_C1 + 132, ROW_GFX_FX2_Y - 2, 52, 24)
 
 
 
@@ -241,37 +443,34 @@ settings_mouse_sens_right = pygame.Rect(VOL_BAR_X + VOL_BAR_W + 8, ROW_MOUSE_SEN
 settings_mouse_sens_bar   = pygame.Rect(VOL_BAR_X, ROW_MOUSE_SENS_Y + 3, VOL_BAR_W, 14)
 
 settings_invert_rect      = pygame.Rect(CONTROL_X, ROW_INVERT_Y - 3, 56, 26)
+settings_mobile_aim_assist_rect = pygame.Rect(CONTROL_X, ROW_INVERT_Y - 3, 56, 26)
 
 
 
-# ── ACCESSIBILITY tab rows ── (header "MOTION" at top, "VISION" before colorblind)
-
-ROW_REDUCED_MOTION_Y = CONTENT_Y + SECTION_H
-
-# "VISION" header before colorblind - push down by SECTION_H
-
-ROW_COLORBLIND_Y     = ROW_REDUCED_MOTION_Y + ROW_H + SECTION_H
-
+# ── ACCESSIBILITY tab rows ── (compact pitch so MOTION/VISION/RADIO/COMFORT fit cleanly inside plate)
+ROW_REDUCED_MOTION_Y = CONTENT_Y + 22
+ROW_COLORBLIND_Y     = ROW_REDUCED_MOTION_Y + 76
 settings_reduced_motion_rect  = pygame.Rect(CONTROL_X, ROW_REDUCED_MOTION_Y - 3, 56, 26)
-
 settings_colorblind_left      = pygame.Rect(CONTROL_X, ROW_COLORBLIND_Y - 4, 28, 28)
-
 settings_colorblind_right     = pygame.Rect(CONTROL_X + 250, ROW_COLORBLIND_Y - 4, 28, 28)
 # Radio widget prefs (polish pass T6): own "RADIO" section under VISION.
-ROW_RADIO_SIZE_Y     = ROW_COLORBLIND_Y + ROW_H + SECTION_H
-ROW_RADIO_NAMES_Y    = ROW_RADIO_SIZE_Y + ROW_H
+ROW_RADIO_SIZE_Y     = ROW_COLORBLIND_Y + 76
+ROW_RADIO_NAMES_Y    = ROW_RADIO_SIZE_Y + 52
 settings_radio_size_left     = pygame.Rect(CONTROL_X, ROW_RADIO_SIZE_Y - 4, 28, 28)
 settings_radio_size_right    = pygame.Rect(CONTROL_X + 250, ROW_RADIO_SIZE_Y - 4, 28, 28)
 settings_radio_names_rect    = pygame.Rect(CONTROL_X, ROW_RADIO_NAMES_Y - 3, 56, 26)
 
-# RPE6 P9 COMFORT rows (compact pitch - the footer divider sits at panel H-100)
-ROW_COMFORT_Y        = ROW_RADIO_NAMES_Y + 58
-ROW_FLASH_Y          = ROW_COMFORT_Y + 30
-ROW_SHAKE_Y           = ROW_FLASH_Y + 36
+# RPE6 P9 COMFORT rows (fits cleanly above plate bottom y=566)
+ROW_COMFORT_Y        = ROW_RADIO_NAMES_Y + 52
+ROW_FLASH_Y          = ROW_COMFORT_Y + 24
+ROW_SHAKE_Y          = ROW_FLASH_Y + 42
 settings_flash_rect        = pygame.Rect(CONTROL_X, ROW_FLASH_Y - 3, 56, 26)
 # RPE6 P9: CONTROLS-tab binding badges (filled per frame by draw_settings)
 settings_binding_rects: dict = {}
 settings_binding_reset_rect = pygame.Rect(0, 0, 150, 31)
+# Save-safe chapter jump tab hitboxes (filled per frame by draw_settings)
+settings_jump_group_rects: list = []
+settings_jump_item_rects: list = []
 settings_shake_left        = pygame.Rect(CONTROL_X, ROW_SHAKE_Y - 4, 28, 28)
 settings_shake_right       = pygame.Rect(CONTROL_X + 250, ROW_SHAKE_Y - 4, 28, 28)
 
@@ -505,8 +704,17 @@ def draw_settings(active_tab, display_mode, res_idx,
                   reduced_motion, colorblind_mode,
                   shake_scale=100, flash_reduction=False, text_speed=1,
                   dynamic_music=True, quality_3d=2,
+                  gfx_volumetrics=True, gfx_ssr=True, gfx_aa=True,
+                  gfx_shadows=True, gfx_camera_fx=True,
+                  voice_volume=85,
+                  mobile_fill_mode=0, mobile_perf_hud=False,
+                  mobile_quality=0, mobile_res_scale=100,
+                  mobile_fps_cap=60, mobile_perf_mode=False,
                   save_status="CONFIG SYNCED", save_failed=False,
-                  bindings=None, binding_capture=None):
+                  bindings=None, binding_capture=None,
+                  jump_group=0, save_locked=False,
+                  unlocked_missions=None,
+                  subtitle_lang="en"):
 
     """Render the local tactical configuration console without changing other menus."""
     global screen
@@ -552,12 +760,21 @@ def draw_settings(active_tab, display_mode, res_idx,
     # ── Tab bar ──
 
     mouse = get_scaled_mouse()
+    _unlocked_set = _resolve_unlocked_missions(unlocked_missions)
+    _total_jump_items = sum(len(it) for _lbl, it in SETTINGS_JUMP_GROUPS)
+    _total_jump_ok = sum(
+        1 for _lbl, it in SETTINGS_JUMP_GROUPS
+        for j_k, _jt, _js in it
+        if jump_requirement(j_k)[0] in _unlocked_set
+    )
 
     for i, (rect, label) in enumerate(zip(settings_tab_rects, SETTINGS_TABS)):
 
         is_active = (i == active_tab)
 
         hover = rect.collidepoint(mouse)
+
+        jump_all_locked = (i == 6 and _total_jump_ok == 0)
 
         bg = _HOT_BG if is_active else ((26, 22, 17) if hover else _WELL)
 
@@ -571,11 +788,20 @@ def draw_settings(active_tab, display_mode, res_idx,
 
             pygame.draw.line(screen, _K.EDGE, (rect.x, rect.bottom), (rect.right, rect.bottom), 1)
 
-        col = _K.AMBER if is_active else (_K.TEXT if hover else _K.DIM)
+        if jump_all_locked:
+            col = (156, 134, 98) if (is_active or hover) else (106, 98, 86)
+        else:
+            col = _K.AMBER if is_active else (_K.TEXT if hover else _K.DIM)
 
         ts = font_terminal_small.render(_T("sys.session_row", n="{:02}".format(i + 1), label=label), True, col)
 
-        screen.blit(ts, (rect.centerx - ts.get_width() // 2, rect.centery - ts.get_height() // 2))
+        if jump_all_locked:
+            total_w = ts.get_width() + 14
+            tx = rect.centerx - total_w // 2
+            screen.blit(ts, (tx, rect.centery - ts.get_height() // 2))
+            _draw_padlock(screen, tx + ts.get_width() + 9, rect.centery, col)
+        else:
+            screen.blit(ts, (rect.centerx - ts.get_width() // 2, rect.centery - ts.get_height() // 2))
 
 
 
@@ -584,18 +810,83 @@ def draw_settings(active_tab, display_mode, res_idx,
     if active_tab == 0:
 
         # DISPLAY
+        _show_mob_disp = False
+        try:
+            from mobile import is_mobile as _is_mob_disp
+            _show_mob_disp = _is_mob_disp()
+        except Exception:
+            pass
+        if _show_mob_disp:
+            _draw_section_header("MOBILE DISPLAY & PERFORMANCE", CONTENT_Y)
+            _m_step = 56
+            _mf_y = CONTENT_Y + 26
+            _mq_y = _mf_y + _m_step
+            _mr_y = _mq_y + _m_step
+            _mr_fps_y = _mr_y + _m_step
+            _mpm_y = _mr_fps_y + _m_step
+            _mp_y = _mpm_y + _m_step
 
-        _draw_section_header("MONITOR", CONTENT_Y)
+            settings_mobile_fill_left.update(CONTROL_X, _mf_y - 4, 28, 28)
+            settings_mobile_fill_right.update(CONTROL_X + 250, _mf_y - 4, 28, 28)
+            settings_mobile_quality_left.update(CONTROL_X, _mq_y - 4, 28, 28)
+            settings_mobile_quality_right.update(CONTROL_X + 250, _mq_y - 4, 28, 28)
+            settings_mobile_res_left.update(CONTROL_X, _mr_y - 4, 28, 28)
+            settings_mobile_res_bar.update(VOL_BAR_X, _mr_y + 3, VOL_BAR_W, 14)
+            settings_mobile_res_right.update(VOL_BAR_X + VOL_BAR_W + 8, _mr_y - 4, 28, 28)
+            settings_mobile_fps_left.update(CONTROL_X, _mr_fps_y - 4, 28, 28)
+            settings_mobile_fps_right.update(CONTROL_X + 250, _mr_fps_y - 4, 28, 28)
+            settings_mobile_perf_mode_rect.update(CONTROL_X, _mpm_y - 3, 56, 26)
+            settings_mobile_perf_rect.update(CONTROL_X, _mp_y - 3, 56, 26)
+            settings_mobile_diag_btn.update(CONTROL_X + 128, _mp_y - 3, 168, 26)
 
-        screen.blit(font_terminal_small.render(_T("sys.logical_canvas"), True, _K.TEXT), (LABEL_X, ROW_RES_Y + 3))
-        screen.blit(font_terminal.render(_T("sys.1000_x_700"), True, (200, 194, 180)), (CONTROL_X, ROW_RES_Y))
-        _draw_hint("Fixed render canvas; the window scales without changing gameplay.", ROW_RES_Y + 30)
-        _draw_stepper("Display Mode", settings_display_left_rect, settings_display_right_rect,
-                      DISPLAY_MODES[max(0, min(display_mode, len(DISPLAY_MODES) - 1))], ROW_DISPLAY_Y)
-        _draw_hint("Fullscreen uses your desktop. Windowed mode is freely resizable.", ROW_DISPLAY_Y + 36)
-        _draw_section_header("DISPLAY PROCEDURE", ROW_DISPLAY_Y + 94)
-        _draw_hint("F11 switches modes. Image effects are in 04 IMAGE.", ROW_DISPLAY_Y + 126)
-        _draw_hint("Changes preview immediately; APPLY writes the local profile.", ROW_DISPLAY_Y + 150)
+            _mf_idx = max(0, min(int(mobile_fill_mode), len(MOBILE_FILL_LABELS) - 1))
+            _draw_stepper("Screen Fill", settings_mobile_fill_left, settings_mobile_fill_right,
+                          MOBILE_FILL_LABELS[_mf_idx], _mf_y)
+            _draw_hint("WIDE trims black bars; FULL stretches edge-to-edge; FIT keeps 10:7.",
+                       _mf_y + 30)
+
+            _mq_idx = max(0, min(int(mobile_quality), len(MOBILE_QUALITY_LABELS) - 1))
+            _draw_stepper("Graphics Quality", settings_mobile_quality_left, settings_mobile_quality_right,
+                          MOBILE_QUALITY_LABELS[_mq_idx], _mq_y)
+            _draw_hint("AUTO picks your phone tier & adapts; LOW/MED/HIGH lock a fixed tier.",
+                       _mq_y + 30)
+
+            _m_res = max(50, min(100, int(mobile_res_scale)))
+            _draw_volume_slider("3D Resolution", settings_mobile_res_bar,
+                                settings_mobile_res_left, settings_mobile_res_right,
+                                _m_res, _mr_y)
+            _draw_hint("Scales internal 3D buffer (50-100%). Lower = cooler & smoother.",
+                       _mr_y + 30)
+
+            _mfps = 30 if int(mobile_fps_cap) <= 30 else 60
+            _draw_stepper("Frame Rate", settings_mobile_fps_left, settings_mobile_fps_right,
+                          MOBILE_FPS_LABELS.get(_mfps, "60 FPS"), _mr_fps_y)
+            _draw_hint("30 FPS halves GPU load & heat while keeping full real-time speed.",
+                       _mr_fps_y + 30)
+
+            _draw_toggle("Performance Mode", settings_mobile_perf_mode_rect, bool(mobile_perf_mode), _mpm_y)
+            _draw_hint("Allows automatic 2D fallback in slow top-down scenes.", _mpm_y + 30)
+
+            _draw_toggle("Perf HUD", settings_mobile_perf_rect, bool(mobile_perf_hud), _mp_y)
+            _diag_hov = settings_mobile_diag_btn.collidepoint(get_scaled_mouse())
+            pygame.draw.rect(screen, _HOT_BG if _diag_hov else _WELL, settings_mobile_diag_btn)
+            pygame.draw.rect(screen, _K.AMBER if _diag_hov else _IDLE_EDGE, settings_mobile_diag_btn, 1)
+            _dt = font_terminal_small.render("EXPORT REPORT", True, _K.AMBER if _diag_hov else _K.TEXT)
+            screen.blit(_dt, (settings_mobile_diag_btn.centerx - _dt.get_width() // 2,
+                              settings_mobile_diag_btn.centery - _dt.get_height() // 2))
+            _draw_hint("Perf HUD shows live FPS; EXPORT saves device JSON diagnostics.", _mp_y + 30)
+        else:
+            _draw_section_header("MONITOR", CONTENT_Y)
+
+            screen.blit(font_terminal_small.render(_T("sys.logical_canvas"), True, _K.TEXT), (LABEL_X, ROW_RES_Y + 3))
+            screen.blit(font_terminal.render(_T("sys.1000_x_700"), True, (200, 194, 180)), (CONTROL_X, ROW_RES_Y))
+            _draw_hint("Fixed render canvas; the window scales without changing gameplay.", ROW_RES_Y + 30)
+            _draw_stepper("Display Mode", settings_display_left_rect, settings_display_right_rect,
+                          DISPLAY_MODES[max(0, min(display_mode, len(DISPLAY_MODES) - 1))], ROW_DISPLAY_Y)
+            _draw_hint("Fullscreen uses your desktop. Windowed mode is freely resizable.", ROW_DISPLAY_Y + 36)
+            _draw_section_header("DISPLAY PROCEDURE", ROW_DISPLAY_Y + 94)
+            _draw_hint("F11 switches modes. Image effects are in 04 IMAGE.", ROW_DISPLAY_Y + 126)
+            _draw_hint("Changes preview immediately; APPLY writes the local profile.", ROW_DISPLAY_Y + 150)
 
 
 
@@ -623,50 +914,55 @@ def draw_settings(active_tab, display_mode, res_idx,
 
                             sfx_volume, ROW_SFX_Y)
 
+        _draw_volume_slider("Voice Volume", settings_voice_bar_rect,
+
+                            settings_voice_left_rect, settings_voice_right_rect,
+
+                            voice_volume, ROW_VOICE_Y)
+
+        _draw_hint("Set to 0% for captions only (keeps SFX and music).", ROW_VOICE_Y + 32)
+
         _draw_toggle("Mute on Focus Loss", settings_mute_rect,
 
                      mute_on_focus_loss, ROW_MUTE_Y)
 
-        _draw_hint("Silences all audio when the window loses focus.", ROW_MUTE_Y + 36)
+        _mob_aud_hint = "Silences all audio when the window loses focus."
+        try:
+            from mobile import is_mobile as _is_mob_aud
+            if _is_mob_aud():
+                _mob_aud_hint = "Silences all audio when the app moves to the background."
+        except Exception:
+            pass
+        _draw_hint(_mob_aud_hint, ROW_MUTE_Y + 32)
 
         _draw_toggle("Dynamic Music", settings_dyn_music_rect, dynamic_music, ROW_DYN_MUSIC_Y)
 
-        _draw_hint("Plays the soundtrack in quiet stretches and fights.", ROW_DYN_MUSIC_Y + 36)
+        _draw_hint("Plays the soundtrack in quiet stretches and fights.", ROW_DYN_MUSIC_Y + 32)
 
 
 
     elif active_tab == 2:
-
         # GAMEPLAY
-
-        _draw_section_header("COMBAT", CONTENT_Y)
-
+        _draw_section_header("COMBAT", CONTENT_Y - 2)
         _draw_toggle("Crosshair", settings_crosshair_rect, crosshair, ROW_CROSSHAIR_Y)
-
-
         _draw_stepper("Crosshair Size", settings_crosshair_size_left, settings_crosshair_size_right,
-
                       CROSSHAIR_SIZE_LABELS[CROSSHAIR_SIZES.index(crosshair_size)] if crosshair_size in CROSSHAIR_SIZES else "MEDIUM",
-
                       ROW_CROSSHAIR_SIZE_Y)
-
         _draw_toggle("Auto-Reload", settings_auto_reload_rect, auto_reload, ROW_AUTO_RELOAD_Y)
-
-        _draw_hint("Automatically reload when the magazine runs dry.", ROW_AUTO_RELOAD_Y + 36)
-
+        _draw_hint("Automatically reload when the magazine runs dry.", ROW_AUTO_RELOAD_Y + 28)
         _draw_toggle("Aim Assist", settings_aim_assist_rect, aim_assist, ROW_AIM_ASSIST_Y)
-
-        _draw_hint("Subtly pulls the aim toward nearby enemies.", ROW_AIM_ASSIST_Y + 30)
-
-        _draw_section_header("PRESENTATION", ROW_SUBTITLES_Y - 30)
-
+        _draw_hint("Subtly pulls the aim toward nearby enemies.", ROW_AIM_ASSIST_Y + 28)
+        _draw_section_header("PRESENTATION", ROW_SUBTITLES_Y - 24)
         _draw_toggle("Subtitles", settings_subtitles_rect, subtitles, ROW_SUBTITLES_Y)
-
-        _draw_hint("Shows spoken dialogue as on-screen text.", ROW_SUBTITLES_Y + 36)
-
+        _draw_hint("Shows spoken dialogue as on-screen text.", ROW_SUBTITLES_Y + 28)
         _draw_stepper("Text Speed", settings_text_speed_left, settings_text_speed_right,
                       TEXT_SPEED_LABELS[text_speed] if text_speed in (0, 1, 2) else "NORMAL",
                       ROW_TEXT_SPEED_Y)
+        _draw_hint("Typewriter speed for dialogue and briefings.", ROW_TEXT_SPEED_Y + 28)
+        _lang_idx = SUBTITLE_LANG_CODES.index(subtitle_lang) if subtitle_lang in SUBTITLE_LANG_CODES else 0
+        _draw_stepper("Subtitle Language", settings_subtitle_lang_left, settings_subtitle_lang_right,
+                      SUBTITLE_LANG_LABELS[_lang_idx], ROW_SUBTITLE_LANG_Y)
+        _draw_hint("Language for dialogue subtitles, radio, and objectives.", ROW_SUBTITLE_LANG_Y + 28)
 
 
 
@@ -674,112 +970,289 @@ def draw_settings(active_tab, display_mode, res_idx,
 
         # GRAPHICS
 
-        _draw_section_header("IMAGE", CONTENT_Y)
-
+        _draw_section_header("IMAGE", CONTENT_Y - 2)
         _draw_volume_slider("Brightness", settings_brightness_bar,
-
                             settings_brightness_left, settings_brightness_right,
-
                             brightness, ROW_BRIGHTNESS_Y)
+        _draw_hint("Adjusts the overall image brightness. 50 = default.", ROW_BRIGHTNESS_Y + 30)
 
-        _draw_hint("Adjusts the overall image brightness. 50 = default.", ROW_BRIGHTNESS_Y + 36)
-
-        _draw_section_header("POST-PROCESSING", ROW_SCANLINES_Y - 30)
-
+        _draw_section_header("POST-PROCESSING", ROW_SCANLINES_Y - 24)
         _draw_toggle("Scanlines", settings_scanlines_rect, scanlines, ROW_SCANLINES_Y)
-
-        _draw_hint("CRT horizontal scanline overlay.", ROW_SCANLINES_Y + 36)
-
+        _draw_hint("CRT horizontal scanline overlay.", ROW_SCANLINES_Y + 30)
         _draw_toggle("Film Grain", settings_grain_rect, grain, ROW_GRAIN_Y)
-
-        _draw_hint("Animated grain texture over the screen.", ROW_GRAIN_Y + 36)
-
+        _draw_hint("Animated grain texture over the screen.", ROW_GRAIN_Y + 30)
         _draw_volume_slider("Particle Density", settings_particles_bar,
-
                             settings_particles_left, settings_particles_right,
-
                             particle_density, ROW_PARTICLES_Y)
-
-        _draw_hint("Scales the number of particles (explosions, smoke, blood).", ROW_PARTICLES_Y + 36)
-
+        _draw_hint("Scales particles and persistent decals.", ROW_PARTICLES_Y + 30)
         _draw_stepper("3D Quality", settings_quality_3d_left, settings_quality_3d_right,
-                      QUALITY_3D_LABELS[quality_3d] if quality_3d in (0, 1, 2) else "HIGH",
+                      QUALITY_3D_LABELS[quality_3d] if 0 <= quality_3d < len(QUALITY_3D_LABELS) else "HIGH",
                       ROW_QUALITY_3D_Y)
-        _draw_hint("MEDIUM renders 3D smaller; LOW plays top-down in 2D. For slow PCs.", ROW_QUALITY_3D_Y + 36)
+        _draw_hint("ULTRA maxes shadows & beams; MEDIUM renders smaller; LOW = 2D.", ROW_QUALITY_3D_Y + 30)
+
+        _is_mob_img = False
+        try:
+            from mobile import is_mobile as _is_mob_img_fn
+            _is_mob_img = _is_mob_img_fn()
+        except Exception:
+            pass
+        if _is_mob_img:
+            _draw_section_header("MOBILE 3D TUNING", ROW_GFX_FX_HDR_Y)
+            _draw_hint("Mobile quality, 3D resolution, FPS cap & Performance Mode live in 01 VIDEO.",
+                       ROW_GFX_FX1_Y + 4)
+        else:
+            _draw_section_header("3D EFFECTS", ROW_GFX_FX_HDR_Y)
+            for _lbl, _rect, _val, _lx, _ry in (
+                ("Volumetrics", settings_gfx_volumetrics_rect, gfx_volumetrics, _GFX_C0, ROW_GFX_FX1_Y),
+                ("Reflections", settings_gfx_ssr_rect, gfx_ssr, _GFX_C1, ROW_GFX_FX1_Y),
+                ("Silhouette AA", settings_gfx_aa_rect, gfx_aa, _GFX_C2, ROW_GFX_FX1_Y),
+                ("Shadows", settings_gfx_shadows_rect, gfx_shadows, _GFX_C0, ROW_GFX_FX2_Y),
+                ("Camera FX", settings_gfx_camera_fx_rect, gfx_camera_fx, _GFX_C1, ROW_GFX_FX2_Y),
+            ):
+                screen.blit(font_terminal_small.render(_lbl, True, _K.TEXT), (_lx, _ry + 2))
+                _on_col = (54, 42, 24) if _val else _WELL
+                _bdr = _K.AMBER if _val else _K.EDGE
+                pygame.draw.rect(screen, _on_col, _rect)
+                pygame.draw.rect(screen, _bdr, _rect, 1)
+                _kx = _rect.right - 20 if _val else _rect.x + 4
+                pygame.draw.rect(screen, _K.TEXT if _val else (110, 106, 98),
+                                 (_kx, _rect.y + 4, 16, _rect.height - 8))
+                screen.blit(font_terminal_small.render("ON" if _val else "OFF", True,
+                                                       _K.AMBER if _val else _K.DIM),
+                            (_rect.right + 8, _ry + 2))
 
 
 
     elif active_tab == 4:
 
-        # CONTROLS (RPE6 P9): live key remapping + gamepad.  Click a badge,
-        # then press a key; ESC cancels.  FIRE stays on the mouse.
-        _draw_section_header("INPUT / CURSOR AIM", CONTENT_Y)
-        _draw_hint("Aim follows your mouse pointer directly; no look sensitivity or inversion.", ROW_MOUSE_SENS_Y)
-        _draw_hint("Gamepad: left stick moves, buttons act. FIRE stays on the mouse.", ROW_MOUSE_SENS_Y + 24)
-        _draw_section_header("KEY BINDINGS", ROW_MOUSE_SENS_Y + 66)
-        _binding_actions = [("move_up", "MOVE UP"), ("move_down", "MOVE DOWN"),
-                            ("move_left", "MOVE LEFT"), ("move_right", "MOVE RIGHT"),
-                            ("interact", "INTERACT"), ("reload", "RELOAD"),
-                            ("sprint", "SPRINT"), ("advance", "ADVANCE"),
-                            ("skip", "PAUSE / SKIP")]
-        settings_binding_rects.clear()
-        for i, (action, label) in enumerate(_binding_actions):
-            col, row = i % 2, i // 2
-            x = LABEL_X + col * 376
-            y = ROW_MOUSE_SENS_Y + 103 + row * 41
-            badge = pygame.Rect(x + 150, y, 118, 31)
-            settings_binding_rects[action] = badge
-            capturing = (binding_capture == action)
-            pygame.draw.rect(screen, (52, 34, 12) if capturing else _K.PLATE_HI, badge)
-            pygame.draw.rect(screen, _K.AMBER if capturing else _IDLE_EDGE, badge, 1)
-            key_label = "PRESS A KEY..." if capturing else str((bindings or {}).get(action, "")).upper()
-            text = font_terminal_small.render(key_label, True, _K.AMBER)
-            screen.blit(text, (badge.centerx - text.get_width() // 2, badge.centery - text.get_height() // 2))
-            screen.blit(font_terminal_small.render(label, True, _K.TEXT), (x, y + 8))
-        reset_y = ROW_MOUSE_SENS_Y + 103 + 5 * 41
-        settings_binding_reset_rect.update(LABEL_X, reset_y, 150, 31)
-        pygame.draw.rect(screen, _K.PLATE_HI, settings_binding_reset_rect)
-        pygame.draw.rect(screen, _IDLE_EDGE, settings_binding_reset_rect, 1)
-        text = font_terminal_small.render("RESET DEFAULTS", True, _K.TEXT)
-        screen.blit(text, (settings_binding_reset_rect.centerx - text.get_width() // 2,
-                           settings_binding_reset_rect.centery - text.get_height() // 2))
+        # CONTROLS: Mobile shows Touch Controls + Aim Assist + Touch Control Map
+        # (no PC keyboard bindings); desktop PC shows live key remapping.
+        _is_mob_ctl = False
+        try:
+            from mobile import is_mobile as _is_mob_ctl_fn
+            _is_mob_ctl = _is_mob_ctl_fn()
+        except Exception:
+            pass
+        if _is_mob_ctl:
+            settings_binding_rects.clear()
+            _draw_section_header("TOUCH CONTROLS & AIM", CONTENT_Y)
+            _draw_volume_slider(
+                "Touch Sensitivity",
+                settings_mouse_sens_bar,
+                settings_mouse_sens_left, settings_mouse_sens_right,
+                mouse_sensitivity, ROW_MOUSE_SENS_Y,
+            )
+            _draw_hint("Scales 3D camera swipe speed (ADS automatically slows for precision).", ROW_MOUSE_SENS_Y + 32)
+            _draw_toggle("Aim Assist", settings_mobile_aim_assist_rect, aim_assist, ROW_INVERT_Y)
+            _draw_hint("Sticky auto-lock on FIRE tap and target magnetism in 2D & 3D.", ROW_INVERT_Y + 30)
+
+            _map_hdr_y = ROW_INVERT_Y + 66
+            _draw_section_header("TOUCH CONTROL LAYOUT", _map_hdr_y)
+            _touch_guide = [
+                ("LEFT STICK", "Move  ·  push edge to sprint"),
+                ("FIRE STICK (2D)", "Tap: auto-lock  ·  drag: 360 aim"),
+                ("RIGHT SWIPE (3D)", "Camera look & aim"),
+                ("ADS (3D)", "Tap to toggle aim down sights"),
+                ("MOL / BRK", "Throw Molotov or Brick"),
+                ("USE / R / V / WEP", "Interact · Reload · Melee · Swap"),
+            ]
+            for i, (ctrl, desc) in enumerate(_touch_guide):
+                col, row = i % 2, i // 2
+                gx = LABEL_X + col * 380
+                gy = _map_hdr_y + 32 + row * 48
+                tag_rect = pygame.Rect(gx, gy, 152, 26)
+                pygame.draw.rect(screen, _K.PLATE_HI, tag_rect)
+                pygame.draw.rect(screen, _K.EDGE_HI, tag_rect, 1)
+                ts = font_terminal_small.render(ctrl, True, _K.AMBER)
+                screen.blit(ts, (tag_rect.centerx - ts.get_width() // 2, tag_rect.centery - ts.get_height() // 2))
+                ds = font_terminal_small.render(desc, True, _K.TEXT)
+                screen.blit(ds, (gx + 162, gy + 5))
+        else:
+            _draw_section_header("INPUT / CURSOR AIM", CONTENT_Y)
+            _draw_hint("Aim follows your mouse pointer directly; no look sensitivity or inversion.", ROW_MOUSE_SENS_Y)
+            _draw_hint("Gamepad: left stick moves, buttons act. FIRE stays on the mouse.", ROW_MOUSE_SENS_Y + 24)
+            _draw_section_header("KEY BINDINGS", ROW_MOUSE_SENS_Y + 66)
+            _binding_actions = [("move_up", "MOVE UP"), ("move_down", "MOVE DOWN"),
+                                ("move_left", "MOVE LEFT"), ("move_right", "MOVE RIGHT"),
+                                ("interact", "INTERACT"), ("reload", "RELOAD"),
+                                ("sprint", "SPRINT"), ("advance", "ADVANCE"),
+                                ("skip", "PAUSE / SKIP")]
+            settings_binding_rects.clear()
+            for i, (action, label) in enumerate(_binding_actions):
+                col, row = i % 2, i // 2
+                x = LABEL_X + col * 376
+                y = ROW_MOUSE_SENS_Y + 103 + row * 41
+                badge = pygame.Rect(x + 150, y, 118, 31)
+                settings_binding_rects[action] = badge
+                capturing = (binding_capture == action)
+                pygame.draw.rect(screen, (52, 34, 12) if capturing else _K.PLATE_HI, badge)
+                pygame.draw.rect(screen, _K.AMBER if capturing else _IDLE_EDGE, badge, 1)
+                key_label = "PRESS A KEY..." if capturing else str((bindings or {}).get(action, "")).upper()
+                text = font_terminal_small.render(key_label, True, _K.AMBER)
+                screen.blit(text, (badge.centerx - text.get_width() // 2, badge.centery - text.get_height() // 2))
+                screen.blit(font_terminal_small.render(label, True, _K.TEXT), (x, y + 8))
+            reset_y = ROW_MOUSE_SENS_Y + 103 + 5 * 41
+            settings_binding_reset_rect.update(LABEL_X, reset_y, 150, 31)
+            pygame.draw.rect(screen, _K.PLATE_HI, settings_binding_reset_rect)
+            pygame.draw.rect(screen, _IDLE_EDGE, settings_binding_reset_rect, 1)
+            text = font_terminal_small.render("RESET DEFAULTS", True, _K.TEXT)
+            screen.blit(text, (settings_binding_reset_rect.centerx - text.get_width() // 2,
+                               settings_binding_reset_rect.centery - text.get_height() // 2))
 
 
 
-    else:
-
-        # ACCESSIBILITY
-
-        _draw_section_header("MOTION", CONTENT_Y)
-
+    elif active_tab == 5:
+        # ACCESSIBILITY (compact vertical rhythm so all 4 sections stay inside plate)
+        _draw_section_header("MOTION", CONTENT_Y - 2)
         _draw_toggle("Reduced Motion", settings_reduced_motion_rect,
-
                      reduced_motion, ROW_REDUCED_MOTION_Y)
+        _draw_hint("Disables screen shake and bright full-screen flashes.", ROW_REDUCED_MOTION_Y + 29)
 
-        _draw_hint("Disables screen shake and bright full-screen flashes.", ROW_REDUCED_MOTION_Y + 36)
-
-        _draw_section_header("VISION", ROW_COLORBLIND_Y - 30)
-
+        _draw_section_header("VISION", ROW_COLORBLIND_Y - 24)
         _draw_stepper("Colorblind Mode", settings_colorblind_left, settings_colorblind_right,
-
                       COLORBLIND_MODES[colorblind_mode] if colorblind_mode < len(COLORBLIND_MODES) else "OFF",
-
                       ROW_COLORBLIND_Y)
+        _draw_hint("Adjusts UI colors for color vision deficiency.", ROW_COLORBLIND_Y + 29)
 
-        _draw_hint("Adjusts UI colors for color vision deficiency.", ROW_COLORBLIND_Y + 38)
-        _draw_section_header("RADIO", ROW_RADIO_SIZE_Y - 30)
+        _draw_section_header("RADIO", ROW_RADIO_SIZE_Y - 24)
         from ui import radio as _radio_ui
         _draw_stepper("Radio Text Size", settings_radio_size_left, settings_radio_size_right,
                       _radio_ui.SIZE_LABELS[_radio_ui.PREFS.get("radio_text_size", 1)],
                       ROW_RADIO_SIZE_Y)
-        _draw_hint("Size of radio transmission text in missions.", ROW_RADIO_SIZE_Y + 38)
+        _draw_hint("Size of radio transmission text in missions.", ROW_RADIO_SIZE_Y + 29)
         _draw_toggle("Radio Speaker Names", settings_radio_names_rect,
                      _radio_ui.PREFS.get("radio_speaker_names", True), ROW_RADIO_NAMES_Y)
-        _draw_hint("Callsign plate on radio transmissions.", ROW_RADIO_NAMES_Y + 36)
+        _draw_hint("Callsign plate on radio transmissions.", ROW_RADIO_NAMES_Y + 29)
+
         _draw_section_header("COMFORT", ROW_COMFORT_Y)
         _draw_toggle("Flash Reduction", settings_flash_rect, flash_reduction, ROW_FLASH_Y)
         _draw_stepper("Shake Scale", settings_shake_left, settings_shake_right,
                       "%d%%" % shake_scale, ROW_SHAKE_Y)
+
+    elif active_tab == 6:
+        # CHAPTER / SCENE JUMP (SAVE-PROTECTED SANDBOX)
+        settings_jump_group_rects.clear()
+        settings_jump_item_rects.clear()
+
+        bar_x = LABEL_X
+        bar_w = SETTINGS_PANEL_X + SETTINGS_PANEL_W - 48 - LABEL_X
+        banner = pygame.Rect(bar_x, CONTENT_Y + 2, bar_w, 32)
+        if save_locked:
+            pygame.draw.rect(screen, (36, 26, 12), banner)
+            pygame.draw.rect(screen, _K.AMBER, banner, 1)
+            b_txt = "SANDBOX ACTIVE - SAVE LOCKED (RETURN TO MAIN MENU TO RESUME SAVING)"
+            b_col = _K.AMBER
+        elif _total_jump_ok == 0:
+            pygame.draw.rect(screen, (28, 23, 16), banner)
+            pygame.draw.rect(screen, _IDLE_EDGE, banner, 1)
+            b_txt = "COMPLETE MISSIONS TO UNLOCK JUMPS - SAVES PROTECTED WHEN JUMPING"
+            b_col = (198, 168, 118)
+        else:
+            pygame.draw.rect(screen, (14, 30, 20), banner)
+            pygame.draw.rect(screen, (82, 184, 114), banner, 1)
+            b_txt = f"SAVE PROTECTED - {_total_jump_ok}/{_total_jump_items} JUMPS UNLOCKED"
+            b_col = (146, 224, 168)
+        b_surf = _K.font(11, "bold").render(b_txt, True, b_col)
+        screen.blit(b_surf, (banner.centerx - b_surf.get_width() // 2,
+                             banner.centery - b_surf.get_height() // 2))
+
+        # Group filter pills across top (locked groups show a padlock icon)
+        n_groups = len(SETTINGS_JUMP_GROUPS)
+        gap = 8
+        pill_w = (bar_w - gap * (n_groups - 1)) // max(1, n_groups)
+        pill_y = CONTENT_Y + 44
+        g_idx = max(0, min(int(jump_group), n_groups - 1))
+        pill_font = _K.font(12, "bold")
+        for gi, (g_label, _items) in enumerate(SETTINGS_JUMP_GROUPS):
+            pr = pygame.Rect(bar_x + gi * (pill_w + gap), pill_y, pill_w, 30)
+            settings_jump_group_rects.append(pr)
+            active_g = (gi == g_idx)
+            hov_g = pr.collidepoint(mouse)
+            g_ok, g_tot = jump_group_progress(gi, _unlocked_set)
+            g_locked = (g_ok == 0)
+            if g_locked:
+                bg = (26, 22, 18) if active_g else ((22, 19, 16) if hov_g else (16, 15, 14))
+                edge = (116, 92, 62) if active_g else ((80, 68, 52) if hov_g else (48, 42, 36))
+                tcol = (142, 128, 108) if (active_g or hov_g) else (98, 92, 84)
+                gt = pill_font.render(g_label, True, tcol)
+                total_w = gt.get_width() + 14
+                tx = pr.centerx - total_w // 2
+            else:
+                bg = _HOT_BG if active_g else ((26, 22, 17) if hov_g else _K.PLATE_HI)
+                edge = _K.AMBER if (active_g or hov_g) else _IDLE_EDGE
+                tcol = _K.AMBER if active_g else (_K.TEXT if hov_g else _K.DIM)
+                pill_text = f"{g_label} {g_ok}/{g_tot}" if g_ok < g_tot else g_label
+                gt = pill_font.render(pill_text, True, tcol)
+            pygame.draw.rect(screen, bg, pr)
+            pygame.draw.rect(screen, edge, pr, 2 if active_g else 1)
+            if g_locked:
+                _draw_padlock(screen, tx + 4, pr.centery, tcol)
+                screen.blit(gt, (tx + 14, pr.centery - gt.get_height() // 2))
+            else:
+                screen.blit(gt, (pr.centerx - gt.get_width() // 2,
+                                 pr.centery - gt.get_height() // 2))
+
+        # 2-column grid of touch-friendly scene jump buttons
+        _, items = SETTINGS_JUMP_GROUPS[g_idx]
+        col_gap = 16
+        col_w = (bar_w - col_gap) // 2
+        row_h = 52
+        row_pitch = 58
+        grid_y = pill_y + 42
+        title_f_j = _K.font(13, "bold")
+        sub_f_j = _K.font(11, "regular")
+        tag_f_j = _K.font(11, "bold")
+        for idx, (j_key, j_title, j_sub) in enumerate(items):
+            col = idx % 2
+            row = idx // 2
+            jr = pygame.Rect(bar_x + col * (col_w + col_gap),
+                             grid_y + row * row_pitch, col_w, row_h)
+            settings_jump_item_rects.append((jr, j_key))
+            req_key, req_label = jump_requirement(j_key)
+            unlocked_item = (req_key in _unlocked_set)
+            is_secret = (j_key == "m0")
+            hov = jr.collidepoint(mouse)
+            if unlocked_item:
+                if is_secret:
+                    sec_bg = (34, 24, 22) if hov else (24, 18, 17)
+                    sec_edge = (206, 98, 76) if hov else (126, 68, 56)
+                    pygame.draw.rect(screen, sec_bg, jr)
+                    pygame.draw.rect(screen, sec_edge, jr, 1)
+                    pygame.draw.rect(screen, (206, 98, 76) if hov else (150, 76, 62),
+                                     (jr.x, jr.y, 3, jr.height))
+                    screen.blit(title_f_j.render(j_title, True, (242, 178, 152) if hov else (218, 156, 134)),
+                                (jr.x + 12, jr.y + 8))
+                    screen.blit(sub_f_j.render(j_sub, True, (186, 152, 140) if hov else (140, 114, 106)),
+                                (jr.x + 12, jr.y + 28))
+                    tag = tag_f_j.render("ARCHIVE >", True, (236, 128, 102) if hov else (178, 96, 78))
+                    screen.blit(tag, (jr.right - tag.get_width() - 12,
+                                      jr.centery - tag.get_height() // 2))
+                else:
+                    pygame.draw.rect(screen, _HOT_BG if hov else _K.PLATE_HI, jr)
+                    pygame.draw.rect(screen, _K.AMBER if hov else _IDLE_EDGE, jr, 1)
+                    if hov:
+                        pygame.draw.rect(screen, _K.AMBER, (jr.x, jr.y, 3, jr.height))
+                    screen.blit(title_f_j.render(j_title, True, _K.AMBER if hov else _K.TEXT),
+                                (jr.x + 12, jr.y + 8))
+                    screen.blit(sub_f_j.render(j_sub, True, (186, 180, 168) if hov else _K.DIM),
+                                (jr.x + 12, jr.y + 28))
+                    tag = tag_f_j.render("JUMP >", True, _K.AMBER if hov else (140, 118, 84))
+                    screen.blit(tag, (jr.right - tag.get_width() - 12,
+                                      jr.centery - tag.get_height() // 2))
+            else:
+                disp_title = "[REDACTED] // ???" if is_secret else j_title
+                disp_sub = "MANIFEST 114" if is_secret else j_sub
+                pygame.draw.rect(screen, (20, 15, 15) if (is_secret and hov) else ((18, 16, 15) if hov else ((16, 13, 13) if is_secret else (14, 13, 12))), jr)
+                pygame.draw.rect(screen, (108, 66, 58) if (is_secret and hov) else ((88, 66, 48) if hov else ((62, 42, 38) if is_secret else (44, 39, 34))), jr, 1)
+                lock_col = (168, 108, 94) if (is_secret and hov) else ((150, 116, 82) if hov else ((122, 82, 74) if is_secret else (98, 88, 76)))
+                t_col = (146, 112, 106) if (is_secret and hov) else ((124, 118, 110) if hov else ((114, 88, 84) if is_secret else (94, 90, 84)))
+                s_col = (114, 86, 82) if (is_secret and hov) else ((96, 92, 86) if hov else ((88, 68, 64) if is_secret else (72, 68, 64)))
+                screen.blit(title_f_j.render(disp_title, True, t_col), (jr.x + 12, jr.y + 8))
+                screen.blit(sub_f_j.render(disp_sub, True, s_col), (jr.x + 12, jr.y + 28))
+                tag = tag_f_j.render(f"BEAT {req_label}", True, lock_col)
+                tag_x = jr.right - tag.get_width() - 12
+                screen.blit(tag, (tag_x, jr.centery - tag.get_height() // 2))
+                _draw_padlock(screen, tag_x - 10, jr.centery, lock_col)
 
 
 
@@ -901,7 +1374,7 @@ pygame.draw.line(_pause_panel_frame, C_ORANGE, (30, _banner_y), (_pause_panel_w 
 
 pygame.draw.line(_pause_panel_frame, C_ORANGE, (30, _banner_y + 24), (_pause_panel_w - 30, _banner_y + 24), 1)
 
-_banner_font = pygame.font.SysFont("Consolas", 11, bold=True)
+_banner_font = _K.font(11, "bold")
 
 _banner_text = _banner_font.render(_T("sys.krapnet_terminal_operation_suspe"), True, C_ORANGE)
 
@@ -925,16 +1398,16 @@ _bar_y = _title_y + 88
 pygame.draw.rect(_pause_panel_frame, C_ORANGE, ((_pause_panel_w - 200) // 2, _bar_y, 200, 3))
 
 # Footer hint at bottom of panel.
-_footer_font = pygame.font.SysFont("Consolas", 12)
+_footer_font = _K.font(11, "regular")
 
 _footer_text = _footer_font.render(_T("sys.esc_resume_f11_toggle_fullscreen"), True, (100, 100, 100))
 
 _pause_panel_frame.blit(_footer_text, ((_pause_panel_w - _footer_text.get_width()) // 2, _pause_panel_h - 22))
 
 # Small status-block font (reused for the dynamic rows).
-_pause_stat_label_font = pygame.font.SysFont("Consolas", 13, bold=True)
+_pause_stat_label_font = _K.font(12, "bold")
 
-_pause_stat_value_font = pygame.font.SysFont("Consolas", 18, bold=True)
+_pause_stat_value_font = _K.font(18, "bold")
 
 
 def _format_elapsed(seconds):
@@ -1003,42 +1476,43 @@ def draw_pause_menu():
 
     accuracy = int((shots_hit / shots_fired) * 100) if shots_fired > 0 else 0
 
+    ammo_label = "AMMO"
     ammo_in_mag = getattr(STATE, "ammo_in_mag", 0)
-
     mag_size = getattr(STATE, "mag_size", 0)
-
     spare_mags = getattr(STATE, "spare_mags", 0)
+    _w3d = getattr(STATE, "_hud3d_weapon", None)
+    if _w3d and len(_w3d) == 5 and abs(_now_ms() - _w3d[4]) < 2500:
+        _wlbl, ammo_in_mag, mag_size, spare_mags, _ = _w3d
+        if _wlbl:
+            ammo_label = f"AMMO ({_wlbl})"
 
-    # Two columns: labels on the left, values on the right, centered as a block.
-    col_label_x = WIDTH // 2 - 140
-
-    col_value_x = WIDTH // 2 + 140
+    # Two cleanly inset columns inside the pause frame (never overflow borders)
+    stat_box = pygame.Rect(_pause_panel_x + 34, _pause_panel_y + 220, _pause_panel_w - 68, 114)
+    pygame.draw.rect(screen, (14, 17, 22), stat_box)
+    pygame.draw.rect(screen, (52, 40, 26), stat_box, 1)
+    col_label_x = stat_box.x + 18
+    col_value_x = stat_box.right - 18
 
     rows = [
-
         ("ELAPSED", elapsed_str),
-
         ("HOSTILES NEUTRALIZED", str(hostiles)),
-
         ("ACCURACY", f"{accuracy}%  ({shots_hit}/{shots_fired})"),
-
-        ("AMMO", f"{ammo_in_mag}/{mag_size}  +{spare_mags} mags"),
-
+        (ammo_label, f"{ammo_in_mag}/{mag_size}  +{spare_mags} mags"),
     ]
 
-    row_y = _pause_panel_y + 228
-
-    for label, value in rows:
-
+    row_y = stat_box.y + 10
+    for idx, (label, value) in enumerate(rows):
         lbl_surf = _pause_stat_label_font.render(label, True, C_GREY)
-
         val_surf = _pause_stat_value_font.render(value, True, C_WHITE)
-
-        screen.blit(lbl_surf, (col_label_x - lbl_surf.get_width(), row_y))
-
-        screen.blit(val_surf, (col_value_x, row_y))
-
-        row_y += 26
+        screen.blit(lbl_surf, (col_label_x, row_y))
+        val_left = col_value_x - val_surf.get_width()
+        screen.blit(val_surf, (val_left, row_y))
+        # Subtle leader rule between label and right-aligned value
+        rule_x0 = col_label_x + lbl_surf.get_width() + 10
+        rule_x1 = val_left - 10
+        if rule_x1 > rule_x0 + 12:
+            pygame.draw.line(screen, (38, 34, 30), (rule_x0, row_y + 12), (rule_x1, row_y + 12), 1)
+        row_y += 24
 
     # ── Buttons ──
     for btn in pause_buttons:
@@ -1051,13 +1525,13 @@ _death_animation_start = 0
 
 _death_particles = []
 
-_death_font = pygame.font.SysFont("Arial Black", 70)
+_death_font = _K.font(75, "display")
 
-_death_sub_font = pygame.font.SysFont("Consolas", 22, bold=True)
+_death_sub_font = _K.font(22, "bold")
 
-_death_flavor_font = pygame.font.SysFont("Consolas", 16)
+_death_flavor_font = _K.font(16, "regular")
 
-_server_title_font = pygame.font.SysFont("Impact", 46)
+_server_title_font = _K.font(45, "display")
 
 def reset_death_animation():
 
@@ -1405,10 +1879,10 @@ def draw_black_ledger_death_screen():
         a = rng.randint(12, 38)
         screen.set_at((x, y), (min(255, 30 + a), min(255, 22 + a // 2), min(255, 20 + a // 2)))
 
-    # Main dossier card.
-    card_w, card_h = 720, 455
+    # Main dossier card (widened cleanly so fields, mugshot, stamp, and footer never collide)
+    card_w, card_h = 780, 468
     card_x = WIDTH // 2 - card_w // 2
-    card_y = 54
+    card_y = 44
     shadow = pygame.Surface((card_w + 24, card_h + 24), pygame.SRCALPHA)
     shadow.fill((0, 0, 0, 160))
     screen.blit(shadow, (card_x + 10, card_y + 12))
@@ -1422,11 +1896,11 @@ def draw_black_ledger_death_screen():
     title = font_title.render(_T("sys.black_ledger"), True, (36, 10, 8))
     screen.blit(title, (card.centerx - title.get_width() // 2, card_y + 18))
     sub = font_terminal.render(_T("sys.incident_sealed_entry_014"), True, (96, 22, 18))
-    screen.blit(sub, (card.centerx - sub.get_width() // 2, card_y + 96))
+    screen.blit(sub, (card.centerx - sub.get_width() // 2, card_y + 94))
 
-    pygame.draw.line(screen, (70, 28, 22), (card_x + 36, card_y + 130), (card.right - 36, card_y + 130), 2)
+    pygame.draw.line(screen, (70, 28, 22), (card_x + 36, card_y + 128), (card.right - 36, card_y + 128), 2)
 
-    # Left side: entry data.
+    # Left side: entry data (clean column clear of mugshot + subtle ledger rules).
     rows = [
         ("SUBJECT", "BIRIBEL"),
         ("STATUS", "COUNTED"),
@@ -1435,44 +1909,48 @@ def draw_black_ledger_death_screen():
         ("CAMERA", "CAM-13 / SIGNAL LOST"),
         ("RESPONSE", "AUTOMATED RECORD SEAL"),
     ]
-    row_x = card_x + 54
-    row_y = card_y + 158
+    mug_w, mug_h = 186, 198
+    mug = pygame.Rect(card.right - mug_w - 38, card_y + 148, mug_w, mug_h)
+    row_x = card_x + 40
+    row_y = card_y + 150
+    val_x = row_x + 126
     for i, (label, value) in enumerate(rows):
-        y = row_y + i * 38
+        y = row_y + i * 40
         lbl = font_terminal_small.render(label, True, (82, 48, 36))
         val_col = (132, 12, 12) if value in ("COUNTED", "BIRIBEL") else (38, 20, 15)
         val = font_terminal.render(value, True, val_col)
-        screen.blit(lbl, (row_x, y))
-        screen.blit(val, (row_x + 142, y - 4))
+        screen.blit(lbl, (row_x, y + 2))
+        screen.blit(val, (val_x, y - 3))
+        pygame.draw.line(screen, (144, 120, 86), (row_x, y + 28), (mug.left - 24, y + 28), 1)
 
     # Right side: mugshot/silhouette block.
-    mug = pygame.Rect(card.right - 250, card_y + 155, 190, 205)
     pygame.draw.rect(screen, (28, 22, 19), mug)
     pygame.draw.rect(screen, (84, 54, 40), mug, 2)
     for yy in range(mug.top + 18, mug.bottom - 12, 26):
         pygame.draw.line(screen, (52, 42, 36), (mug.left + 12, yy), (mug.right - 12, yy), 1)
     pygame.draw.ellipse(screen, (4, 4, 4), (mug.centerx - 58, mug.bottom - 66, 116, 38))
-    pygame.draw.rect(screen, (6, 6, 6), (mug.centerx - 38, mug.top + 86, 76, 88), border_radius=18)
-    pygame.draw.circle(screen, (7, 7, 7), (mug.centerx, mug.top + 74), 30)
-    pygame.draw.rect(screen, (152, 84, 34), (mug.centerx - 38, mug.top + 136, 76, 25), border_radius=3)
+    pygame.draw.rect(screen, (6, 6, 6), (mug.centerx - 38, mug.top + 82, 76, 86), border_radius=18)
+    pygame.draw.circle(screen, (7, 7, 7), (mug.centerx, mug.top + 70), 30)
+    pygame.draw.rect(screen, (152, 84, 34), (mug.centerx - 38, mug.top + 132, 76, 25), border_radius=3)
     zero = font_terminal.render(_T("sys.000"), True, (236, 172, 82))
-    screen.blit(zero, (mug.centerx - zero.get_width() // 2, mug.top + 134))
-    cap = font_terminal_small.render(_T("sys.inmate_000"), True, (154, 124, 88))
-    screen.blit(cap, (mug.centerx - cap.get_width() // 2, mug.bottom + 8))
+    screen.blit(zero, (mug.centerx - zero.get_width() // 2, mug.top + 130))
+    cap = font_terminal_small.render(_T("sys.inmate_000"), True, (92, 62, 46))
+    screen.blit(cap, (mug.centerx - cap.get_width() // 2, mug.bottom + 6))
 
-    # Large red stamp.
-    stamp = pygame.Surface((310, 96), pygame.SRCALPHA)
-    pygame.draw.rect(stamp, (125, 0, 0, 38), (0, 0, 310, 96), border_radius=5)
-    pygame.draw.rect(stamp, (146, 10, 10, 220), (10, 10, 290, 76), 6, border_radius=5)
+    # Crisp red stamp placed across bottom of mugshot — zero overlap with rows or warning footer.
+    stamp = pygame.Surface((220, 68), pygame.SRCALPHA)
+    pygame.draw.rect(stamp, (125, 0, 0, 42), (0, 0, 220, 68), border_radius=4)
+    pygame.draw.rect(stamp, (146, 10, 10, 225), (6, 6, 208, 56), 5, border_radius=4)
     stxt = font_title.render(_T("sys.counted"), True, (150, 8, 8))
-    stxt = pygame.transform.scale(stxt, (264, 62))
-    stamp.blit(stxt, (24, 18))
+    stxt = pygame.transform.smoothscale(stxt, (186, 42))
+    stamp.blit(stxt, (17, 13))
     stamp = pygame.transform.rotate(stamp, -7)
-    screen.blit(stamp, (card_x + 380, card_y + 334))
+    screen.blit(stamp, (mug.centerx - stamp.get_width() // 2 - 4, mug.bottom - 18))
 
-    # Warning footer on the card.
+    # Warning footer on the card (cleanly separated below all fields & stamp).
+    pygame.draw.line(screen, (132, 106, 76), (card_x + 36, card.bottom - 44), (card.right - 36, card.bottom - 44), 1)
     warn = font_terminal_small.render(_T("sys.the_ledger_does_not_forget_who_f"), True, (84, 20, 16))
-    screen.blit(warn, (card.centerx - warn.get_width() // 2, card.bottom - 34))
+    screen.blit(warn, (card.centerx - warn.get_width() // 2, card.bottom - 31))
 
     # Screen title/footer outside the card.
     footer = font_terminal_small.render(_T("sys.mission_3_the_vostral_black_ledg"), True, (100, 60, 54))

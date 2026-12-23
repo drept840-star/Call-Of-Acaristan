@@ -48,7 +48,7 @@
    "scene": "m8_epi_estate",
    "speaker": "",
    "text": "Night. The estate, lit and empty. A closed state funeral in the grounds. No family.",
-   "min_ms": 6400,
+   "min_ms": 9800,
    "auto_advance": true,
    "quiet_ui": true,
    "cues": [
@@ -99,7 +99,7 @@
    "scene": "m8_epi_crossing",
    "speaker": "",
    "text": "The Kim Kim border. The train Volkov never caught. Bodi's tractor on the tracks, smoking, lights out.",
-   "min_ms": 6400,
+   "min_ms": 9600,
    "auto_advance": true,
    "quiet_ui": true,
    "cues": [
@@ -114,7 +114,7 @@
    "scene": "m8_epi_ucilev",
    "speaker": "",
    "text": "Ucilev at the border post, holding Biribel's photo. He watches the train go.",
-   "min_ms": 5600,
+   "min_ms": 6500,
    "auto_advance": true,
    "quiet_ui": true,
    "cues": [
@@ -137,6 +137,15 @@
    "min_ms": 3800
   },
   {
+   "scene": "m8_epi_boxcar",
+   "speaker": "",
+   "text": "",
+   "min_ms": 2400,
+   "quiet_ui": true,
+   "self_graded": true,
+   "auto_advance": true
+  },
+  {
    "scene": "m8_epi_volkov",
    "speaker": "BIRIBEL",
    "text": "Volkov - I caught your train. The coffee's terrible.",
@@ -146,14 +155,14 @@
    "scene": "m8_epi_title",
    "speaker": "",
    "text": "",
-   "min_ms": 6500,
+   "min_ms": 8000,
    "auto_advance": true,
    "quiet_ui": true,
    "cues": [
     [
      600,
      "m8_horn",
-     0.1
+     0.12
     ]
    ]
   }

@@ -5521,16 +5521,19 @@ def _draw_hud(surface):
                          panel_bg=tactical_panel_bg, x=unified_x, y=hp_y, panel=(unified_w, 30),
                          bb=(6, 4, unified_w - 12, 14))
 
-    _hud_objective.draw(surface, _m2_world._objective, TACTICAL_THEME,
-                        x=HUD_MARGIN, y=HUD_MARGIN + 26 + 8)
+    from core import subtitles_i18n as _i18n
+    _hud_objective.draw(surface, _i18n.tr_objective(_m2_world._objective), TACTICAL_THEME,
+                        x=HUD_MARGIN, y=HUD_MARGIN + 26 + 8,
+                        label=_i18n.tr_objective_label())
 
     if is_os12_hud:
         bg_w, bg_h = unified_w, 96
     else:
         bg_w, bg_h = unified_w, 92
-    ammo_x, ammo_y = unified_x + 6, hp_y - bg_h - PANEL_GAP
+    wpn_x = WIDTH - HUD_MARGIN - bg_w
+    ammo_x, ammo_y = wpn_x + 6, HEIGHT - HUD_MARGIN - bg_h
     bg = tactical_panel_bg(bg_w, bg_h)
-    surface.blit(bg, (unified_x, ammo_y))
+    surface.blit(bg, (wpn_x, ammo_y))
     # No separate header label: the weapon-selector tabs above the panel
     # already identify the active weapon, so an extra title here just
     # crowded the area.
@@ -5772,18 +5775,19 @@ def _draw_hud(surface):
             mag_label = f"MAGS: {STATE.spare_mags}"
             surface.blit(font_terminal_small.render(mag_label, True, (140, 150, 130)), (ammo_x + 154, ammo_y + 44))
 
-    # Bottle HUD - shared engine.ui.std strip.
+    # Bottle HUD - shared engine.ui.std strip (bottom-right, above weapon).
     from missions.m1 import _draw_molotov_icon as _mission1_molotov_icon
+    _mol_y = ammo_y - 36 - PANEL_GAP
     _hud_bottle_hud.draw(surface, TACTICAL_THEME, STATE.player_bottles,
                          panel_bg=tactical_panel_bg, icon=_mission1_molotov_icon,
-                         x=unified_x, y=ammo_y - 36 - PANEL_GAP, width=bg_w, cap=4)
+                         x=wpn_x, y=_mol_y, width=bg_w, cap=4)
 
     _hud_hostiles.draw(surface, TACTICAL_THEME, len(STATE.enemies), x=HUD_MARGIN, y=HUD_MARGIN)
 
     comms = "COMMS OFFLINE" if STATE.mission2_comms_cut else "COMMS: VASILE"
     comms_col = (220, 60, 55) if STATE.mission2_comms_cut else C_VASILE
     cs = font_terminal_small.render(comms, True, comms_col)
-    surface.blit(cs, (WIDTH - cs.get_width() - HUD_MARGIN, HEIGHT - HUD_MARGIN - cs.get_height()))
+    surface.blit(cs, (WIDTH - cs.get_width() - HUD_MARGIN, _mol_y - cs.get_height() - 6))
 
     if STATE.mission2_stage == STAGE_COMBAT and getattr(STATE, "mission2_post_sniper_phase", "") in ("get_cover", "survive", "flank"):
         phase = getattr(STATE, "mission2_post_sniper_phase", "")

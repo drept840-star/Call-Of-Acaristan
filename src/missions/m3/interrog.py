@@ -489,6 +489,11 @@ def _transition_to_breakout():
     STATE.mission3_breakout_checkpoint_reached = True
     _m3_flow._save_progress('breakout')
     STATE.mission3_tone = list(_m3_flow._dialogue_tone)
+    try:
+        from core.save_system import record_campaign_choice
+        record_campaign_choice("m3_tone", list(STATE.mission3_tone))
+    except Exception:
+        pass
     _m3_flow._monitor_on = False
 
     # Volkov does not wait in the doorway forever - he draws attention away.

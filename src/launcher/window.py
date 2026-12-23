@@ -261,13 +261,28 @@ class _LauncherButton:
             surf.blit(b_surf, (bx + 6, by + 2))
 
 
+def _resolve_asset(root: Path, *parts: str) -> Path:
+    """Check install ``root/assets/...`` first (patch overrides), then ``_MEIPASS/assets/...``."""
+    local = root.joinpath("assets", *parts)
+    if local.exists():
+        return local
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        bundled = Path(meipass).joinpath("assets", *parts)
+        if bundled.exists():
+            return bundled
+    return local
+
+
 def _read_save_summary(root: Path) -> str:
-    spath = root / "save_data.json"
+    suffix = os.environ.get("ACA_SAVE_SUFFIX", "")
+    spath = root / f"save_data{suffix}.json"
     if not spath.is_file():
         return "NO ACTIVE CAMPAIGN SAVE"
     try:
         data = json.loads(spath.read_text(encoding="utf-8"))
-        idx = int(data.get("active_slot") or 0)
+        raw_idx = data.get("current_slot", data.get("active_slot", 0))
+        idx = int(raw_idx or 0)
         slots = data.get("slots") or []
         if 0 <= idx < len(slots) and isinstance(slots[idx], dict):
             slot = slots[idx]
@@ -389,18 +404,19 @@ class LauncherApp:
         pygame.mouse.set_visible(False)
         self.clock = pygame.time.Clock()
 
-        icon_path = self.root / "assets" / "logo.ico"
+        icon_path = _resolve_asset(self.root, "launcher.ico")
+        if not icon_path.is_file():
+            icon_path = _resolve_asset(self.root, "logo.ico")
         if icon_path.is_file():
             try:
                 pygame.display.set_icon(_load_image(str(icon_path)))
             except Exception:
                 pass
 
-        fdir = self.root / "assets" / "fonts"
-        oswald = str(fdir / "Oswald.ttf")
-        mono_b = str(fdir / "IBMPlexMono-Bold.ttf")
-        mono_sb = str(fdir / "IBMPlexMono-SemiBold.ttf")
-        mono_r = str(fdir / "IBMPlexMono-Regular.ttf")
+        oswald = str(_resolve_asset(self.root, "fonts", "Oswald.ttf"))
+        mono_b = str(_resolve_asset(self.root, "fonts", "IBMPlexMono-Bold.ttf"))
+        mono_sb = str(_resolve_asset(self.root, "fonts", "IBMPlexMono-SemiBold.ttf"))
+        mono_r = str(_resolve_asset(self.root, "fonts", "IBMPlexMono-Regular.ttf"))
 
         self.font_title = _load_face(oswald, 40, "Impact")
         self.font_card_hdr = _load_face(oswald, 21, "Impact")
@@ -410,7 +426,7 @@ class LauncherApp:
         self.font_mono = _load_face(mono_r, 12, "Consolas")
         self.font_small = _load_face(mono_r, 11, "Consolas")
 
-        bg_path = self.root / "assets" / "bg.jpg"
+        bg_path = _resolve_asset(self.root, "bg.jpg")
         if bg_path.is_file():
             try:
                 raw_bg = _load_image(str(bg_path), convert="opaque")

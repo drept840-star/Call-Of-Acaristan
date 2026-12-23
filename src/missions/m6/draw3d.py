@@ -291,6 +291,8 @@ def render_world(surface, fcx, fcy):
     tm = _now_ms()
     try:
         if is_gl:
+            from game import perf_governor as _pg
+            _pg.apply(r)
             top_s, gnd_s, prp_s, p_uvs, g_ver = _gl_atlas(stage)
             gw, gh = gnd_s.get_size()
             r.set_extra_textures(

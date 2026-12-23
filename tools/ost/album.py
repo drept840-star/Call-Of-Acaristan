@@ -13,7 +13,8 @@ from .synth import (Track, SR, boom, braam, brass, chirp, chord, choir, cimbalom
                     radio, rain, reed, rim, riq, riser, rotor, shot, snare, squelch, static, strings, taiko,
                     tek, timpani, wind, sine, env, fire, piano, accordion, fiddle, pluck, whistle,
                     power, reese, bell, tom, clap, tamb, whip, square,
-                    cello, vibra, analog_lead, upright_bass, sub_kick, ind_snare, brush, shaker, clave)
+                    cello, vibra, analog_lead, upright_bass, acoustic, noir_horn, violin, basso_choir,
+                    sub_kick, ind_snare, brush, shaker, clave)
 
 CALL = [(0, 1), (7, 1), (6, .5), (7, .5), (3, 1), (2, .5), (3, .5), (0, 3)]
 ANSWER = [(7, 1), (10, 1), (9, .5), (7, .5), (6, 1), (7, 4)]
@@ -967,378 +968,1008 @@ def t12_gabi_seby_darius():
     return T
 
 
-# ---------------------------------------------------------------- 13-19: brand-new unique cues
-# Each track below uses its own meter, percussion kit, bass phrasing, harmony, and original melodies.
+# ---------------------------------------------------------------- 13-20: expanded campaign cues
+# Written to match 01-12's craft: full multi-act arcs, chord-locked melodies, stereo staging,
+# and Acaristan's signature acoustic/orchestral/industrial palette.
+
+def fill4(T, bar, gain=0.42):
+    """4/4 tom turnaround into a downbeat."""
+    for k, (beat, f0) in enumerate(((2.5, 150.0), (3.0, 125.0), (3.5, 98.0))):
+        T.add(tom(k, f0), T.t(bar, beat), gain, (k - 1) * 0.35, 0.32)
+
+
+def acoustic_arp(T, prog, bar, gain=0.20, pattern=("r", "5", "R", "3", "R", "5"),
+                 step=0.5, base=43, length=1.35, bright=0.50, pan=-0.18, verb=0.40):
+    """Fingerpicked acoustic guitar broken chords with natural panning drift."""
+    for i, sym in enumerate(prog):
+        c = chord(sym, base)
+        r = c[0]
+        tone = {"r": r, "5": r + 7, "R": r + 12, "9": r + 14, "3": c[1] + 12, "5^": r + 19}
+        for k in range(int(round(T.beats / step))):
+            m = tone[pattern[k % len(pattern)]]
+            p = pan + 0.04 * (k % 4 - 1.5)
+            g = gain * (1.0 if k == 0 else (0.88 if k % 2 == 0 else 0.72))
+            T.add(acoustic(hz(m), T.dur(length), bright), T.t(bar + i, k * step), g, p, verb, 0.006)
+
 
 # ---------------------------------------------------------------- 13. Wet Concrete (Early Combat, M1-M3 / M8 Trap)
-# 5/4 (3+2) in C# minor/Phrygian: sub_kick + ind_snare + shaker, upright_bass syncopation, analog_lead & braam.
+# Gritty 4/4 Eastern-European urban ambush in C# minor: rain, taut pulse/reese, power chugs, cello, fiddle & brass.
 
-CONC_CH = ["C#m", "D", "Bm", "C#m", "A", "G#7", "F#m", "G#"]
-CONC_M1 = bars_of([(0, 1.5), (3, 1.5), (2, 1), (0, 1)], [(1, 1.5), (5, 1.5), (3, 2)],
-                  [(-2, 1.5), (0, 1.5), (3, 1), (2, 1)], [(0, 2.5), (-1, 1.5), (None, 1)])
-CONC_M2 = bars_of([(8, 1.5), (7, 1.5), (5, 1), (3, 1)], [(7, 1.5), (5, 1.5), (4, 2)],
-                  [(5, 1.5), (3, 1.5), (2, 1), (0, 1)], [(4, 3), (None, 2)])
+CONC_A = ["C#m", "C#m", "A", "G#7", "C#m", "F#m", "A", "G#"]
+CONC_B = ["A", "B", "C#m", "C#m", "F#m", "C#m", "A", "G#7"]
+CONC_MEL_A = bars_of(
+    [(0, 1.0), (3, .5), (7, 1.0), (5, .5), (3, 1.0)],
+    [(2, .5), (3, .5), (0, 2.0), (None, 1.0)],
+    [(8, 1.0), (7, .5), (8, .5), (12, 1.5), (8, .5)],
+    [(7, 1.5), (5, .5), (2, 1.0), (None, 1.0)],
+    [(0, 1.0), (3, .5), (7, 1.0), (8, .5), (7, 1.0)],
+    [(12, 1.0), (10, .5), (8, 1.0), (5, 1.5)],
+    [(8, 1.0), (7, .5), (5, .5), (3, 1.5), (2, .5)],
+    [(2, 1.0), (-1, 1.0), (2, .5), (7, 1.5)],
+)
+CONC_MEL_B = bars_of(
+    [(12, 1.5), (15, .5), (12, 1.0), (8, 1.0)],
+    [(14, 1.5), (12, .5), (10, 2.0)],
+    [(15, 1.0), (14, .5), (12, .5), (7, 1.5), (10, .5)],
+    [(12, 2.5), (None, 1.5)],
+    [(12, 1.0), (10, .5), (8, 1.0), (5, 1.5)],
+    [(7, 1.5), (5, .5), (3, 1.0), (0, 1.0)],
+    [(3, 1.5), (5, .5), (8, 1.5), (7, .5)],
+    [(7, 2.0), (11, 1.0), (None, 1.0)],
+)
 
 
 def t13_wet_concrete():
-    T = Track(40, 118, beats=5, seed=133, verb_s=2.3, damp=4200, tail=5.0)
-    T.add(fade(rain(T.n, T.rng), 2, 5), 0, 0.13, verb=0.04)
-    T.add(fade(hum(T.n, T.rng), 3, 4), 0, 0.02, verb=0)
+    T = Track(56, 114, seed=133, verb_s=2.6, damp=4400, tail=6.0)
+    T.add(fade(rain(T.n, T.rng), 2, 6), 0, 0.14, verb=0.04)
+    T.add(fade(hum(T.n, T.rng), 3, 5), 0, 0.018, verb=0)
+    T.add(drone(hz("C#2"), T.t(32)), 0, 0.18, verb=0.25)
 
-    bass_hits = [(0, 1.3), (1.5, 1.3), (3, 0.8), (4, 0.8)]
-    groove(T, 0, 8, [(sub_kick, [0, 3], 0.45, 0, 0.08),
-                     (shaker, [0.5, 1.5, 2.5, 3.5, 4.5], 0.10, 0.35, 0.15),
-                     (clave, [0, 3], 0.12, -0.25, 0.25)])
-    roots(T, upright_bass, CONC_CH, 0, bass_hits, 0.30, base=37)
-    stabs(T, power, CONC_CH, 0, [(0, 0.45), (3, 0.45)], 0.12, base=37, mute=True)
+    # Bars 0-7: rain on concrete, taut pulsing bass, cimbalom tension ticks, industrial hits.
+    pulse8 = [(k * 0.5, 0.42) for k in range(8)]
+    pulse16 = [(k * 0.25, 0.22) for k in range(16)]
+    bassline(T, pulse, CONC_A, 0, 0.26, hits=pulse8, base=37, cutoff=480.0)
+    for b in range(8):
+        for k in range(8):
+            T.add(cimbalom(hz("C#5" if k % 2 == 0 else "G#4"), 0.18, 0.7),
+                  T.t(b, k * 0.5), 0.04 + 0.008 * b, 0.32, 0.45, 0.003)
+    groove(T, 0, 4, [(sub_kick, [0, 2.5], 0.36, 0, 0.12), (rim, [1, 3], 0.07, -0.3, 0.3)])
+    groove(T, 4, 4, [(sub_kick, [0, 1.5, 2.5], 0.44, 0, 0.1),
+                     (low_taiko, [0, 2], 0.34, 0, 0.4),
+                     (metal, [3.5], 0.10, -0.45, 0.45),
+                     (hat, [k * 0.5 for k in range(8)], 0.04, 0.38, 0.08)])
+    fill4(T, 7, 0.46)
 
-    for bar in (8, 16):
-        groove(T, bar, 8, [(sub_kick, [0, 1.5, 3, 4], 0.52, 0, 0.08),
-                           (ind_snare, [2, 4.5], 0.34, 0, 0.22),
-                           (shaker, [0.5, 1, 2.5, 3.5], 0.12, 0.35, 0.12),
-                           (clave, [0, 3], 0.10, -0.3, 0.2)])
-        roots(T, upright_bass, CONC_CH, bar, bass_hits, 0.28, base=37)
-        roots(T, reese, CONC_CH, bar, [(0, 2.6), (3, 1.6)], 0.18, base=25, cutoff=520.0)
-        stabs(T, power, CONC_CH, bar, [(0, 0.5), (1.5, 0.5), (3, 0.5)], 0.15, base=37, mute=True)
-        pads(T, strings, CONC_CH, bar, 0.18, base=49, trem=10.0)
-    motif(T, analog_lead, CONC_M1, "C#4", 8, gain=0.34, pan=0.1, verb=0.3)
-    motif(T, brass, CONC_M2, "C#3", 12, gain=0.38, verb=0.3, bright=1800.0)
-    motif(T, analog_lead, CONC_M2, "C#4", 16, gain=0.36, pan=0.15, verb=0.3)
-    motif(T, cello, CONC_M1, "C#3", 20, gain=0.32, pan=-0.15, verb=0.35)
+    def combat_kit(bar, bars, gain=1.0, heavy=False):
+        parts = [
+            (sub_kick, [0, 1.5, 2, (2.75, 0.65)], 0.50 * gain, 0, 0.08),
+            (ind_snare, [1, 3], 0.36 * gain, 0, 0.24),
+            (low_taiko, [0, 2, (3.5, 0.65)], (0.44 if heavy else 0.34) * gain, 0, 0.38),
+            (hat, [(k * 0.25, 1.0 if k % 2 == 0 else 0.45) for k in range(16)] if heavy
+             else [(k * 0.5, 1.0 if k % 2 == 0 else 0.55) for k in range(8)], 0.048 * gain, 0.38, 0.08),
+        ]
+        if heavy:
+            parts.append((metal, [1.5, 3.75], 0.10 * gain, -0.42, 0.38))
+        groove(T, bar, bars, parts)
 
-    for b in (24, 26, 28, 30):
-        T.add(braam(hz(chord(CONC_CH[b - 24], 25)[0]), T.dur(3.5)), T.t(b), 0.22, 0, 0.4)
-    groove(T, 24, 8, [(sub_kick, [0, 3], 0.48, 0, 0.1), (ind_snare, [3], 0.30, 0, 0.3),
-                      (shaker, [1, 2, 4], 0.09, 0.3, 0.15)])
-    motif(T, analog_lead, CONC_M1, "C#4", 24, gain=0.28, verb=0.45, bright=1200.0)
-    T.add(riser(T.dur(5)), T.t(31), 0.24)
+    # Bars 8-15: contact — full groove, muted power chugs, cello & warm stereo analog lead.
+    T.add(boom(0), T.t(8), 0.62, 0, 0.5)
+    combat_kit(8, 8, 1.0)
+    bassline(T, pulse, CONC_A, 8, 0.28, hits=pulse8, base=37, cutoff=720.0)
+    roots(T, reese, CONC_A, 8, [(0, 2.2), (2.5, 1.4)], 0.22, base=25, cutoff=560.0)
+    stabs(T, power, CONC_A, 8, [(0, 0.5), (1.5, 0.5), (2, 0.5), (3.5, 0.4)], 0.16, base=37, mute=True)
+    motif(T, cello, CONC_MEL_A, "C#3", 8, gain=0.38, pan=-0.16, verb=0.35)
+    motif(T, analog_lead, CONC_MEL_A, "C#4", 8, gain=0.22, pan=0.14, verb=0.35, bright=1350.0)
 
-    groove(T, 32, 8, [(sub_kick, [0, 1.5, 3, 4], 0.55, 0, 0.08),
-                      (ind_snare, [2, 4.5], 0.36, 0, 0.22),
-                      (shaker, [0.5, 1, 2.5, 3.5, 4.5], 0.13, 0.35, 0.12)])
-    roots(T, reese, CONC_CH, 32, [(0, 2.8), (3, 1.8)], 0.24, base=25, cutoff=680.0)
-    stabs(T, power, CONC_CH, 32, [(0, 1.0), (3, 1.0)], 0.18, base=37)
-    pads(T, strings, CONC_CH, 32, 0.22, base=49, trem=11.0)
-    motif(T, analog_lead, CONC_M1, "C#4", 32, gain=0.36, pan=0.12, verb=0.3)
-    motif(T, brass, CONC_M2, "C#3", 36, gain=0.40, verb=0.3)
-    motif(T, analog_lead, CONC_M2, "C#5", 36, gain=0.24, pan=-0.15, verb=0.35)
+    # Bars 16-23: firefight intensifies — strings tremolo, brass low octave, fiddle slashing above.
+    combat_kit(16, 8, 1.05, heavy=True)
+    bassline(T, pulse, CONC_A, 16, 0.30, hits=pulse16, base=37, cutoff=860.0)
+    roots(T, reese, CONC_A, 16, [(0, 2.2), (2.5, 1.4)], 0.24, base=25, cutoff=680.0)
+    stabs(T, power, CONC_A, 16, [(0, 0.6), (1.5, 0.5), (2, 0.6)], 0.18, base=37, mute=True)
+    pads(T, strings, CONC_A, 16, 0.22, base=49, trem=10.5)
+    motif(T, brass, CONC_MEL_A, "C#3", 16, gain=0.40, pan=-0.08, verb=0.32, bright=2000.0)
+    motif(T, fiddle, CONC_MEL_A, "C#4", 16, gain=0.26, pan=0.24, verb=0.38)
+    fill4(T, 23, 0.48)
+
+    # Bars 24-31: smoke & reload — dramatic drop to heartbeat, icy glass fifths, brooding solo cello.
+    T.add(boom(1), T.t(24), 0.52, 0, 0.6)
+    for n, p_ in (("C#5", -0.35), ("G#5", 0.35)):
+        T.add(fade(glass(hz(n), T.dur(32)), 0.5, 2.0), T.t(24), 0.05, p_, 0.6)
+    heartbeat(T, 24, 6, 0.32)
+    groove(T, 24, 6, [(rim, [k * 0.5 for k in range(8)], 0.035, 0.32, 0.22)])
+    pads(T, strings, CONC_A, 24, 0.18, base=49, a=1.0, r=1.4, cutoff=1800.0)
+    motif(T, cello, CONC_MEL_A, "C#3", 24, gain=0.36, pan=-0.12, verb=0.48)
+    for k in range(16):
+        T.add(ind_snare(k % 8), T.t(31, k * 0.25), 0.06 + 0.018 * k, 0, 0.25)
+    T.add(riser(T.dur(8)), T.t(30), 0.26, 0, 0.3)
+
+    # Bars 32-39: counterattack (CONC_B) — open power chords, soaring fiddle & brass theme B.
+    T.add(boom(2), T.t(32), 0.72, 0, 0.5)
+    combat_kit(32, 8, 1.08, heavy=True)
+    bassline(T, pulse, CONC_B, 32, 0.30, hits=pulse16, base=37, cutoff=920.0)
+    roots(T, reese, CONC_B, 32, [(0, 2.4), (2.5, 1.4)], 0.26, base=25, cutoff=760.0)
+    stabs(T, power, CONC_B, 32, [(0, 1.8), (2, 1.8)], 0.20, base=37)
+    pads(T, strings, CONC_B, 32, 0.24, base=49, trem=11.0)
+    motif(T, brass, CONC_MEL_B, "C#3", 32, gain=0.42, verb=0.32, bright=2300.0)
+    motif(T, fiddle, CONC_MEL_B, "C#4", 32, gain=0.28, pan=0.22, verb=0.38)
+    motif(T, analog_lead, CONC_MEL_B, "C#4", 32, gain=0.18, pan=-0.20, verb=0.35, bright=1600.0)
+    fill4(T, 39, 0.52)
+
+    # Bars 40-47: climax — full ensemble + choir + octave brass/fiddle/strings back on CONC_A.
+    T.add(boom(3), T.t(40), 0.75, 0, 0.5)
+    combat_kit(40, 8, 1.12, heavy=True)
+    bassline(T, pulse, CONC_A, 40, 0.32, hits=pulse16, base=37, cutoff=960.0)
+    roots(T, reese, CONC_A, 40, [(0, 2.4), (2.5, 1.4)], 0.26, base=25, cutoff=820.0)
+    stabs(T, power, CONC_A, 40, [(0, 1.8), (2, 1.8)], 0.22, base=37)
+    pads(T, choir, CONC_A, 40, 0.26, base=49)
+    pads(T, strings, CONC_A, 40, 0.24, base=49, trem=11.5)
+    arp(T, cimbalom, CONC_A, 40, 0.13, pan=-0.28, verb=0.35, base=49)
+    motif(T, brass, CONC_MEL_A, "C#3", 40, gain=0.44, verb=0.32, bright=2400.0)
+    motif(T, fiddle, CONC_MEL_A, "C#5", 40, gain=0.26, pan=0.22, verb=0.38)
+    motif(T, cello, CONC_MEL_A, "C#3", 40, gain=0.26, pan=-0.18, verb=0.35)
+
+    # Bars 48-55: aftermath coda — big impact, rain returns, dying cimbalom and distant shot.
+    T.add(boom(4), T.t(48), 0.78, 0, 0.65)
+    T.add(low_taiko(2), T.t(48), 0.65, 0, 0.65)
+    for n in ("C#3", "G#3", "C#4"):
+        T.add(fade(strings(hz(n), T.dur(28), a=0.8, r=3.5, cutoff=1800.0), 0, 5), T.t(48), 0.13, 0, 0.55)
+    for b in range(48, 53):
+        arp(T, cimbalom, ["C#m"], b, 0.14 - 0.025 * (b - 48), pan=-0.22, verb=0.5, base=49)
+    T.add(shot(0), T.t(52, 2), 0.34, 0.35, 0.85)
     return T
 
 
 # ---------------------------------------------------------------- 14. After Hours (M5 Quiet - Martial Law)
-# Slow 4/4 nocturnal jazz-noir in F# minor: brush snare, upright_bass, smoky vibra & solo cello.
+# Rain-soaked 4/4 Eastern-European neo-noir ballad in F# minor: epiano, stereo vibra, woody upright bass,
+# silky brush snare, smoky noir_horn & expressive solo cello.
 
-CURF_CH = ["F#m9", "Dmaj7", "Bm7", "C#7b9", "F#m9", "Emaj7", "Dmaj7", "C#7"]
-CURF_M = bars_of([(7, 2), (3, 1), (2, 1)], [(6, 2.5), (4, 1.5)], [(5, 1.5), (3, 1.5), (2, 1)], [(1, 3), (None, 1)],
-                 [(7, 1.5), (10, 1.5), (9, 1)], [(11, 2.5), (9, 1.5)], [(6, 2), (4, 1), (2, 1)], [(1, 3.5), (None, .5)])
+AH_A = ["F#m9", "Dmaj7", "Bm7", "C#7b9", "F#m9", "Emaj7", "Dmaj7", "C#7"]
+AH_B = ["Bm7", "E", "A", "F#m9", "Dmaj7", "Bm7", "G#dim", "C#7"]
+AH_MEL_A = bars_of(
+    [(7, 2.0), (3, 1.0), (2, 1.0)],
+    [(7, 1.5), (3, .5), (2, 1.0), (0, 1.0)],
+    [(5, 1.5), (3, 1.0), (2, .5), (0, 1.0)],
+    [(2, 1.5), (0, .5), (-1, 1.5), (None, .5)],
+    [(0, 1.0), (3, 1.0), (7, 1.5), (10, .5)],
+    [(10, 1.5), (9, 1.0), (7, .5), (5, 1.0)],
+    [(8, 1.5), (7, 1.0), (3, 1.0), (2, .5)],
+    [(2, 1.5), (5, .5), (2, 1.0), (-1, 1.0)],
+)
+AH_MEL_B = bars_of(
+    [(12, 1.5), (10, .5), (8, 1.5), (5, .5)],
+    [(10, 2.0), (7, 1.0), (5, 1.0)],
+    [(10, 1.5), (7, 1.5), (3, 1.0)],
+    [(2, 1.0), (3, 1.0), (7, 1.5), (None, .5)],
+    [(12, 1.5), (10, .5), (8, 1.0), (7, 1.0)],
+    [(8, 1.5), (5, 1.0), (3, 1.5)],
+    [(8, 1.5), (5, 1.5), (2, 1.0)],
+    [(7, 2.0), (5, .5), (2, .5), (-1, 1.0)],
+)
 
 
 def t14_after_hours():
-    T = Track(32, 68, seed=144, verb_s=3.4, damp=3500, tail=6.0, target_db=-16.0)
-    T.add(fade(rain(T.n, T.rng), 3, 6), 0, 0.12, verb=0.04)
-    T.add(fade(hum(T.n, T.rng), 2, 4), 0, 0.018, verb=0)
+    T = Track(44, 68, seed=144, verb_s=3.5, damp=3600, tail=7.0, target_db=-16.0)
+    T.add(fade(rain(T.n, T.rng), 3, 6), 0, 0.14, verb=0.04)
+    T.add(fade(hum(T.n, T.rng), 2, 4), 0, 0.016, verb=0)
 
-    def vibra_comp(bar, bars, gain):
-        for b in range(bar, bar + bars):
-            c = chord(CURF_CH[b % 8], 54)
-            for beat, g in ((0, 1.0), (2.5, 0.65)):
+    def noir_comp(prog, bar, gain):
+        for i, sym in enumerate(prog):
+            c = chord(sym, 54)
+            for beat, g in ((0, 1.0), (2.5, 0.62)):
                 for m in c[:4]:
-                    T.add(vibra(hz(m), T.dur(2.2)), T.t(b, beat), gain * g, -0.2 + 0.1 * (m % 3), 0.5, 0.008)
+                    T.add(epiano(hz(m), T.dur(2.2)), T.t(bar + i, beat), gain * g * 0.72, -0.22, 0.45, 0.008)
+                    T.add(vibra(hz(m), T.dur(2.4)), T.t(bar + i, beat + 0.03), gain * g * 0.48, 0.24, 0.55, 0.008)
 
-    vibra_comp(0, 24, 0.085)
-    roots(T, upright_bass, CURF_CH, 0, [(0, 1.9), (2, 0.9), (3, 0.9)], 0.24, base=30)
-    groove(T, 4, 20, [(brush, [1, 2.5, 3], 0.14, 0.25, 0.3),
-                      (sub_kick, [0, 2.75], 0.22, 0, 0.1),
-                      (shaker, [0.5, 1.5, 3.5], 0.04, 0.4, 0.15)])
+    def jazz_kit(bar, bars, gain=1.0):
+        groove(T, bar, bars, [
+            (brush, [1, (2.5, 0.65), 3], 0.16 * gain, 0.24, 0.32),
+            (sub_kick, [0, (2.75, 0.7)], 0.26 * gain, 0, 0.12),
+            (rim, [(1.5, 0.55), (3.5, 0.45)], 0.045 * gain, -0.28, 0.35),
+        ])
 
-    motif(T, cello, CURF_M, "F#3", 8, gain=0.34, pan=-0.1, verb=0.45)
-    pads(T, strings, CURF_CH, 16, 0.14, base=54, a=1.2, r=1.8)
-    roots(T, upright_bass, CURF_CH, 16, [(0, 1.9), (2, 0.9), (3, 0.9)], 0.26, base=30)
-    motif(T, cello, CURF_M, "F#3", 16, gain=0.36, pan=-0.1, verb=0.45)
-    motif(T, vibra, CURF_M, "F#5", 16, gain=0.14, pan=0.3, verb=0.55)
+    # Bars 0-7: midnight rain, smoky Rhodes/vibra chords, woody upright bass, brush entering bar 4.
+    noir_comp(AH_A, 0, 0.095)
+    roots(T, upright_bass, AH_A, 0, [(0, 1.9), (2, 1.0), (3, 0.9)], 0.28, base=30, fifth_on=(1,))
+    jazz_kit(4, 4, 0.85)
 
-    vibra_comp(24, 6, 0.07)
-    roots(T, upright_bass, CURF_CH[:6], 24, [(0, 3.6)], 0.22, base=30)
-    for m in chord("F#m9", 54):
-        T.add(vibra(hz(m), T.dur(6)), T.t(30), 0.06, 0.1, 0.65)
+    # Bars 8-15: smoky solo noir_horn over the rhythm section.
+    noir_comp(AH_A, 8, 0.095)
+    roots(T, upright_bass, AH_A, 8, [(0, 1.9), (2, 1.0), (3, 0.9)], 0.30, base=30, fifth_on=(1,))
+    jazz_kit(8, 8, 1.0)
+    motif(T, noir_horn, AH_MEL_A, "F#4", 8, gain=0.38, pan=0.14, verb=0.52)
+
+    # Bars 16-23: strings swell in; solo cello takes the melody low while piano replies with delicate rain fills.
+    noir_comp(AH_A, 16, 0.088)
+    roots(T, upright_bass, AH_A, 16, [(0, 1.9), (2, 1.0), (3, 0.9)], 0.30, base=30, fifth_on=(1,))
+    jazz_kit(16, 8, 1.0)
+    pads(T, strings, AH_A, 16, 0.17, base=54, a=1.3, r=1.8, cutoff=2400.0)
+    motif(T, cello, AH_MEL_A, "F#3", 16, gain=0.40, pan=-0.16, verb=0.48)
+    for b in range(16, 24):
+        c = chord(AH_A[b - 16], 66)
+        for k, beat in enumerate((2.5, 3.0, 3.5)):
+            T.add(piano(hz(c[k % len(c)]), T.dur(1.4), 0.45), T.t(b, beat), 0.09, 0.32, 0.58, 0.008)
+
+    # Bars 24-31: the Printworks — emotional bridge AH_B, noir_horn & cello duet over lush strings & piano.
+    noir_comp(AH_B, 24, 0.092)
+    roots(T, upright_bass, AH_B, 24, [(0, 1.9), (2, 1.0), (3, 0.9)], 0.32, base=30, fifth_on=(1,))
+    jazz_kit(24, 8, 1.05)
+    pads(T, strings, AH_B, 24, 0.22, base=54, a=1.2, r=1.8)
+    lh(T, AH_B, 24, 0.12, pattern=("r", "5", "R", "3", "R", "5", "R", "3"), step=0.5, base=42, vel=0.45)
+    motif(T, noir_horn, AH_MEL_B, "F#4", 24, gain=0.38, pan=0.18, verb=0.52)
+    motif(T, cello, AH_MEL_B, "F#3", 24, gain=0.30, pan=-0.20, verb=0.48)
+
+    # Bars 32-39: last watch — warmest full pass of AH_A with gentle timpani swells and octave melodies.
+    T.add(timpani(hz("F#2")), T.t(32), 0.22, 0, 0.6)
+    T.add(timpani(hz("C#2")), T.t(35), 0.20, 0, 0.6)
+    noir_comp(AH_A, 32, 0.092)
+    roots(T, upright_bass, AH_A, 32, [(0, 1.9), (2, 1.0), (3, 0.9)], 0.32, base=30, fifth_on=(1,))
+    jazz_kit(32, 8, 1.0)
+    pads(T, strings, AH_A, 32, 0.24, base=54, a=1.2, r=2.0)
+    motif(T, noir_horn, AH_MEL_A, "F#4", 32, gain=0.36, pan=0.16, verb=0.52)
+    motif(T, cello, AH_MEL_A, "F#3", 32, gain=0.34, pan=-0.16, verb=0.48)
+    motif(T, piano, AH_MEL_A, "F#5", 32, gain=0.16, pan=0.28, verb=0.60, vel=0.52)
+
+    # Bars 40-43: fade back into the rain.
+    noir_comp(AH_A[:2], 40, 0.075)
+    roots(T, upright_bass, AH_A[:2], 40, [(0, 3.8)], 0.22, base=30)
+    for k, m in enumerate(chord("F#m9", 54)):
+        T.add(piano(hz(m), T.dur(10), 0.42), T.t(42, k * 0.14), 0.11, -0.1 + 0.08 * k, 0.65, 0.008)
+        T.add(vibra(hz(m + 12), T.dur(9)), T.t(42, 0.5 + k * 0.16), 0.05, 0.2, 0.7)
+    for n in ("F#3", "C#4"):
+        T.add(fade(strings(hz(n), T.dur(14), a=1.0, r=3.5, cutoff=1600.0), 0, 5), T.t(41), 0.10, 0, 0.65)
     return T
 
 
 # ---------------------------------------------------------------- 15. Cold Iron (M6 Combat & Insertion)
-# Driving 6/8 (3+3 compound meter) in B minor: sub_kick + ind_snare + metal, analog_lead & fiddle.
+# Relentless 6/8 winter rail-yard assault in B minor -> C# minor: wind, rail clacks, power guitars,
+# pounding 6/8 drums, brass, fiddle, strings & choir.
 
-IRON_CH = ["Bm", "G", "Em", "F#", "Bm", "A", "G", "F#7"]
-IRON_A = bars_of([(0, 2), (3, 1), (7, 2), (5, 1)], [(3, 2), (2, 1), (0, 3)],
-                 [(7, 2), (8, 1), (10, 2), (7, 1)], [(6, 3), (7, 2), (None, 1)])
-IRON_B = bars_of([(12, 2), (10, 1), (8, 2), (7, 1)], [(5, 2), (7, 1), (3, 3)],
-                 [(2, 2), (3, 1), (5, 2), (7, 1)], [(6, 4), (None, 2)])
+IRON_A_CH = ["Bm", "G", "Em", "F#7", "Bm", "A", "G", "F#"]
+IRON_B_CH = ["G", "A", "Bm", "Bm", "Em", "Bm", "G", "F#7"]
+IRON_UP_CH = ["C#m", "A", "F#m", "G#7", "C#m", "B", "A", "G#"]
+IRON_MEL_A = bars_of(
+    [(0, 2), (3, 1), (7, 2), (5, 1)],
+    [(3, 2), (2, 1), (0, 2), (None, 1)],
+    [(5, 2), (7, 1), (8, 2), (5, 1)],
+    [(7, 3), (5, 1), (2, 2)],
+    [(12, 2), (10, 1), (7, 2), (3, 1)],
+    [(10, 2), (7, 1), (5, 2), (2, 1)],
+    [(3, 2), (5, 1), (8, 2), (7, 1)],
+    [(7, 3), (11, 2), (None, 1)],
+)
+IRON_MEL_B = bars_of(
+    [(12, 2), (10, 1), (8, 2), (7, 1)],
+    [(10, 2), (12, 1), (14, 2), (10, 1)],
+    [(15, 2), (14, 1), (12, 2), (7, 1)],
+    [(12, 4), (None, 2)],
+    [(12, 2), (10, 1), (8, 2), (5, 1)],
+    [(7, 2), (5, 1), (3, 2), (0, 1)],
+    [(3, 2), (7, 1), (8, 2), (7, 1)],
+    [(7, 3), (11, 2), (None, 1)],
+)
 
 
 def t15_cold_iron():
-    T = Track(48, 168, beats=6, seed=155, verb_s=2.9, damp=4200, tail=5.0)
-    T.add(fade(wind(T.n, T.rng, 320, 1300), 2, 5), 0, 0.13, verb=0.1)
-    for n, pan_ in (("B4", -0.35), ("F#5", 0.35)):
-        T.add(fade(glass(hz(n), T.dur(20)), 0, 3), 0, 0.055, pan_, 0.6)
+    T = Track(60, 162, beats=6, seed=155, verb_s=3.2, damp=4200, tail=6.0)
+    T.add(fade(wind(T.n, T.rng, 300, 1250), 2, 6), 0, 0.13, verb=0.1)
+    for n, p_ in (("B4", -0.38), ("F#5", 0.38)):
+        T.add(fade(glass(hz(n), T.dur(48)), 0, 4), 0, 0.055, p_, 0.6)
 
-    groove(T, 0, 8, [(sub_kick, [0, 3], 0.46, 0, 0.08),
-                     (shaker, [1, 2, 4, 5], 0.12, 0.35, 0.15),
-                     (metal, [0], 0.10, -0.4, 0.45)])
-    roots(T, reese, IRON_CH, 0, [(0, 2.6), (3, 2.6)], 0.24, base=35, cutoff=420.0)
+    def iron_kit(bar, bars, gain=1.0, heavy=False):
+        parts = [
+            (sub_kick, [0, 3], 0.52 * gain, 0, 0.08),
+            (low_taiko, [0, (2, 0.6), 3, (5, 0.55)], (0.48 if heavy else 0.36) * gain, 0, 0.38),
+            (ind_snare, [3], 0.38 * gain, 0, 0.26),
+            (clack, [0, 1.5, 3, 4.5], 0.14 * gain, 0.28, 0.30),
+            (hat, [(k, 1.0 if k in (0, 3) else 0.45) for k in range(6)], 0.055 * gain, 0.40, 0.08),
+        ]
+        if heavy:
+            parts.append((metal, [0, 4.5], 0.11 * gain, -0.38, 0.38))
+        groove(T, bar, bars, parts)
 
-    for bar in (8, 16):
-        groove(T, bar, 8, [(sub_kick, [0, 3], 0.52, 0, 0.08),
-                           (ind_snare, [3], 0.36, 0, 0.25),
-                           (shaker, [1, 2, 4, 5], 0.14, 0.35, 0.12),
-                           (metal, [0, 4.5], 0.10, -0.35, 0.4)])
-        roots(T, reese, IRON_CH, bar, [(0, 2.5), (3, 1.8), (5, 0.9)], 0.28, base=35, cutoff=680.0)
-        stabs(T, power, IRON_CH, bar, [(0, 1.5), (3, 1.5)], 0.16, base=35, mute=True)
-        pads(T, strings, IRON_CH, bar, 0.18, base=47)
-    motif(T, analog_lead, IRON_A, "B3", 8, gain=0.34, pan=0.1, verb=0.35)
-    motif(T, fiddle, IRON_B, "B4", 12, gain=0.28, pan=-0.15, verb=0.4)
-    motif(T, brass, IRON_A, "B3", 16, gain=0.38, verb=0.3)
-    motif(T, fiddle, IRON_B, "B4", 20, gain=0.30, pan=0.2, verb=0.4)
+    def iron_fill(bar, gain=0.48):
+        for k, (beat, f0) in enumerate(((3, 155.0), (4, 125.0), (5, 95.0))):
+            T.add(tom(k, f0), T.t(bar, beat), gain, (k - 1) * 0.4, 0.32)
 
-    pads(T, strings, IRON_CH, 24, 0.16, base=47, a=1.0)
-    motif(T, cello, IRON_A, "B2", 24, gain=0.36, verb=0.5)
-    T.add(riser(T.dur(8)), T.t(30), 0.24)
+    # Bars 0-7: frozen rail yard — wind, clacks, icy cimbalom 6/8 ostinato, low reese swell.
+    groove(T, 0, 8, [
+        (clack, [0, 0.5, 3, 3.5], 0.14, 0.3, 0.45),
+        (low_taiko, [0, 3], 0.34, 0, 0.45),
+        (metal, [0], 0.09, -0.42, 0.50),
+    ])
+    roots(T, reese, IRON_A_CH, 0, [(0, 2.7), (3, 2.7)], 0.24, base=35, cutoff=440.0)
+    arp(T, cimbalom, IRON_A_CH, 0, 0.12, step=1.0, pattern=("r", "5", "R", "3", "R", "5"), base=47, pan=-0.26, verb=0.45)
+    iron_fill(7, 0.50)
 
-    T.add(boom(16), T.t(32), 0.65, 0, 0.5)
-    for bar in (32, 40):
-        groove(T, bar, 8, [(sub_kick, [0, 2, 3], 0.54, 0, 0.08),
-                           (ind_snare, [3], 0.38, 0, 0.25),
-                           (shaker, [0, 1, 2, 3, 4, 5], 0.14, 0.35, 0.12),
-                           (metal, [0, 3], 0.11, -0.35, 0.35)])
-        roots(T, reese, IRON_CH, bar, [(0, 2.5), (3, 1.8), (5, 0.9)], 0.30, base=35, cutoff=820.0)
-        stabs(T, power, IRON_CH, bar, [(0, 2.2), (3, 2.2)], 0.18, base=35)
-        pads(T, choir, IRON_CH, bar, 0.22, base=47)
-        motif(T, brass, IRON_A, "B3", bar, gain=0.40, verb=0.3)
-        motif(T, analog_lead, IRON_B, "B4", bar + 4, gain=0.32, pan=0.15, verb=0.35)
-        motif(T, fiddle, IRON_B, "B4", bar + 4, gain=0.24, pan=-0.2, verb=0.4)
+    # Bars 8-15: contact — full 6/8 gallop, muted power guitars, cello & strings launch IRON_MEL_A.
+    T.add(boom(10), T.t(8), 0.65, 0, 0.5)
+    iron_kit(8, 8, 1.0)
+    roots(T, reese, IRON_A_CH, 8, [(0, 2.6), (3, 1.8), (5, 0.9)], 0.28, base=35, cutoff=680.0)
+    stabs(T, power, IRON_A_CH, 8, [(0, 1.6), (3, 1.6)], 0.17, base=35, mute=True)
+    pads(T, strings, IRON_A_CH, 8, 0.20, base=47)
+    motif(T, cello, IRON_MEL_A, "B2", 8, gain=0.38, pan=-0.16, verb=0.38)
+    motif(T, strings, IRON_MEL_A, "B4", 8, gain=0.28, pan=0.16, verb=0.42, a=0.06)
+
+    # Bars 16-23: full ambush — brass & fiddle double the melody, urgent string arps.
+    iron_kit(16, 8, 1.05, heavy=True)
+    roots(T, reese, IRON_A_CH, 16, [(0, 2.6), (3, 1.8), (5, 0.9)], 0.30, base=35, cutoff=780.0)
+    stabs(T, power, IRON_A_CH, 16, [(0, 2.4), (3, 2.4)], 0.19, base=35)
+    pads(T, strings, IRON_A_CH, 16, 0.22, base=47, trem=10.5)
+    motif(T, brass, IRON_MEL_A, "B3", 16, gain=0.42, verb=0.32, bright=2200.0)
+    motif(T, fiddle, IRON_MEL_A, "B4", 16, gain=0.28, pan=0.22, verb=0.38)
+    iron_fill(23, 0.52)
+
+    # Bars 24-31: whiteout lull — stripped down to rail clacks, distant horn, solo cello & cimbalom on IRON_B_CH.
+    T.add(boom(11), T.t(24), 0.55, 0, 0.6)
+    groove(T, 24, 6, [(clack, [0, 0.5, 3, 3.5], 0.16, 0.28, 0.5),
+                      (lambda v: timpani(hz("B1"), v), [0], 0.30, 0, 0.45)])
+    pads(T, strings, IRON_B_CH, 24, 0.20, base=47, a=1.2, r=1.6, cutoff=1800.0)
+    arp(T, cimbalom, IRON_B_CH, 24, 0.14, step=1.0, pattern=("r", "5", "R", "3", "R", "5"), base=47, pan=-0.28, verb=0.52)
+    motif(T, cello, IRON_MEL_B, "B2", 24, gain=0.38, pan=0.1, verb=0.48)
+    T.add(horn(3.2), T.t(28), 0.11, -0.45, 0.85)
+    T.add(riser(T.dur(12)), T.t(30), 0.26)
+    iron_fill(31, 0.55)
+
+    # Bars 32-39: breakthrough on IRON_B_CH — choir, brass, fiddle, open power chords.
+    T.add(boom(12), T.t(32), 0.72, 0, 0.5)
+    iron_kit(32, 8, 1.08, heavy=True)
+    roots(T, reese, IRON_B_CH, 32, [(0, 2.6), (3, 1.8), (5, 0.9)], 0.30, base=35, cutoff=840.0)
+    stabs(T, power, IRON_B_CH, 32, [(0, 2.5), (3, 2.5)], 0.20, base=35)
+    pads(T, choir, IRON_B_CH, 32, 0.25, base=47)
+    pads(T, strings, IRON_B_CH, 32, 0.22, base=47, trem=11.0)
+    motif(T, brass, IRON_MEL_B, "B3", 32, gain=0.42, verb=0.32, bright=2400.0)
+    motif(T, fiddle, IRON_MEL_B, "B4", 32, gain=0.28, pan=-0.22, verb=0.38)
+
+    # Bars 40-47: rail yard climax on IRON_A_CH.
+    iron_kit(40, 8, 1.10, heavy=True)
+    roots(T, reese, IRON_A_CH, 40, [(0, 2.6), (3, 1.8), (5, 0.9)], 0.31, base=35, cutoff=860.0)
+    stabs(T, power, IRON_A_CH, 40, [(0, 2.5), (3, 2.5)], 0.21, base=35)
+    pads(T, choir, IRON_A_CH, 40, 0.26, base=47)
+    pads(T, strings, IRON_A_CH, 40, 0.24, base=47, trem=11.5)
+    motif(T, brass, IRON_MEL_A, "B3", 40, gain=0.44, verb=0.32)
+    motif(T, fiddle, IRON_MEL_A, "B5", 40, gain=0.24, pan=0.22, verb=0.38)
+    motif(T, analog_lead, IRON_MEL_A, "B4", 40, gain=0.18, pan=-0.20, verb=0.35, bright=1650.0)
+    iron_fill(47, 0.56)
+
+    # Bars 48-55: final push — step up to C# minor!
+    T.add(boom(13), T.t(48), 0.78, 0, 0.5)
+    iron_kit(48, 8, 1.14, heavy=True)
+    roots(T, reese, IRON_UP_CH, 48, [(0, 2.6), (3, 1.8), (5, 0.9)], 0.32, base=37, cutoff=900.0)
+    stabs(T, power, IRON_UP_CH, 48, [(0, 2.5), (3, 2.5)], 0.22, base=37)
+    pads(T, choir, IRON_UP_CH, 48, 0.28, base=49)
+    pads(T, strings, IRON_UP_CH, 48, 0.24, base=49, trem=12.0)
+    motif(T, brass, IRON_MEL_A, "C#3", 48, gain=0.45, verb=0.32, bright=2500.0)
+    motif(T, fiddle, IRON_MEL_A, "C#5", 48, gain=0.26, pan=0.24, verb=0.38)
+    motif(T, strings, IRON_MEL_A, "C#4", 48, gain=0.24, pan=-0.18, verb=0.38, a=0.05)
+
+    # Bars 56-59: frozen coda — impact, horn in the blizzard, sustained C#m strings & glass.
+    T.add(boom(14), T.t(56), 0.80, 0, 0.65)
+    T.add(low_taiko(4), T.t(56), 0.68, 0, 0.65)
+    T.add(horn(4.0), T.t(56, 3), 0.12, 0.42, 0.90)
+    for n in ("C#3", "G#3", "C#4"):
+        T.add(fade(strings(hz(n), T.dur(22), a=0.6, r=3.5, cutoff=1700.0), 0, 5), T.t(56), 0.14, 0, 0.6)
     return T
 
 
 # ---------------------------------------------------------------- 16. Mending Wire (M7 Daytime Farm)
-# Gentle 3/4 rural acoustic folk in G major / E minor: pluck, upright_bass, accordion, ney, birdsong.
+# Sunlit 3/4 Carpathian pastoral folk waltz in G major / E minor: fingerpicked acoustic guitar,
+# woody upright bass, shepherd ney, accordion, fiddle, cello, piano & morning birdsong.
 
-WIRE_CH1 = ["G", "D", "Em", "C", "G", "D", "Am7", "D"]
-WIRE_CH2 = ["Em", "C", "G", "D", "Am7", "Em", "C", "D"]
-WIRE_A = bars_of([(4, 1.5), (7, .5), (9, 1)], [(7, 2), (5, 1)], [(4, 1.5), (2, .5), (0, 1)], [(2, 3)],
-                 [(4, 1.5), (7, .5), (11, 1)], [(9, 2), (7, 1)], [(5, 1.5), (4, .5), (2, 1)], [(2, 3)])
-WIRE_B = bars_of([(12, 1.5), (11, .5), (9, 1)], [(7, 2), (4, 1)], [(5, 1.5), (7, .5), (9, 1)], [(7, 3)],
-                 [(5, 1.5), (4, .5), (2, 1)], [(4, 2), (7, 1)], [(5, 1.5), (4, .5), (2, 1)], [(0, 3)])
+WIRE_A_CH = ["G", "D", "Em", "C", "G", "D", "Am7", "D"]
+WIRE_B_CH = ["Em", "C", "G", "D", "Am7", "Em", "C", "G"]
+WIRE_MEL_A = bars_of(
+    [(4, 1.5), (7, .5), (9, 1.0)],
+    [(11, 1.5), (9, .5), (7, 1.0)],
+    [(4, 1.5), (2, .5), (0, 1.0)],
+    [(2, 2.0), (0, 1.0)],
+    [(4, 1.5), (7, .5), (12, 1.0)],
+    [(11, 2.0), (7, 1.0)],
+    [(9, 1.5), (7, .5), (5, .5), (4, .5)],
+    [(2, 2.5), (None, .5)],
+)
+WIRE_MEL_B = bars_of(
+    [(12, 1.5), (11, .5), (9, 1.0)],
+    [(7, 2.0), (4, 1.0)],
+    [(4, 1.5), (7, .5), (9, 1.0)],
+    [(7, 2.5), (None, .5)],
+    [(5, 1.5), (4, .5), (2, 1.0)],
+    [(4, 2.0), (7, 1.0)],
+    [(5, 1.5), (4, .5), (2, 1.0)],
+    [(0, 2.5), (None, .5)],
+)
 
 
 def t16_mending_wire():
-    T = Track(40, 86, beats=3, seed=166, verb_s=2.6, damp=4500, tail=6.0, target_db=-16.0)
-    T.add(fade(wind(T.n, T.rng, 200, 750), 3, 5), 0, 0.08, verb=0.1)
-    for k in range(7):
-        T.add(chirp(k), T.t(k * 5 + 1, float(T.rng.uniform(0, 2.2))), 0.04, float(T.rng.uniform(-0.7, 0.7)), 0.5)
+    T = Track(52, 84, beats=3, seed=166, verb_s=2.8, damp=4400, tail=7.0, target_db=-16.0)
+    T.add(fade(wind(T.n, T.rng, 180, 680), 3, 6), 0, 0.07, verb=0.1)
+    for k in range(9):
+        T.add(chirp(k), T.t(k * 5 + 1, float(T.rng.uniform(0, 2.2))), 0.038, float(T.rng.uniform(-0.75, 0.75)), 0.5)
 
-    arp(T, pluck, WIRE_CH1, 0, 0.16, step=0.5, pattern=("r", "5", "R", "3", "R", "5"), base=43, length=1.2)
-    roots(T, upright_bass, WIRE_CH1, 0, [(0, 2.8)], 0.20, base=31)
+    # Bars 0-7: morning dew — fingerpicked acoustic guitar + woody upright bass + soft sunlit piano from bar 4.
+    acoustic_arp(T, WIRE_A_CH, 0, 0.22, pattern=("r", "5", "R", "3", "R", "5"), base=43, bright=0.48)
+    roots(T, upright_bass, WIRE_A_CH, 0, [(0, 2.7)], 0.24, base=31)
+    for b in range(4, 8):
+        c = chord(WIRE_A_CH[b], 67)
+        T.add(piano(hz(c[0]), T.dur(2.0), 0.45), T.t(b, 0), 0.11, 0.22, 0.52, 0.008)
+        T.add(piano(hz(c[1]), T.dur(1.2), 0.42), T.t(b, 2.0), 0.09, 0.26, 0.52, 0.008)
 
-    arp(T, pluck, WIRE_CH1, 8, 0.18, step=0.5, pattern=("r", "5", "R", "3", "R", "5"), base=43, length=1.2)
-    roots(T, upright_bass, WIRE_CH1, 8, [(0, 2.8)], 0.22, base=31)
-    groove(T, 8, 24, [(shaker, [1, 2], 0.06, 0.35, 0.15), (brush, [2], 0.08, -0.2, 0.25)])
-    motif(T, accordion, WIRE_A, "G4", 8, gain=0.25, pan=-0.12, verb=0.35)
+    # Bars 8-15: Bodi's yard — shepherd ney flute sings WIRE_MEL_A over acoustic guitar & contrabass.
+    acoustic_arp(T, WIRE_A_CH, 8, 0.21, pattern=("r", "5", "R", "3", "5", "R"), base=43, bright=0.52)
+    roots(T, upright_bass, WIRE_A_CH, 8, [(0, 2.6), (2.5, 0.4)], 0.25, base=31, fifth_on=(1,))
+    motif(T, ney, WIRE_MEL_A, "G4", 8, gain=0.34, pan=0.16, verb=0.48)
 
-    arp(T, pluck, WIRE_CH2, 16, 0.18, step=0.5, pattern=("r", "5", "R", "3", "R", "5"), base=43, length=1.2)
-    roots(T, upright_bass, WIRE_CH2, 16, [(0, 2.8)], 0.22, base=31)
-    pads(T, strings, WIRE_CH2, 16, 0.14, base=43, a=0.8, r=1.2)
-    motif(T, ney, WIRE_B, "G4", 16, gain=0.28, pan=0.15, verb=0.45)
+    # Bars 16-23: the pasture (WIRE_B_CH) — warm accordion + cello counter-voice + gentle brush waltz.
+    acoustic_arp(T, WIRE_B_CH, 16, 0.20, pattern=("r", "3", "5", "R", "5", "3"), base=43, bright=0.50)
+    roots(T, upright_bass, WIRE_B_CH, 16, [(0, 2.6), (2.5, 0.4)], 0.26, base=31, fifth_on=(1,))
+    groove(T, 16, 8, [(brush, [1, 2], 0.10, -0.22, 0.28)])
+    motif(T, accordion, WIRE_MEL_B, "G4", 16, gain=0.28, pan=-0.16, verb=0.38)
+    motif(T, cello, WIRE_MEL_B, "G3", 16, gain=0.24, pan=0.20, verb=0.44)
 
-    arp(T, pluck, WIRE_CH1, 24, 0.18, step=0.5, pattern=("r", "5", "R", "3", "R", "5"), base=43, length=1.2)
-    roots(T, upright_bass, WIRE_CH1, 24, [(0, 2.8)], 0.22, base=31)
-    pads(T, strings, WIRE_CH1, 24, 0.15, base=43, a=0.8, r=1.2)
-    motif(T, accordion, WIRE_A, "G4", 24, gain=0.24, pan=-0.15, verb=0.35)
-    motif(T, cello, WIRE_A, "G3", 24, gain=0.22, pan=0.15, verb=0.4)
+    # Bars 24-31: sun over the hills — warm full ensemble on WIRE_A_CH with fiddle, accordion, strings & piano.
+    acoustic_arp(T, WIRE_A_CH, 24, 0.19, pattern=("r", "5", "R", "3", "R", "5"), base=43, bright=0.55)
+    roots(T, upright_bass, WIRE_A_CH, 24, [(0, 2.6), (2.5, 0.4)], 0.28, base=31, fifth_on=(1,))
+    groove(T, 24, 16, [(brush, [1, 2], 0.11, -0.22, 0.28), (tamb, [2], 0.032, 0.36, 0.20)])
+    pads(T, strings, WIRE_A_CH, 24, 0.18, base=43, a=0.9, r=1.4, cutoff=2400.0)
+    lh(T, WIRE_A_CH, 24, 0.12, base=43, vel=0.50)
+    motif(T, fiddle, WIRE_MEL_A, "G4", 24, gain=0.28, pan=0.20, verb=0.42)
+    motif(T, accordion, WIRE_MEL_A, "G4", 24, gain=0.20, pan=-0.20, verb=0.38)
 
-    arp(T, pluck, WIRE_CH2, 32, 0.16, step=0.5, pattern=("r", "5", "R", "3", "R", "5"), base=43, length=1.3)
-    roots(T, upright_bass, WIRE_CH2, 32, [(0, 2.8)], 0.20, base=31)
-    motif(T, ney, WIRE_B, "G4", 32, gain=0.26, pan=0.1, verb=0.5)
+    # Bars 32-39: golden afternoon peak on WIRE_B_CH — ney + fiddle + cello + warm strings.
+    acoustic_arp(T, WIRE_B_CH, 32, 0.19, pattern=("r", "3", "5", "R", "5", "3"), base=43, bright=0.55)
+    roots(T, upright_bass, WIRE_B_CH, 32, [(0, 2.6), (2.5, 0.4)], 0.28, base=31, fifth_on=(1,))
+    pads(T, strings, WIRE_B_CH, 32, 0.20, base=43, a=0.9, r=1.5, cutoff=2600.0)
+    lh(T, WIRE_B_CH, 32, 0.13, base=43, vel=0.52)
+    motif(T, ney, WIRE_MEL_B, "G4", 32, gain=0.30, pan=0.14, verb=0.48)
+    motif(T, fiddle, WIRE_MEL_B, "G5", 32, gain=0.18, pan=-0.22, verb=0.45)
+    motif(T, cello, WIRE_MEL_B, "G3", 32, gain=0.26, pan=-0.12, verb=0.44)
+
+    # Bars 40-47: quiet evening return — stripped back to acoustic guitar, contrabass & intimate piano.
+    acoustic_arp(T, WIRE_A_CH, 40, 0.19, pattern=("r", "5", "R", "3", "R", "5"), base=43, bright=0.44)
+    roots(T, upright_bass, WIRE_A_CH, 40, [(0, 2.7)], 0.22, base=31)
+    keys(T, WIRE_MEL_A, "G5", 40, gain=0.28, vel=0.54, pan=0.12, verb=0.52)
+
+    # Bars 48-51: sunset coda — warm ringing Gadd9 on acoustic guitar, piano & solo cello.
+    for k, m in enumerate(chord("Gadd9", 43)):
+        T.add(acoustic(hz(m), T.dur(10), 0.45), T.t(48, k * 0.12), 0.16, -0.18 + 0.10 * k, 0.55, 0.006)
+        T.add(piano(hz(m + 12), T.dur(10), 0.42), T.t(48, 0.4 + k * 0.14), 0.10, 0.12, 0.62, 0.008)
+    T.add(fade(cello(hz("G3"), T.dur(10), a=0.5, r=2.5), 0, 3.5), T.t(48), 0.18, -0.1, 0.55)
+    T.add(chirp(11), T.t(50, 1.2), 0.036, 0.55, 0.6)
     return T
 
 
 # ---------------------------------------------------------------- 17. Cold Marble (M8 Duty - The Mansion)
-# Heavy 4/4 in G# minor: organ, choir("o"), braam, crisp clave floor echoes, cello & brass.
+# Monumental 4/4 gothic-orchestral assault in G# minor: pipe organ, dark choir, iron bell, braam,
+# timpani, slashing strings, cello & imperial brass.
 
-MARB_CH = ["G#m", "E", "C#m", "D#", "G#m", "F#", "E", "D#7"]
-MARB_A = bars_of([(0, 1.5), (3, .5), (7, 1.5), (6, .5)], [(8, 2), (7, 1.5), (None, .5)],
-                 [(5, 1.5), (3, .5), (2, 1.5), (3, .5)], [(6, 3), (None, 1)])
-MARB_B = bars_of([(12, 1.5), (10, .5), (8, 1.5), (7, .5)], [(9, 2), (7, 1.5), (None, .5)],
-                 [(8, 1), (7, 1), (5, 1), (3, 1)], [(6, 3.5), (None, .5)])
+MARB_A_CH = ["G#m", "E", "C#m", "D#7", "G#m", "F#", "E", "D#"]
+MARB_B_CH = ["C#m", "G#m", "E", "D#7", "E", "F#", "G#m", "D#7"]
+MARB_MEL_A = bars_of(
+    [(0, 1.5), (3, .5), (7, 1.5), (3, .5)],
+    [(8, 2.0), (7, 1.0), (3, 1.0)],
+    [(5, 1.5), (3, .5), (2, 1.0), (0, 1.0)],
+    [(2, 1.5), (-1, 1.5), (None, 1.0)],
+    [(12, 1.5), (10, .5), (8, 1.0), (7, 1.0)],
+    [(10, 2.0), (5, 1.0), (2, 1.0)],
+    [(8, 1.5), (7, .5), (3, 1.5), (2, .5)],
+    [(7, 2.5), (11, 1.0), (None, .5)],
+)
+MARB_MEL_B = bars_of(
+    [(12, 1.5), (8, .5), (12, 1.0), (15, 1.0)],
+    [(14, 1.0), (12, 1.5), (7, 1.5)],
+    [(8, 1.5), (12, .5), (15, 1.5), (12, .5)],
+    [(11, 2.0), (7, 1.5), (None, .5)],
+    [(8, 1.5), (10, .5), (12, 2.0)],
+    [(10, 1.5), (12, .5), (14, 2.0)],
+    [(15, 1.5), (14, .5), (12, 1.0), (7, 1.0)],
+    [(11, 2.5), (7, 1.0), (None, .5)],
+)
 
 
 def t17_cold_marble():
-    T = Track(40, 98, seed=177, verb_s=3.4, damp=4000, tail=6.0)
-    pads(T, organ, MARB_CH, 0, 0.20, base=44, verb=0.45)
-    groove(T, 0, 8, [(clave, [0, 1, 2, 3], 0.12, 0.35, 0.45)])
+    T = Track(52, 96, seed=177, verb_s=3.6, damp=4000, tail=7.0)
+    T.add(fade(wind(T.n, T.rng, 180, 620), 4, 6), 0, 0.06, verb=0.1)
+
+    # Bars 0-7: the gates & marble foyer — solemn pipe organ, bell, deep braam, low cello.
+    pads(T, organ, MARB_A_CH, 0, 0.24, base=44, verb=0.48)
     for b in (0, 4):
-        T.add(braam(hz(chord(MARB_CH[b], 32)[0]), T.dur(3.5)), T.t(b), 0.26, 0, 0.4)
-    motif(T, cello, MARB_A, "G#2", 4, gain=0.34, verb=0.45)
+        T.add(bell(hz("G#3"), b), T.t(b), 0.14, -0.32, 0.65)
+        T.add(braam(hz(chord(MARB_A_CH[b], 32)[0]), T.dur(3.5)), T.t(b), 0.26, 0, 0.45)
+    for b in range(8):
+        T.add(timpani(hz(chord(MARB_A_CH[b], 32)[0]), b % 4), T.t(b), 0.22 + 0.015 * b, 0, 0.45)
+    motif(T, cello, MARB_MEL_A[:len(MARB_MEL_A) // 2], "G#2", 4, gain=0.38, pan=-0.12, verb=0.48)
+    fill4(T, 7, 0.44)
 
-    for bar in (8, 16):
-        groove(T, bar, 8, [(sub_kick, [0, 2.5], 0.52, 0, 0.08),
-                           (ind_snare, [2], 0.34, 0, 0.3),
-                           (clave, [0.5, 1, 3, 3.5], 0.11, 0.35, 0.35),
-                           (shaker, [1, 3], 0.08, -0.35, 0.15)])
-        roots(T, upright_bass, MARB_CH, bar, [(0, 2.0), (2.5, 1.4)], 0.28, base=32)
-        pads(T, organ, MARB_CH, bar, 0.18, base=44, verb=0.4)
-        pads(T, choir, MARB_CH, bar, 0.18, vowel="o", base=44)
-    motif(T, cello, MARB_A, "G#2", 8, gain=0.34, pan=-0.1, verb=0.4)
-    motif(T, brass, MARB_B, "G#3", 12, gain=0.40, verb=0.35, bright=2000.0)
-    motif(T, strings, MARB_A, "G#4", 16, gain=0.30, verb=0.4, a=0.08)
-    motif(T, brass, MARB_B, "G#3", 20, gain=0.42, verb=0.35, bright=2200.0)
+    def marble_kit(bar, bars, gain=1.0, heavy=False):
+        parts = [
+            (kick, [0, 1.5, 2.5], 0.48 * gain, 0, 0.08),
+            (low_taiko, [0, 2, (3.5, 0.6)], (0.48 if heavy else 0.36) * gain, 0, 0.40),
+            (snare, [1, 3] if heavy else [2], 0.32 * gain, 0, 0.30),
+            (hat, [(k * 0.5, 1.0 if k % 2 == 0 else 0.45) for k in range(8)], 0.048 * gain, 0.38, 0.10),
+        ]
+        if heavy:
+            parts.append((high_taiko, [1, 3], 0.24 * gain, -0.32, 0.38))
+        groove(T, bar, bars, parts)
 
-    for b in (24, 28, 32):
-        T.add(braam(hz(chord(MARB_CH[b % 8], 32)[0]), T.dur(3.5)), T.t(b), 0.28, 0, 0.45)
-    for bar in (24, 32):
-        groove(T, bar, 8, [(sub_kick, [0, 1.5, 2.5], 0.54, 0, 0.08),
-                           (ind_snare, [2], 0.38, 0, 0.3),
-                           (tom, [3, 3.5], 0.26, -0.25, 0.35),
-                           (clave, [0.5, 1, 3, 3.5], 0.11, 0.35, 0.35)])
-        roots(T, reese, MARB_CH, bar, [(0, 2.4), (2.5, 1.4)], 0.26, base=32, cutoff=620.0)
-        pads(T, organ, MARB_CH, bar, 0.20, base=44, verb=0.4)
-        pads(T, choir, MARB_CH, bar, 0.24, vowel="o", base=44)
-        motif(T, brass, MARB_A, "G#3", bar, gain=0.42, verb=0.35)
-        motif(T, brass, MARB_B, "G#3", bar + 4, gain=0.44, verb=0.35)
-        motif(T, cello, MARB_B, "G#2", bar + 4, gain=0.30, pan=-0.15, verb=0.4)
+    # Bars 8-15: breach of the foyer — deliberate heavy march, organ + dark choir, cello & brass.
+    T.add(boom(15), T.t(8), 0.65, 0, 0.55)
+    marble_kit(8, 8, 1.0)
+    roots(T, reese, MARB_A_CH, 8, [(0, 2.2), (2.5, 1.4)], 0.24, base=32, cutoff=560.0)
+    bassline(T, pulse, MARB_A_CH, 8, 0.22, hits=[(k * 0.5, 0.38) for k in range(8)], base=32, cutoff=520.0)
+    pads(T, organ, MARB_A_CH, 8, 0.20, base=44, verb=0.42)
+    pads(T, choir, MARB_A_CH, 8, 0.20, vowel="o", base=44)
+    motif(T, cello, MARB_MEL_A, "G#2", 8, gain=0.36, pan=-0.16, verb=0.42)
+    motif(T, brass, MARB_MEL_A, "G#3", 8, gain=0.38, pan=0.10, verb=0.36, bright=1950.0)
+
+    # Bars 16-23: grand staircase — soaring strings octave + brass + choir.
+    marble_kit(16, 8, 1.06, heavy=True)
+    roots(T, reese, MARB_A_CH, 16, [(0, 2.2), (2.5, 1.4)], 0.26, base=32, cutoff=660.0)
+    bassline(T, pulse, MARB_A_CH, 16, 0.24, hits=[(k * 0.5, 0.38) for k in range(8)], base=32, cutoff=620.0)
+    pads(T, organ, MARB_A_CH, 16, 0.20, base=44, verb=0.42)
+    pads(T, choir, MARB_A_CH, 16, 0.24, vowel="o", base=44)
+    pads(T, strings, MARB_A_CH, 16, 0.20, base=44, trem=10.0)
+    motif(T, strings, MARB_MEL_A, "G#4", 16, gain=0.34, pan=0.18, verb=0.44, a=0.06)
+    motif(T, brass, MARB_MEL_A, "G#3", 16, gain=0.42, pan=-0.10, verb=0.35, bright=2200.0)
+    fill4(T, 23, 0.48)
+
+    # Bars 24-31: the portrait gallery — eerie architectural calm, cold piano arps, glass, solo cello.
+    T.add(boom(16), T.t(24), 0.55, 0, 0.65)
+    for n, p_ in (("G#4", -0.35), ("D#5", 0.35)):
+        T.add(fade(glass(hz(n), T.dur(32)), 0.5, 2.0), T.t(24), 0.05, p_, 0.65)
+    groove(T, 24, 6, [(rim, [0, 2], 0.055, 0.35, 0.45)])
+    pads(T, organ, MARB_A_CH, 24, 0.16, base=44, verb=0.52)
+    lh(T, MARB_A_CH, 24, 0.14, pattern=("r", "5", "R", "3", "R", "5", "R", "3"), step=0.5, base=44, vel=0.52)
+    motif(T, cello, MARB_MEL_A, "G#2", 24, gain=0.38, pan=-0.12, verb=0.50)
+    for k in range(16):
+        T.add(timpani(hz("D#2"), k % 4), T.t(31, k * 0.25), 0.09 + 0.025 * k, 0, 0.45)
+    T.add(riser(T.dur(8)), T.t(30), 0.26)
+
+    # Bars 32-39: ballroom gunfight (MARB_B_CH) — full gothic-orchestral fury!
+    T.add(boom(17), T.t(32), 0.74, 0, 0.55)
+    for b in (32, 36):
+        T.add(braam(hz(chord(MARB_B_CH[b - 32], 32)[0]), T.dur(3.5)), T.t(b), 0.28, 0, 0.45)
+    marble_kit(32, 8, 1.10, heavy=True)
+    roots(T, reese, MARB_B_CH, 32, [(0, 2.4), (2.5, 1.4)], 0.28, base=32, cutoff=740.0)
+    pads(T, organ, MARB_B_CH, 32, 0.22, base=44, verb=0.42)
+    pads(T, choir, MARB_B_CH, 32, 0.28, vowel="a", base=44)
+    pads(T, strings, MARB_B_CH, 32, 0.24, base=44, trem=11.0)
+    motif(T, brass, MARB_MEL_B, "G#3", 32, gain=0.44, verb=0.35, bright=2400.0)
+    motif(T, strings, MARB_MEL_B, "G#4", 32, gain=0.32, pan=0.20, verb=0.42, a=0.05)
+    motif(T, cello, MARB_MEL_B, "G#2", 32, gain=0.30, pan=-0.18, verb=0.42)
+    fill4(T, 39, 0.54)
+
+    # Bars 40-47: the study — final imperial reckoning on MARB_A_CH with bell tolling.
+    T.add(boom(18), T.t(40), 0.76, 0, 0.55)
+    for b in (40, 44):
+        T.add(bell(hz("G#3"), b), T.t(b), 0.16, -0.32, 0.65)
+        T.add(braam(hz(chord(MARB_A_CH[b - 40], 32)[0]), T.dur(3.5)), T.t(b), 0.26, 0, 0.45)
+    marble_kit(40, 8, 1.12, heavy=True)
+    roots(T, reese, MARB_A_CH, 40, [(0, 2.4), (2.5, 1.4)], 0.28, base=32, cutoff=780.0)
+    pads(T, organ, MARB_A_CH, 40, 0.24, base=44, verb=0.42)
+    pads(T, choir, MARB_A_CH, 40, 0.28, vowel="o", base=44)
+    pads(T, strings, MARB_A_CH, 40, 0.24, base=44, trem=11.5)
+    motif(T, brass, MARB_MEL_A, "G#3", 40, gain=0.45, verb=0.35, bright=2500.0)
+    motif(T, strings, MARB_MEL_A, "G#4", 40, gain=0.34, pan=0.20, verb=0.42, a=0.05)
+
+    # Bars 48-51: cold silence — monumental final chord & iron bell ringing across the marble hall.
+    T.add(boom(19), T.t(48), 0.80, 0, 0.70)
+    T.add(bell(hz("G#3"), 9), T.t(48), 0.18, -0.25, 0.75)
+    for n in ("G#2", "D#3", "G#3", "B3"):
+        T.add(fade(organ(hz(n), T.dur(14)), 0, 5), T.t(48), 0.11, 0, 0.55)
+        T.add(fade(strings(hz(n), T.dur(16), a=0.6, r=3.5, cutoff=1800.0), 0, 5.5), T.t(48), 0.10, 0, 0.60)
     return T
 
 
 # ---------------------------------------------------------------- 18. To the Crossing (M8 Revenge - Tractor Chase)
-# 142 BPM Motorik diesel pursuit in F minor -> G minor: steady sub_kick, off-beat bass bounce, analog_lead & fiddle.
+# High-octane 140 BPM diesel highway pursuit in F minor -> G minor: pounding drums, stereo power guitars,
+# galloping reese/pulse, fierce fiddle, accordion, brass, gunship rotor & border crossing barrier smash.
 
-XING_F = ["Fm", "Db", "Bb", "C", "Fm", "Eb", "Db", "C7"]
-XING_G = ["Gm", "Eb", "C", "D", "Gm", "F", "Eb", "D7"]
-XING_A = bars_of([(0, 1), (3, .5), (5, .5), (7, 1.5), (5, .5)], [(8, 1), (7, 1), (5, 2)],
-                 [(3, 1), (5, .5), (7, .5), (8, 1), (10, 1)], [(7, 3), (None, 1)])
-XING_B = bars_of([(12, 1), (10, .5), (8, .5), (7, 1.5), (8, .5)], [(10, 1), (8, 1), (7, 2)],
-                 [(5, 1), (7, .5), (8, .5), (7, 1), (5, 1)], [(3, 2), (0, 2)])
+XING_F = ["Fm", "Db", "Bbm", "C7", "Fm", "Eb", "Db", "C7"]
+XING_F_B = ["Db", "Eb", "Fm", "Fm", "Bbm", "Fm", "Db", "C7"]
+XING_G = ["Gm", "Eb", "Cm", "D7", "Gm", "F", "Eb", "D7"]
+XING_MEL_A = bars_of(
+    [(0, 1.0), (3, .5), (5, .5), (7, 1.5), (3, .5)],
+    [(8, 1.5), (7, .5), (3, 2.0)],
+    [(5, 1.0), (7, .5), (8, .5), (12, 1.5), (8, .5)],
+    [(7, 2.0), (11, 1.0), (None, 1.0)],
+    [(12, 1.0), (10, .5), (8, .5), (7, 1.5), (8, .5)],
+    [(10, 1.5), (7, .5), (5, 2.0)],
+    [(8, 1.0), (7, .5), (5, .5), (3, 1.5), (5, .5)],
+    [(7, 2.5), (11, 1.0), (None, .5)],
+)
+XING_MEL_B = bars_of(
+    [(8, 2.0), (12, 1.0), (8, 1.0)],
+    [(10, 2.0), (14, 1.0), (10, 1.0)],
+    [(12, 1.5), (15, .5), (12, 1.0), (7, 1.0)],
+    [(12, 3.0), (None, 1.0)],
+    [(12, 1.5), (10, .5), (8, 1.0), (5, 1.0)],
+    [(7, 1.5), (5, .5), (3, 1.0), (0, 1.0)],
+    [(3, 1.5), (5, .5), (8, 2.0)],
+    [(7, 2.0), (11, 1.5), (None, .5)],
+)
 
 
 def t18_to_the_crossing():
-    T = Track(48, 142, seed=188, verb_s=2.6, damp=4400, tail=5.0)
-    T.add(fade(wind(int(T.t(10) * SR), T.rng, 280, 1000), 2, 4), 0, 0.10, verb=0.1)
+    T = Track(60, 140, seed=188, verb_s=2.8, damp=4400, tail=6.0)
+    T.add(fade(wind(T.n, T.rng, 260, 1050), 2, 5), 0, 0.09, verb=0.1)
 
-    def motorik(bar, prog, root, gain=1.0):
+    def chase_kit(bar, bars, gain=1.0, heavy=False):
+        parts = [
+            (kick, [0, 1, 2, 3], 0.50 * gain, 0, 0.08),
+            (snare, [1, 3], 0.34 * gain, 0, 0.25),
+            (low_taiko, [0, (1.5, 0.65), 2, (3.5, 0.6)], (0.44 if heavy else 0.32) * gain, 0, 0.35),
+            (hat, [(k * 0.5, 1.0 if k % 2 == 0 else 0.5) for k in range(8)], 0.052 * gain, 0.38, 0.08),
+            (tamb, [0.5, 1.5, 2.5, 3.5], 0.045 * gain, -0.38, 0.14),
+        ]
+        if heavy:
+            parts.append((metal, [1.5, 3.5], 0.09 * gain, -0.40, 0.35))
+        groove(T, bar, bars, parts)
+
+    def pursuit_band(bar, prog, root, gain=1.0, heavy=False, choir_on=False, acc_on=False):
         b_base = 29 if root == "F" else 31
-        groove(T, bar, 8, [(sub_kick, [0, 1, 2, 3], 0.50 * gain, 0, 0.08),
-                           (ind_snare, [1, 3], 0.34 * gain, 0, 0.25),
-                           (shaker, [k * 0.5 for k in range(8)], 0.12 * gain, 0.3, 0.12),
-                           (clave, [0.75, 2.25], 0.09 * gain, -0.35, 0.2)])
-        roots(T, reese, prog, bar, [(0.5, 0.45), (1.5, 0.45), (2.5, 0.45), (3.5, 0.45)], 0.26 * gain, base=b_base, cutoff=680.0)
-        stabs(T, power, prog, bar, [(0.5, 0.35), (2.5, 0.35)], 0.14 * gain, base=b_base + 12)
-        motif(T, analog_lead, XING_A, root + "4", bar, gain=0.34 * gain, pan=0.1, verb=0.3)
-        motif(T, fiddle, XING_B, root + "4", bar + 4, gain=0.28 * gain, pan=-0.18, verb=0.35)
+        chase_kit(bar, 8, gain, heavy=heavy)
+        bassline(T, pulse, prog, bar, 0.28 * gain, hits=[(k * 0.5, 0.40) for k in range(8)], base=b_base, cutoff=760.0)
+        roots(T, reese, prog, bar, [(0.5, 0.45), (1.5, 0.45), (2.5, 0.45), (3.5, 0.45)],
+              0.24 * gain, base=b_base, cutoff=680.0)
+        stabs(T, power, prog, bar, [(0, 0.8), (1.5, 0.5), (2.5, 1.0)], 0.18 * gain, base=b_base + 12, mute=not heavy)
+        pads(T, strings, prog, bar, 0.20 * gain, base=b_base + 12, trem=11.0 if heavy else 0.0)
+        if choir_on:
+            pads(T, choir, prog, bar, 0.24 * gain, base=b_base + 12)
+        motif(T, fiddle, XING_MEL_A, root + "4", bar, gain=0.28 * gain, pan=0.22, verb=0.35)
+        if acc_on:
+            motif(T, accordion, XING_MEL_A, root + "4", bar, gain=0.22 * gain, pan=-0.22, verb=0.32)
 
-    groove(T, 0, 4, [(shaker, [k * 0.5 for k in range(8)], 0.10, 0.3, 0.15),
-                     (sub_kick, [0, 2], 0.42, 0, 0.1)])
-    roots(T, upright_bass, XING_F[:4], 0, [(0.5, 0.45), (1.5, 0.45), (2.5, 0.45), (3.5, 0.45)], 0.24, base=29)
+    # Bars 0-3: diesel ignition — accelerating pulse, building kick & toms.
+    bassline(T, pulse, XING_F[:4], 0, 0.26, hits=[(k * 0.5, 0.40) for k in range(8)], base=29, cutoff=500.0)
+    groove(T, 0, 4, [(kick, [0, 2], 0.42, 0, 0.10), (hat, [k * 0.5 for k in range(8)], 0.04, 0.35, 0.08)])
+    fill4(T, 3, 0.48)
 
-    motorik(4, XING_F, "F")
-    motorik(12, XING_F, "F", 1.04)
+    # Bars 4-11: out of the farm — full pursuit groove, fiddle + stereo analog lead.
+    T.add(boom(20), T.t(4), 0.64, 0, 0.5)
+    pursuit_band(4, XING_F, "F", 1.0)
+    motif(T, analog_lead, XING_MEL_A, "F4", 4, gain=0.22, pan=-0.18, verb=0.32, bright=1550.0)
 
-    T.add(fade(rotor(int(T.t(14) * SR), T.rng, 6.2), 2, 2), T.t(20), 0.13, 0.15, 0.12)
-    motorik(20, XING_F, "F", 1.08)
-    pads(T, choir, XING_F, 20, 0.20, base=41)
-    T.add(riser(T.dur(4)), T.t(26), 0.24)
+    # Bars 12-19: Guard trucks close in — brass joins below, open power guitars.
+    pursuit_band(12, XING_F, "F", 1.04, heavy=True)
+    motif(T, brass, XING_MEL_A, "F3", 12, gain=0.40, verb=0.30, bright=2200.0)
+    fill4(T, 19, 0.52)
 
-    T.add(boom(22), T.t(28), 0.68, 0, 0.5)
-    motorik(28, XING_G, "G", 1.10)
-    motorik(36, XING_G, "G", 1.14)
-    motif(T, brass, XING_A, "G3", 36, gain=0.36, verb=0.3)
-    T.add(horn(3.0), T.t(44), 0.12, -0.35, 0.85)
-    for b in range(44, 48):
-        g = 0.20 * (1.0 - (b - 44) / 4.5)
-        T.add(clack(b % 8), T.t(b), g, 0.3, 0.5)
-        T.add(clack((b + 3) % 8), T.t(b, 0.5), g * 0.85, 0.3, 0.5)
+    # Bars 20-27: gunship overhead (XING_F_B) — dramatic half-time heavy stomp + rotor + soaring brass/choir!
+    T.add(boom(21), T.t(20), 0.68, 0, 0.55)
+    T.add(fade(rotor(int(T.t(12) * SR), T.rng, 6.2), 1.5, 2.0), T.t(20), 0.15, 0.18, 0.12)
+    groove(T, 20, 8, [
+        (low_taiko, [0, 1.5, 2, 3.5], 0.52, 0, 0.40),
+        (kick, [0, 2], 0.48, 0, 0.10),
+        (snare, [2], 0.36, 0, 0.32),
+        (hat, [k * 0.5 for k in range(8)], 0.045, 0.38, 0.08),
+    ])
+    roots(T, reese, XING_F_B, 20, [(0, 3.6)], 0.28, base=29, cutoff=680.0)
+    stabs(T, power, XING_F_B, 20, [(0, 3.4)], 0.18, base=41)
+    pads(T, choir, XING_F_B, 20, 0.26, base=41)
+    pads(T, strings, XING_F_B, 20, 0.24, base=41, trem=11.0)
+    motif(T, brass, XING_MEL_B, "F3", 20, gain=0.44, verb=0.35, bright=2400.0)
+    motif(T, strings, XING_MEL_B, "F4", 20, gain=0.30, pan=0.20, verb=0.40, a=0.05)
+    T.add(riser(T.dur(8)), T.t(26), 0.26)
+    fill4(T, 27, 0.56)
+
+    # Bars 28-35: full throttle — step UP to G minor!
+    T.add(boom(22), T.t(28), 0.76, 0, 0.55)
+    pursuit_band(28, XING_G, "G", 1.08, heavy=True, acc_on=True)
+    motif(T, brass, XING_MEL_A, "G3", 28, gain=0.42, verb=0.30, bright=2400.0)
+
+    # Bars 36-43: the roadblock — choir + high fiddle + brass + accordion roaring!
+    pursuit_band(36, XING_G, "G", 1.12, heavy=True, choir_on=True, acc_on=True)
+    motif(T, brass, XING_MEL_A, "G3", 36, gain=0.44, verb=0.30, bright=2500.0)
+    motif(T, fiddle, XING_MEL_A, "G5", 36, gain=0.22, pan=0.26, verb=0.38)
+    fill4(T, 43, 0.56)
+
+    # Bars 44-51: final sprint to the crossing — horn blaring ahead, maximum momentum!
+    T.add(boom(23), T.t(44), 0.76, 0, 0.55)
+    pursuit_band(44, XING_G, "G", 1.15, heavy=True, choir_on=True, acc_on=True)
+    motif(T, brass, XING_MEL_A, "G3", 44, gain=0.46, verb=0.30, bright=2600.0)
+    motif(T, analog_lead, XING_MEL_A, "G4", 44, gain=0.20, pan=-0.18, verb=0.35, bright=1700.0)
+    T.add(horn(3.2), T.t(48), 0.13, -0.35, 0.85)
+    T.add(riser(T.dur(8)), T.t(50), 0.28)
+
+    # Bars 52-59: smashing through the border barrier — boom, metal crash, slowing rail clacks & fading fiddle echo.
+    T.add(boom(24), T.t(52), 0.85, 0, 0.65)
+    T.add(metal(3), T.t(52), 0.42, 0.22, 0.60)
+    T.add(horn(4.0), T.t(53), 0.12, 0.40, 0.90)
+    for b in range(52, 59):
+        g = 0.20 * max(0.15, 1.0 - (b - 52) / 7.5)
+        T.add(clack(b % 8), T.t(b), g, 0.30, 0.50)
+        T.add(clack((b + 3) % 8), T.t(b, 0.5), g * 0.85, 0.30, 0.50)
+    for n in ("G2", "D3", "G3"):
+        T.add(fade(strings(hz(n), T.dur(28), a=0.8, r=3.5, cutoff=1700.0), 0, 5), T.t(52), 0.13, 0, 0.6)
+    motif(T, fiddle, XING_MEL_A[:8], "G4", 54, scale=1.5, gain=0.24, pan=-0.15, verb=0.65)
     return T
 
 
 # ---------------------------------------------------------------- 19. Paper Trail (Debrief / Boxcar / Aftermath)
-# Sparse 4/4 in D minor/Dorian: solo cello, vibra, piano, brush pulse — calm under dossiers & radio aftermath.
+# Extreme Dostoevsky / Tolstoy Russian-Romantic winter elegy in 3/4 D minor:
+# tolling grand piano octaves, Neapolitan Eb->A7 grief, weeping solo cello & concert violin counterpoint,
+# distant Orthodox cathedral bells, liturgical basso_choir ("u"/"o"), feverish conscience crisis & devastated coda.
 
-TRAIL_CH = ["Dm9", "G7", "Bbmaj7", "A7", "Gm7", "Dm9", "Em7", "A7b9"]
-TRAIL_A = bars_of([(7, 2), (5, 1), (4, 1)], [(2, 2.5), (0, 1.5)], [(3, 1.5), (5, 1.5), (7, 1)], [(4, 3), (None, 1)])
-TRAIL_B = bars_of([(10, 2), (9, 1), (7, 1)], [(5, 2.5), (4, 1.5)], [(2, 1.5), (4, 1.5), (5, 1)], [(4, 3.5), (None, .5)])
+DOST_A_CH = ["Dm", "Gm", "Dm", "A7", "Bb", "Gm", "Eb", "A7"]
+DOST_B_CH = ["Bb", "C", "F", "Dm", "Gm", "Dm", "Eb", "A7"]
+DOST_CRISIS_CH = ["Gm", "Dm", "Eb", "A7", "Bb", "Edim", "Eb", "A7"]
+
+DOST_MEL_A = bars_of(
+    [(7, 1.5), (8, .5), (7, .5), (5, .5)],
+    [(5, 1.5), (3, .5), (5, .5), (8, .5)],
+    [(7, 1.5), (5, .5), (3, 1.0)],
+    [(2, 1.5), (-1, 1.0), (None, .5)],
+    [(8, 1.5), (10, .5), (12, 1.0)],
+    [(10, .5), (8, 1.5), (5, 1.0)],
+    [(8, 1.5), (5, .5), (1, 1.0)],
+    [(2, 1.5), (-1, 1.5)],
+)
+DOST_MEL_B = bars_of(
+    [(12, 1.5), (10, .5), (8, 1.0)],
+    [(10, 1.5), (12, .5), (14, 1.0)],
+    [(15, 1.5), (14, .5), (12, 1.0)],
+    [(12, 2.0), (7, 1.0)],
+    [(8, 1.5), (7, .5), (5, 1.0)],
+    [(7, 1.5), (5, .5), (3, 1.0)],
+    [(5, 1.5), (8, .5), (1, 1.0)],
+    [(2, 1.5), (-1, 1.0), (None, .5)],
+)
+DOST_CELLO_B = bars_of(
+    [(3, 2.0), (8, 1.0)],
+    [(5, 2.0), (2, 1.0)],
+    [(3, 2.0), (7, 1.0)],
+    [(7, 1.5), (5, .5), (3, 1.0)],
+    [(5, 2.0), (8, 1.0)],
+    [(3, 2.0), (0, 1.0)],
+    [(1, 2.0), (5, 1.0)],
+    [(2, 1.5), (-1, 1.0), (None, .5)],
+)
+DOST_MEL_CRISIS = bars_of(
+    [(12, 1.5), (15, .5), (17, 1.0)],
+    [(19, 1.5), (17, .5), (15, 1.0)],
+    [(20, 1.5), (17, .5), (13, 1.0)],
+    [(14, 1.5), (11, 1.0), (None, .5)],
+    [(15, 1.5), (14, .5), (12, 1.0)],
+    [(14, 1.5), (17, .5), (8, 1.0)],
+    [(13, 1.5), (8, .5), (5, 1.0)],
+    [(7, 1.5), (11, 1.5)],
+)
 
 
 def t19_paper_trail():
-    T = Track(28, 70, seed=199, verb_s=3.4, damp=3400, tail=6.0, target_db=-16.0)
-    T.add(fade(hum(T.n, T.rng), 2, 4), 0, 0.018, verb=0)
-    T.add(fade(rain(T.n, T.rng), 3, 5), 0, 0.075, verb=0.04)
+    T = Track(56, 66, beats=3, seed=199, verb_s=4.4, damp=3100, tail=9.0, target_db=-15.5)
+    T.add(fade(wind(T.n, T.rng, 160, 560), 4, 8), 0, 0.065, verb=0.14)
 
-    for b in range(24):
-        c = chord(TRAIL_CH[b % 8], 50)
-        for beat, idx in ((0, 0), (1, 2), (2.5, 1)):
-            T.add(vibra(hz(c[idx % len(c)]), T.dur(2.2)), T.t(b, beat), 0.10, -0.2 + 0.15 * beat, 0.55, 0.008)
-    roots(T, upright_bass, TRAIL_CH, 0, [(0, 3.8)], 0.20, base=38)
-    roots(T, upright_bass, TRAIL_CH, 8, [(0, 3.8)], 0.22, base=38)
-    roots(T, upright_bass, TRAIL_CH, 16, [(0, 3.8)], 0.22, base=38)
+    def russian_piano(prog, bar, gain=1.0, vel=0.58, heavy=False):
+        """3/4 Slavonic concert grand: deep tolling bass octaves on beat 1, dark rolling chords on 2 & 3."""
+        for i, sym in enumerate(prog):
+            c_low = chord(sym, 38)
+            r = c_low[0]
+            # Deep tolling bass octaves (Rachmaninoff weight)
+            T.add(piano(hz(r - 12), T.dur(2.9), min(0.95, vel + 0.14)), T.t(bar + i, 0), 0.17 * gain, -0.22, 0.55, 0.008)
+            T.add(piano(hz(r), T.dur(2.9), vel), T.t(bar + i, 0.015), 0.18 * gain, -0.16, 0.55, 0.008)
+            # Rolling inner-voice triad on beats 2 & 3 (or fierce hammering chords when heavy)
+            voicing = chord(sym, 50)[:3]
+            if heavy:
+                for beat, bg in ((0, 0.9), (1, 1.0), (2, 0.85)):
+                    for k, m in enumerate(voicing):
+                        T.add(piano(hz(m), T.dur(1.05), min(0.95, vel + 0.18)),
+                              T.t(bar + i, beat + 0.012 * k), 0.085 * gain * bg, -0.10 + 0.08 * k, 0.48, 0.007)
+            else:
+                for beat, bg in ((1, 0.92), (2, 0.72)):
+                    for k, m in enumerate(voicing):
+                        T.add(piano(hz(m), T.dur(1.6), vel * 0.85),
+                              T.t(bar + i, beat + 0.025 * k), 0.075 * gain * bg, -0.10 + 0.09 * k, 0.54, 0.009)
+                # Subtle mournful broken 8th pickup on beat 2.5
+                T.add(piano(hz(voicing[-1]), T.dur(1.1), vel * 0.75),
+                      T.t(bar + i, 2.5), 0.060 * gain, 0.12, 0.58, 0.009)
 
-    groove(T, 8, 16, [(brush, [2], 0.10, 0.2, 0.35), (shaker, [1, 3], 0.04, -0.3, 0.2)])
-    pads(T, strings, TRAIL_CH, 8, 0.13, base=50, a=1.4, r=1.8)
-    motif(T, cello, TRAIL_A, "D3", 8, gain=0.32, pan=-0.1, verb=0.5)
-    motif(T, piano, TRAIL_B, "D5", 12, gain=0.22, pan=0.2, verb=0.55, vel=0.55)
+    # Act I: Snow Over Petersburg (Bars 0-15)
+    # Distant Orthodox cathedral bells, lone Russian grand piano, weeping solo cello entering bar 8.
+    T.add(bell(hz("D3"), 0), T.t(0), 0.15, -0.35, 0.80)
+    T.add(bell(hz("A2"), 1), T.t(4), 0.12, 0.35, 0.80)
+    russian_piano(DOST_A_CH, 0, gain=0.92, vel=0.52)
+    keys(T, DOST_MEL_A[:len(DOST_MEL_A) // 2], "D5", 0, gain=0.22, vel=0.46, pan=0.14, verb=0.62)
+    motif(T, cello, DOST_MEL_A[len(DOST_MEL_A) // 2:], "D3", 4, gain=0.30, pan=-0.16, verb=0.58)
 
-    pads(T, strings, TRAIL_CH, 16, 0.16, base=50, a=1.4, r=1.8)
-    motif(T, cello, TRAIL_B, "D3", 16, gain=0.34, pan=-0.1, verb=0.5)
-    motif(T, vibra, TRAIL_A, "D5", 20, gain=0.16, pan=0.25, verb=0.6)
+    russian_piano(DOST_A_CH, 8, gain=1.0, vel=0.58)
+    pads(T, strings, DOST_A_CH, 8, 0.14, base=38, a=1.5, r=2.0, cutoff=1700.0)
+    motif(T, cello, DOST_MEL_A, "D3", 8, gain=0.42, pan=-0.16, verb=0.55)
 
-    for m in chord("Dm9", 50)[:4]:
-        T.add(piano(hz(m), T.dur(7), 0.45), T.t(24), 0.11, 0.05, 0.6)
-    for n in ("D3", "A3"):
-        T.add(fade(strings(hz(n), T.dur(12), a=1.2, r=3.5), 0, 4.5), T.t(22), 0.10, 0, 0.6)
+    # Act II: The Sky of Austerlitz & The Confession (Bars 16-31)
+    # Noble Tolstoy string sweep (DOST_B_CH): concert violin sings high, solo cello answers in chamber counterpoint.
+    russian_piano(DOST_B_CH, 16, gain=1.04, vel=0.64)
+    pads(T, strings, DOST_B_CH, 16, 0.22, base=50, a=1.3, r=2.0, cutoff=2400.0)
+    roots(T, upright_bass, DOST_B_CH, 16, [(0, 2.8)], 0.20, base=26)
+    motif(T, violin, DOST_MEL_B, "D4", 16, gain=0.38, pan=0.20, verb=0.56)
+    motif(T, cello, DOST_CELLO_B, "D3", 16, gain=0.32, pan=-0.22, verb=0.54)
+
+    # Bars 24-31: Russian Orthodox basso_choir ("u") drifts out of the snow; violin & cello weep in octaves.
+    T.add(bell(hz("D3"), 2), T.t(24), 0.13, -0.35, 0.78)
+    russian_piano(DOST_A_CH, 24, gain=1.06, vel=0.68)
+    pads(T, strings, DOST_A_CH, 24, 0.24, base=50, a=1.2, r=2.0)
+    pads(T, basso_choir, DOST_A_CH, 24, 0.24, vowel="u", base=38)
+    roots(T, bass_long, DOST_A_CH, 24, [(0, 2.9)], 0.18, base=38)
+    motif(T, violin, DOST_MEL_A, "D4", 24, gain=0.36, pan=0.20, verb=0.55)
+    motif(T, cello, DOST_MEL_A, "D3", 24, gain=0.36, pan=-0.20, verb=0.54)
+    for k in range(6):
+        T.add(timpani(hz("A1"), k % 4), T.t(31, k * 0.5), 0.08 + 0.032 * k, 0, 0.55)
+
+    # Act III: Fever & Conscience — The Dostoevskian Crisis (Bars 32-47)
+    # Hammering piano octaves, shivering string tremolos, soaring violin+cello octaves, liturgical choir & timpani.
+    T.add(boom(19), T.t(32), 0.56, 0, 0.65)
+    T.add(bell(hz("G3"), 3), T.t(32), 0.16, -0.30, 0.75)
+    T.add(bell(hz("Eb3"), 4), T.t(34), 0.16, 0.30, 0.75)
+    T.add(bell(hz("A2"), 5), T.t(39), 0.16, -0.30, 0.75)
+    russian_piano(DOST_CRISIS_CH, 32, gain=1.15, vel=0.78, heavy=True)
+    pads(T, strings, DOST_CRISIS_CH, 32, 0.28, base=50, trem=10.8)
+    pads(T, basso_choir, DOST_CRISIS_CH, 32, 0.28, vowel="o", base=38)
+    roots(T, bass_long, DOST_CRISIS_CH, 32, [(0, 2.9)], 0.24, base=38)
+    for b in range(32, 40):
+        T.add(timpani(hz(chord(DOST_CRISIS_CH[b - 32], 38)[0]), b % 4), T.t(b), 0.30, 0, 0.55)
+    motif(T, violin, DOST_MEL_CRISIS, "D4", 32, gain=0.40, pan=0.18, verb=0.52)
+    motif(T, cello, DOST_MEL_CRISIS, "D3", 32, gain=0.36, pan=-0.18, verb=0.50)
+    motif(T, brass, DOST_MEL_CRISIS, "D2", 32, gain=0.28, verb=0.48, bright=1150.0)
+    T.add(riser(T.dur(6)), T.t(38), 0.20, 0, 0.45)
+
+    # Bars 40-47: Grand tragic catharsis on DOST_A_CH — full Russian orchestra, cathedral choir, bells & grand piano.
+    T.add(boom(20), T.t(40), 0.68, 0, 0.70)
+    for b in (40, 44, 46):
+        T.add(bell(hz("D3" if b == 40 else ("Bb2" if b == 44 else "Eb3")), b), T.t(b), 0.18, -0.28 if b != 44 else 0.28, 0.78)
+    russian_piano(DOST_A_CH, 40, gain=1.18, vel=0.82, heavy=True)
+    pads(T, strings, DOST_A_CH, 40, 0.30, base=50, trem=10.5)
+    pads(T, basso_choir, DOST_A_CH, 40, 0.30, vowel="o", base=38)
+    pads(T, choir, DOST_A_CH, 40, 0.20, vowel="u", base=50)
+    roots(T, bass_long, DOST_A_CH, 40, [(0, 2.9)], 0.26, base=38)
+    for b in range(40, 48):
+        T.add(timpani(hz(chord(DOST_A_CH[b - 40], 38)[0]), b % 4), T.t(b), 0.34, 0, 0.55)
+        if b in (43, 47):
+            T.add(timpani(hz("A1"), 3), T.t(b, 2), 0.28, 0, 0.55)
+    motif(T, violin, DOST_MEL_A, "D5", 40, gain=0.36, pan=0.22, verb=0.54)
+    motif(T, violin, DOST_MEL_A, "D4", 40, gain=0.26, pan=-0.12, verb=0.52)
+    motif(T, cello, DOST_MEL_A, "D3", 40, gain=0.38, pan=-0.22, verb=0.50)
+    motif(T, brass, DOST_MEL_A, "D3", 40, gain=0.30, verb=0.45, bright=1350.0)
+
+    # Act IV: Ashes & Forgiveness (Bars 48-55)
+    # Devastated collapse into winter silence: lone piano, dying cello sigh, faint monastery hum, bare D-A fifth & bell.
+    T.add(timpani(hz("D2"), 5), T.t(48), 0.36, 0, 0.75)
+    T.add(bell(hz("D3"), 8), T.t(48), 0.16, -0.32, 0.85)
+    russian_piano(DOST_A_CH[:4], 48, gain=0.76, vel=0.44)
+    keys(T, DOST_MEL_A[:len(DOST_MEL_A) // 2], "D5", 48, gain=0.24, vel=0.44, pan=0.14, verb=0.68)
+    motif(T, cello, DOST_MEL_A[:len(DOST_MEL_A) // 2], "D3", 48, gain=0.26, pan=-0.16, verb=0.66)
+    T.add(fade(basso_choir(hz("D2"), T.dur(14), vowel="u", a=1.4, r=3.0), 0, 5.5), T.t(50), 0.16, 0, 0.70)
+
+    # Bars 52-55: final monastery bell and an unresolved, freezing open fifth (D-A) vanishing into snow.
+    T.add(bell(hz("D3"), 9), T.t(52), 0.17, -0.30, 0.88)
+    for k, m in enumerate((38, 45, 50, 57, 62)):
+        T.add(piano(hz(m), T.dur(14), 0.38), T.t(52, k * 0.16), 0.12, -0.14 + 0.08 * k, 0.72, 0.01)
+    for n in ("D2", "A2", "D3", "A3"):
+        T.add(fade(strings(hz(n), T.dur(16), a=1.5, r=4.5, cutoff=1500.0), 0, 6.5), T.t(52), 0.11, 0, 0.72)
     return T
 
 
 # ---------------------------------------------------------------- 20. Dust on the Road (M7 Prep - After the Warning)
-# Urgent 7/4 (4+3) in G minor: clave/shaker ticking, upright_bass & pluck pedal, cello/ney/analog_lead.
-# Bridges 16_mending_wire (3/4 G major) into 09_fallow_ground (7/8 G harmonic minor) without blowing heavy drums early.
+# Gathering storm in 7/4 (4+3) G minor: bridges 16_mending_wire (3/4 G major) into 09_fallow_ground (7/8 G harm. minor).
+# Taut acoustic guitar & cimbalom 7/4 ostinato, low taiko + darbuka heartbeat, cello, ney, accordion, fiddle & bell.
 
-PREP_CH = ["Gm", "Eb", "Cm", "D7", "Gm", "Bb", "Cm", "D"]
-PREP_A = bars_of([(0, 2), (3, 1), (2, 1), (7, 2), (6, 1)], [(3, 2), (2, 1.5), (0, 1.5), (None, 2)],
-                 [(5, 2), (3, 1), (2, 1), (3, 2), (0, 1)], [(-1, 2.5), (0, 2.5), (None, 2)])
-PREP_B = bars_of([(7, 1.5), (8, 1.5), (7, 1), (10, 2), (8, 1)], [(7, 2), (5, 1.5), (3, 1.5), (None, 2)],
-                 [(3, 2), (5, 1), (7, 1), (8, 2), (7, 1)], [(6, 3), (7, 2), (None, 2)])
+PREP_A_CH = ["Gm", "Eb", "Cm", "D7", "Gm", "F", "Eb", "D"]
+PREP_B_CH = ["Eb", "Cm", "Gm", "D7", "Cm", "Gm", "Eb", "D7"]
+PREP_MEL_A = bars_of(
+    [(0, 2), (3, 1), (2, 1), (7, 2), (3, 1)],
+    [(8, 2), (7, 1), (3, 2), (None, 2)],
+    [(5, 2), (3, 1), (2, 1), (3, 2), (0, 1)],
+    [(2, 2.5), (-1, 2.5), (None, 2)],
+    [(0, 2), (3, 1), (7, 1), (10, 2), (7, 1)],
+    [(10, 2), (7, 1), (5, 2), (2, 2)],
+    [(3, 2), (5, 1), (7, 1), (8, 2), (7, 1)],
+    [(7, 3), (11, 2), (None, 2)],
+)
+PREP_MEL_B = bars_of(
+    [(8, 2), (10, 1), (12, 1), (10, 2), (8, 1)],
+    [(12, 2), (10, 1), (8, 2), (5, 2)],
+    [(7, 2), (5, 1), (3, 1), (7, 2), (None, 1)],
+    [(7, 2.5), (5, 1.5), (2, 2), (None, 1)],
+    [(8, 2), (7, 1), (5, 1), (3, 2), (5, 1)],
+    [(7, 2), (3, 1), (2, 1), (0, 2), (None, 1)],
+    [(3, 2), (7, 1), (8, 1), (7, 2), (3, 1)],
+    [(2, 2.5), (-1, 2.5), (None, 2)],
+)
 
 
 def t20_dust_on_the_road():
-    T = Track(24, 116, beats=7, seed=207, verb_s=2.8, damp=4200, tail=5.5, target_db=-15.0)
-    T.add(fade(wind(T.n, T.rng, 240, 950), 2, 5), 0, 0.11, verb=0.1)
-    for n, pan_ in (("G4", -0.35), ("D5", 0.35)):
-        T.add(fade(glass(hz(n), T.dur(56)), 1, 4), 0, 0.04, pan_, 0.6)
+    T = Track(36, 114, beats=7, seed=207, verb_s=3.0, damp=4200, tail=6.5, target_db=-15.0)
+    T.add(fade(wind(T.n, T.rng, 220, 920), 2, 6), 0, 0.11, verb=0.1)
+    for n, p_ in (("G4", -0.35), ("D5", 0.35)):
+        T.add(fade(glass(hz(n), T.dur(56)), 1, 4), 0, 0.04, p_, 0.6)
 
-    bass_hits = [(0, 1.8), (2, 1.6), (4, 1.3), (5.5, 1.2)]
-    groove(T, 0, 8, [(clave, [0, 2, 4, 5.5], 0.13, 0.3, 0.25),
-                     (shaker, [0.5, 1.5, 2.5, 3.5, 4.5, 6], 0.09, -0.3, 0.12),
-                     (sub_kick, [0, 4], 0.36, 0, 0.08)])
-    roots(T, upright_bass, PREP_CH, 0, bass_hits, 0.28, base=31)
-    for b in range(8):
-        c = chord(PREP_CH[b], 43)
-        for beat in (0, 1.5, 3, 4, 5.5):
-            T.add(pluck(hz(c[int(beat) % len(c)]), T.dur(0.9), 0.45, 0.0), T.t(b, beat), 0.14, -0.2, 0.35, 0.004)
-    motif(T, cello, PREP_A, "G3", 4, gain=0.30, pan=-0.1, verb=0.45)
+    def guitar7(prog, bar, gain=0.19, bright=0.48):
+        """Taut 4+3 (7/4) acoustic guitar picking pattern."""
+        pat = ((0, 0), (1.0, 2), (1.5, 1), (2.5, 2), (3.0, 1), (4.0, 0), (5.0, 2), (5.5, 1), (6.5, 2))
+        for i, sym in enumerate(prog):
+            c = chord(sym, 43)
+            for beat, idx in pat:
+                g = gain * (1.0 if beat in (0, 4.0) else 0.78)
+                T.add(acoustic(hz(c[idx % len(c)]), T.dur(1.1), bright),
+                      T.t(bar + i, beat), g, -0.22, 0.38, 0.005)
 
-    for bar in (8, 16):
-        groove(T, bar, 8, [(clave, [0, 2, 4, 5.5], 0.14, 0.3, 0.25),
-                           (shaker, [0.5, 1.5, 2.5, 3.5, 4.5, 6], 0.11, -0.3, 0.12),
-                           (brush, [2, 5.5], 0.14, 0.2, 0.25),
-                           (sub_kick, [0, 4], 0.42, 0, 0.08)])
-        roots(T, upright_bass, PREP_CH, bar, bass_hits, 0.30, base=31)
-        for b in range(8):
-            c = chord(PREP_CH[b], 43)
-            for beat in (0, 1.5, 3, 4, 5.5):
-                T.add(pluck(hz(c[int(beat) % len(c)]), T.dur(0.9), 0.55, 0.0), T.t(bar + b, beat), 0.15, -0.2, 0.35, 0.004)
-        pads(T, strings, PREP_CH, bar, 0.16, base=43, a=0.6, r=1.0)
-    motif(T, cello, PREP_A, "G3", 8, gain=0.32, pan=-0.1, verb=0.4)
-    motif(T, ney, PREP_B, "G4", 12, gain=0.26, pan=0.15, verb=0.45)
-    motif(T, analog_lead, PREP_A, "G4", 16, gain=0.24, pan=0.12, verb=0.4, bright=1400.0)
-    motif(T, cello, PREP_B, "G3", 20, gain=0.34, pan=-0.1, verb=0.4)
+    bass7 = [(0, 1.8), (2, 1.7), (4, 1.4), (5.5, 1.3)]
 
-    T.add(bell(hz("G4"), 2), T.t(20), 0.10, 0.3, 0.7)
-    T.add(bell(hz("G4"), 3), T.t(23), 0.12, 0.3, 0.7)
+    # Bars 0-7: dust on the valley road — distant barn bell, acoustic 7/4 ostinato, contrabass, brooding cello.
+    for b in (0, 4):
+        T.add(bell(hz("G4"), b), T.t(b), 0.13, 0.32, 0.65)
+    guitar7(PREP_A_CH, 0, 0.19, 0.44)
+    roots(T, upright_bass, PREP_A_CH, 0, bass7, 0.28, base=31)
+    groove(T, 0, 8, [
+        (sub_kick, [0, 4], 0.34, 0, 0.10),
+        (rim, [2, 5.5], 0.055, 0.32, 0.30),
+        (brush, [1, 3, 5], 0.085, -0.26, 0.25),
+    ])
+    motif(T, cello, PREP_MEL_A[:len(PREP_MEL_A) // 2], "G3", 4, gain=0.34, pan=-0.12, verb=0.48)
+
+    # Bars 8-15: barricading the yard — low_taiko & cimbalom enter; cello & haunted ney state PREP_MEL_A.
+    guitar7(PREP_A_CH, 8, 0.19, 0.50)
+    roots(T, upright_bass, PREP_A_CH, 8, bass7, 0.30, base=31)
+    arp(T, cimbalom, PREP_A_CH, 8, 0.10, step=1.0, pattern=("r", "5", "R", "3", "R", "5", "3"),
+        base=43, pan=0.28, verb=0.42)
+    groove(T, 8, 8, [
+        (low_taiko, [0, 4, (5.5, 0.65)], 0.38, 0, 0.42),
+        (sub_kick, [0, 4], 0.42, 0, 0.08),
+        (doum, [0, 2, 4], 0.24, -0.15, 0.22),
+        (tek, [1, 3, 5.5], 0.14, 0.25, 0.20),
+        (brush, [2, 5.5], 0.12, 0.20, 0.28),
+    ])
+    pads(T, strings, PREP_A_CH, 8, 0.16, base=43, a=0.8, r=1.2, cutoff=2000.0)
+    motif(T, cello, PREP_MEL_A, "G3", 8, gain=0.34, pan=-0.14, verb=0.44)
+    motif(T, ney, PREP_MEL_A, "G4", 8, gain=0.26, pan=0.18, verb=0.48)
+
+    # Bars 16-23: headlights in the valley (PREP_B_CH) — accordion & fiddle foreshadowing 09_fallow_ground!
+    guitar7(PREP_B_CH, 16, 0.18, 0.54)
+    roots(T, upright_bass, PREP_B_CH, 16, bass7, 0.30, base=31)
+    roots(T, reese, PREP_B_CH, 16, [(0, 3.6), (4, 2.6)], 0.16, base=31, cutoff=460.0)
+    arp(T, cimbalom, PREP_B_CH, 16, 0.11, step=1.0, pattern=("r", "5", "R", "3", "R", "5", "3"),
+        base=43, pan=0.28, verb=0.42)
+    groove(T, 16, 8, [
+        (low_taiko, [0, (2, 0.65), 4, (5.5, 0.7)], 0.44, 0, 0.40),
+        (sub_kick, [0, 2, 4], 0.44, 0, 0.08),
+        (doum, [0, 2, 4], 0.28, -0.15, 0.20),
+        (tek, [1, 3, 5, 6], 0.16, 0.25, 0.20),
+        (hat, [k * 0.5 for k in range(14)], 0.036, 0.38, 0.08),
+    ])
+    pads(T, strings, PREP_B_CH, 16, 0.22, base=43, trem=9.5)
+    motif(T, accordion, PREP_MEL_B, "G4", 16, gain=0.26, pan=-0.16, verb=0.38)
+    motif(T, fiddle, PREP_MEL_B, "G4", 16, gain=0.24, pan=0.20, verb=0.42)
+
+    # Bars 24-31: lock & load — peak pre-raid tension with dark brass, strings, timpani & riser!
+    T.add(boom(25), T.t(24), 0.60, 0, 0.55)
+    guitar7(PREP_A_CH, 24, 0.18, 0.58)
+    roots(T, upright_bass, PREP_A_CH, 24, bass7, 0.30, base=31)
+    roots(T, reese, PREP_A_CH, 24, [(0, 3.6), (4, 2.6)], 0.22, base=31, cutoff=600.0)
+    arp(T, cimbalom, PREP_A_CH, 24, 0.12, step=1.0, pattern=("r", "5", "R", "3", "R", "5", "3"),
+        base=43, pan=0.28, verb=0.40)
+    groove(T, 24, 8, [
+        (low_taiko, [0, (2, 0.7), 4, 5.5], 0.50, 0, 0.38),
+        (sub_kick, [0, 2, 4, 5.5], 0.48, 0, 0.08),
+        (snare, [2, 5.5], 0.24, 0, 0.28),
+        (doum, [0, 2, 4], 0.30, -0.15, 0.20),
+        (tek, [1, 3, 5, 6], 0.18, 0.25, 0.18),
+        (hat, [k * 0.5 for k in range(14)], 0.044, 0.38, 0.08),
+    ])
+    pads(T, strings, PREP_A_CH, 24, 0.24, base=43, trem=11.0)
+    motif(T, brass, PREP_MEL_A, "G3", 24, gain=0.36, verb=0.35, bright=1650.0)
+    motif(T, fiddle, PREP_MEL_A, "G4", 24, gain=0.26, pan=0.22, verb=0.40)
+    motif(T, cello, PREP_MEL_A, "G3", 24, gain=0.28, pan=-0.16, verb=0.40)
+    for k in range(14):
+        T.add(timpani(hz("D2"), k % 4), T.t(31, k * 0.5), 0.10 + 0.028 * k, 0, 0.45)
+    T.add(riser(T.dur(10)), T.t(30, 4), 0.26)
+
+    # Bars 32-35: calm before the raid — boom, lone barn bell (leading into 09_fallow_ground!), low G1 rumble.
+    T.add(boom(26), T.t(32), 0.72, 0, 0.65)
+    T.add(bell(hz("G4"), 4), T.t(32), 0.18, 0.30, 0.75)
+    T.add(bell(hz("G4"), 5), T.t(34), 0.14, 0.30, 0.75)
+    T.add(fade(reese(hz("G1"), T.dur(26), 280.0), 0.5, 4.0), T.t(32), 0.20, 0, 0.20)
+    for k, m in enumerate(chord("Gm", 43)):
+        T.add(acoustic(hz(m), T.dur(14), 0.42), T.t(32, k * 0.12), 0.15, -0.20 + 0.10 * k, 0.58)
+    for n in ("G3", "D4"):
+        T.add(fade(strings(hz(n), T.dur(24), a=0.8, r=4.0, cutoff=1500.0), 0, 5.5), T.t(32), 0.12, 0, 0.65)
     return T
 
 

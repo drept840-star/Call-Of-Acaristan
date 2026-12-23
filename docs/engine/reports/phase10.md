@@ -119,3 +119,24 @@ and tripped the mission-0 gate only because it had not been re-run:
   `ui/arena_view.py`, `engine3d/gl.py`.
 
 Mission 0 itself is untouched and the playthrough proof still passes.
+
+## 2026-11-27 addendum
+
+The pin was re-frozen to `5c7f9cba...` (104 files) for the addition of the
+pure `engine.audio` kernel:
+
+- `src/engine/audio/` (`__init__.py`, `backend.py`, `mixer.py`, `bank.py`,
+  `spatial.py`, `music.py`, `synth.py`): bus hierarchy with `dt`-driven
+  ducking envelopes, GIL-free `SDL2_mixer.dll` pause/resume, `SoundBank`
+  with cooldowns/voice caps/pitch variants, 2D/3D spatialization + wall
+  occlusion, `MusicPlayer`/`StemGroup`, and deterministic NumPy synth/DSP
+  helpers (`NullBackend` for headless tests).
+- Legacy parity preserved via A-014 (`src/audio/mixlock.py` shim +
+  `core/config.py` `"audio"` service registration). Mission 0 itself is
+  untouched and the playthrough proof still passes.
+
+### 60 fps performance addendum (`fcf0e71a...`)
+
+- `src/engine/lighting/lightmap.py`: `LightMap` keeps a reusable per-size
+  copy buffer (`_copies`) in `LightMap.apply` instead of calling
+  `target.copy()` every frame. Parity-neutral and zero public API change.

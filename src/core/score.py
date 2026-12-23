@@ -21,7 +21,7 @@ OST = "assets/music/ost/"
 # "WALK" is the prologue state; the rest are STATE.active_mission keys.
 CALM = {
     "WALK": OST + "01_call_of_acaristan.mp3",
-    "MISSION0": OST + "14_after_hours.mp3",
+    "MISSION0": OST + "21_depot_114.mp3",
     "MISSION1": OST + "02_black_notebook.mp3",
     "MISSION2": OST + "03_quiet_on_route_12.mp3",
     "MISSION3": OST + "04_the_vostral.mp3",
@@ -32,7 +32,7 @@ CALM = {
 TENSE_DEFAULT = OST + "06_not_tonight.mp3"
 TENSE = {
     "WALK": OST + "13_wet_concrete.mp3",
-    "MISSION0": OST + "13_wet_concrete.mp3",
+    "MISSION0": OST + "21_depot_114.mp3",
     "MISSION1": OST + "13_wet_concrete.mp3",
     "MISSION2": OST + "13_wet_concrete.mp3",
     "MISSION3": OST + "13_wet_concrete.mp3",
@@ -52,7 +52,8 @@ FADE_IN_MS = {CALM_VOL: 3000, TENSE_VOL: 900}
 
 # Sounds that mean a fight is on; AudioManager stamps the last one played.
 COMBAT_SFX = frozenset({
-    "gunshot", "gunshot_distant", "shotgun_blast", "sniper_crack", "bullet_snap",
+    "gunshot", "gunshot_rifle", "gunshot_suppressed", "gunshot_distant",
+    "shotgun_blast", "sniper_crack", "bullet_snap",
     "bullet_impact", "bullet_impact_enemy", "melee_hit", "explosion",
     "molotov_explode", "breach", "alarm", "mission3_alarm_loop",
     "m6_rifle_crack", "m6_report_far", "m6_headshot", "m6_whiz",

@@ -73,6 +73,11 @@ def rain(r, t: int, seed: int = 0, intensity: float = 1.0, fx=None) -> None:
     q = _quality()
     if q <= 0:
         return
+    try:
+        from game import perf_governor as _pg
+        intensity = float(intensity) * _pg.rain_density()
+    except Exception:
+        pass
     n_near = int(70 * intensity) if q >= 2 else int(35 * intensity)
     n_far = int(150 * intensity) if q >= 2 else int(70 * intensity)
     if fx is not None and hasattr(fx, "rain3d"):
@@ -98,6 +103,14 @@ def emitter(r, t: int, prim: dict) -> None:
     n = int((26 if kind != "dust" else 34) * rate)
     if q == 1:
         n //= 2
+    mob_fast = bool(getattr(r, "_mobile_fast", False))
+    if mob_fast:
+        try:
+            from game import perf_governor as _pg
+            n = max(4, int(round(n * _pg.particle_density())))
+        except Exception:
+            n = max(4, n // 2)
+    scale_fn = pygame.transform.scale if mob_fast else pygame.transform.smoothscale
     period = 4200.0 / max(0.2, rate)
     for i in range(n):
         ph = ((t + _hash01(i, seed, 1) * period) % period) / period
@@ -108,11 +121,16 @@ def emitter(r, t: int, prim: dict) -> None:
         alpha = (1.0 - ph) * (0.38 if kind == "smoke" else 0.42)
         size_m = size0 * (0.5 + ph * 1.6)
 
-        def _draw(s, sx, sy, scale, z, _a=alpha, _sz=size_m, _c=col):
+        def _draw(s, sx, sy, scale, z, _a=alpha, _sz=size_m, _c=col, _sfn=scale_fn):
             px = max(4, int(_sz * scale))
-            d = pygame.transform.smoothscale(_disc(_c), (px, px))
+            d = _sfn(_disc(_c), (px, px))
             d.set_alpha(int(255 * _a))
             s.blit(d, (int(sx - px / 2), int(sy - px / 2)))
+        if mob_fast:
+            _draw._gl_spec = {
+                "kind": "halo", "col": col, "radius_m": float(size_m * 0.55),
+                "max_px": 72.0, "intensity": float(alpha), "power": 1.9, "peak": 0.85,
+            }
 
         r.add_sprite(pos, _draw, layer=3)
 
@@ -127,13 +145,20 @@ def fog_layer(r, prim: dict) -> None:
     density = float(prim.get("density", 0.5))
     cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
     w_m = max(1.0, x1 - x0)
+    mob_fast = bool(getattr(r, "_mobile_fast", False))
+    scale_fn = pygame.transform.scale if mob_fast else pygame.transform.smoothscale
 
-    def _draw(s, sx, sy, scale, z, _d=density, _c=col, _w=w_m):
+    def _draw(s, sx, sy, scale, z, _d=density, _c=col, _w=w_m, _sfn=scale_fn):
         px = max(8, int(_w * scale))
         py = max(4, px // 5)
-        d = pygame.transform.smoothscale(_disc(_c), (px, py))
+        d = _sfn(_disc(_c), (px, py))
         d.set_alpha(int(150 * _d))
         s.blit(d, (int(sx - px / 2), int(sy - py / 2)))
+    if mob_fast:
+        _draw._gl_spec = {
+            "kind": "halo", "col": col, "radius_m": float(w_m * 0.45),
+            "max_px": 140.0, "intensity": float(density * 0.55), "power": 2.0, "peak": 0.75,
+        }
 
     r.add_sprite((cx, y, cz), _draw, layer=1)
 

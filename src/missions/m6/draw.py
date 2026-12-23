@@ -527,10 +527,12 @@ def _panel_mag_icon(surface, mx, my, kind, rounds, capacity, active,
 
 
 def _draw_hud(surface, cam_x, cam_y):
+    from core import subtitles_i18n as _i18n
     m = _hud_ui.HUD_MARGIN
     has_waves = bool(getattr(_combat, "_waves", ()))
     obj_y = m + (_hud_ui.CLUSTER_H if has_waves else 26) + 8
-    _hud_objective.draw(surface, _maps._objective, _hud_ui.M6_THEME, x=m, y=obj_y)
+    _hud_objective.draw(surface, _i18n.tr_objective(_maps._objective), _hud_ui.M6_THEME,
+                        x=m, y=obj_y, label=_i18n.tr_objective_label())
     draw_pinned_radio(surface)
     if STATE.player:
         hp_y = HEIGHT - m - 30
@@ -539,7 +541,8 @@ def _draw_hud(surface, cam_x, cam_y):
                              panel_bg=_hud_ui.m6_panel_bg, x=m, y=hp_y)
         _hud_weapon_panel.draw(
             surface, _hud_ui.M6_THEME, _hud_weapon_panel.WeaponInfo.from_state(STATE),
-            panel_bg=_hud_ui.m6_panel_bg, mag_icon=_panel_mag_icon, x=m, y=wpn_anchor_y)
+            panel_bg=_hud_ui.m6_panel_bg, mag_icon=_panel_mag_icon,
+            x=WIDTH - m - 246, y=HEIGHT - m + 2)
         if not has_waves:
             _hud_hostiles.draw(surface, _hud_ui.M6_THEME, _combat.remaining(), x=m, y=m)
         if STATE.show_minimap and STATE.minimap:

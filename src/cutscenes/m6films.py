@@ -379,28 +379,25 @@ def heli_at(scene, t):
     if scene == "m6_insert_ground":
         return heli_depart(t)
     if scene == "m6_helicopter":
-        t = min(t, 12000)
-        if t < 4600:
-            return pickup_pos(t), _PICKUP_YAW, 1.5, 0.0
-        if t < 8200:
-            k = _w.ease5(t, 4600, 650)
+        t = min(t, 8800)
+        if t < 4400:
+            k = _w.ease5(t, 0, 750)
             p = pickup_pos(4600)
-            # turn the open right door toward the capital (+z) for the cabin
-            return ((p[0], p[1] + 0.90 * k, p[2]),
-                    _PICKUP_YAW + (-90.0 - _PICKUP_YAW) * k, 1.5 - 3.0 * k,
-                    -1.0 * k)
-        # Lift off nose-west, then a right turn that ends flying north at
-        # the hills: the path is a quadratic curve from west to north.
-        q = _w.travel(t, 8200, 3800)
+            # Cabin shot: open right door turned toward the capital (+z)
+            return ((p[0], p[1] + 0.90 + 0.25 * k, p[2]),
+                    -90.0, -1.5 + 0.4 * math.sin(t * 0.0018), -1.0)
+        # Exterior wide shot: lift off nose-west above the rail yard, then
+        # bank right and climb north away from the capital lights into the hills.
+        q = _w.travel(t, 4400, 4400)
         p = pickup_pos(4600)
-        base = (p[0], p[1] + 0.90, p[2])
+        base = (p[0], p[1] + 1.15, p[2])
         s = q * q
         k = 2.0 * s * (1.0 - s)
-        return ((base[0] - 9.0 * k - 12.0 * s * s,
-                 base[1] + 3.0 * k + 15.0 * s * s,
-                 base[2] - 32.0 * s * s),
-                -90.0 - 95.0 * _w.ease5(t, 8200, 3200),
-                1.5 + 17.0 * math.sin(math.pi * q), -4.0 * q)
+        return ((base[0] - 9.5 * k - 14.0 * s * s,
+                 base[1] + 3.2 * k + 16.0 * s * s,
+                 base[2] - 34.0 * s * s),
+                -90.0 - 95.0 * _w.ease5(t, 4400, 3600),
+                1.5 + 18.0 * math.sin(math.pi * q), -4.5 * q)
     return None
 
 
@@ -995,7 +992,7 @@ def _insert_valley(surface, t):
     vel = tuple((eye[i] - e0[i]) / 0.040 for i in range(3))
     _cam(r, t, eye, tgt, fov, hh=0.012, seed=1)
     _ridge(r, buf, t, seed=3)
-    r.set_pools(_searchlights(r, t))
+    r.set_pools(_searchlights(r, t) + _w.terrain_lamp_pools())
     _w.helicopter(r, t, heli, yaw=hyaw, rotor_speed=1.0, bank=hbank,
                   pitch=hpitch, door=1.0, blur=0.5)
     _air_actor(r, _BIRI, pose, root, 90.0, t, L, seed=2, amp=0.22,
@@ -1060,10 +1057,12 @@ def _insert_jump(surface, t):
     pools.append({"pos": (hit[0], hit[1] + 4.0, hit[2]), "range": 3.2,
                   "color": (230, 206, 160), "hot": (255, 250, 236),
                   "intensity": 2.2})
+    pools.extend(_w.terrain_lamp_pools())
     r.set_pools(pools)
     _w.helicopter(r, t, heli, yaw=hyaw, rotor_speed=1.0, bank=hbank,
                   door=1.0, pilot=False)
-    _w.actor(r, _BIRI, pose, seat, yaw, t, seed=9, amp=0.30,
+    pose = _k9_stance(_w.life_pose(pose, t, 0.30, 9), seat, yaw, "port")
+    _w.actor(r, _BIRI, pose, seat, yaw, t, seed=9, amp=0.0,
              expression="stern", rifle_on=True, flags=("rifle",))
     r.add_sprite(lamp, _fx.glow(_LAMP_COL, 0.7, core=_LAMP_COL, max_px=30),
                  layer=_fx.FX_LAYER)
@@ -1130,10 +1129,11 @@ def _insert_ground(surface, t):
         shk = _fx.shake(t, 0, 380, 0.020 * _fx.shake_scale())
     _cam(r, t, eye, tgt, fov, hh=0.02, seed=16, shk=shk)
     _ridge(r, buf, t, seed=17)
-    r.set_pools(_searchlights(r, _APPROACH_MS + _JUMP_MS + t))
+    r.set_pools(_searchlights(r, _APPROACH_MS + _JUMP_MS + t) + _w.terrain_lamp_pools())
     _w.helicopter(r, t, hpos, yaw=hyaw, rotor_speed=1.0, bank=hbank,
                   pitch=hpitch, door=1.0, lit=t < 1500, pilot=False)
-    _w.actor(r, _BIRI, pose, pos, yaw, t, seed=18, amp=0.45,
+    pose = _k9_stance(_w.life_pose(pose, t, 0.45, 18), pos, yaw, "port")
+    _w.actor(r, _BIRI, pose, pos, yaw, t, seed=18, amp=0.0,
              expression="stern", rifle_on=True, flags=("rifle",))
     wash = max(0.0, 1.0 - _w.travel(t, 0, 2600))
     if wash > 0.03:
@@ -2000,21 +2000,21 @@ def _customs_return(surface, t):
 def _customs_terminal(surface, t):
     t = min(t, 7500)
     k = _k(t, 0, 6200)
-    r, buf = _w.rend()
+    r, buf = _w.rend_cine()
     r.fog, r.fog_start, r.fog_end = (10, 11, 10), 9.0, 26.0
-    _rig_terminal(r, fill=(0.45, 0.50, -0.70), lamp=0.55)
-    # push until the CRT is the frame, not a prop on a desk
-    eye = (2.6 + (0.28 - 2.6) * k, 2.0 + (1.44 - 2.0) * k,
-           -2.6 + (0.45 + 2.6) * k)
-    tgt = (-0.9 + k * 0.1, 1.30, 1.35)
-    _cam(r, t, eye, tgt, 48 - k * 12, hh=0.006, seed=37)
-    buf.fill((9, 9, 9))
+    _rig_terminal(r, fill=(0.45, 0.50, -0.70), lamp=0.72, crt=0.45)
+    # push in inside the Signal Box until the Zarya CRT fills the frame
+    eye = (1.65 + (-0.52 - 1.65) * k, 1.88 + (1.56 - 1.88) * k,
+           -1.65 + (0.64 + 1.65) * k)
+    tgt = (-0.900, 1.553, 1.440)
+    _cam(r, t, eye, tgt, 44 - k * 14, hh=0.004, seed=37)
     r.begin()
+    if getattr(r, "backend", "") == "gl":
+        r.char_pop = 0.24
     crt = _w.terminal_office(r, t)
-    rect = _quad_rect(r, crt, 0.34, 0.24, -0.02)
-    r.flush(buf)
-    _w.present(surface, buf)
-    _w.finish(surface, 6301, "", t=t)
+    rect = _quad_rect(r, crt, 0.205, 0.158, -0.008)
+    _w.present_cine(surface, r, buf, bg=(9, 9, 9), bloom=0.34, bloom_knee=0.84)
+    _w.finish(surface, 6301, "", t=t, ps2=True)
     if rect:
         _crt_panel(surface, rect, t)
 
@@ -2091,7 +2091,7 @@ def radio_stage(variant, t):
 
 
 def _draw_handset(r, hs, joints, yaw, jack=_R_JACK, cord=True):
-    """Handset follows the drawn hand; a coiled cord sags to the set."""
+    """Handset follows the drawn hand (baked telephone_handset + coiled cord)."""
     from engine3d.core import Mesh, box, m_mul, rot_x, rot_y
     d = [joints["rhand"][i] - hs["hand"][i] for i in range(3)]
     ear = tuple(hs["ear"][i] + d[i] for i in range(3))
@@ -2100,13 +2100,24 @@ def _draw_handset(r, hs, joints, yaw, jack=_R_JACK, cord=True):
     ln = math.sqrt(sum(a * a for a in ax)) or 1.0
     ya = math.degrees(math.atan2(ax[0], ax[2]))
     pa = -math.degrees(math.asin(max(-1.0, min(1.0, ax[1] / ln))))
-    col, cap = (64, 70, 52), (48, 52, 40)
-    m = Mesh()
-    m.add(box(0.040, 0.034, ln, col))
-    m.add(box(0.066, 0.056, 0.072, cap), t=(0.0, 0.0, -ln / 2))
-    m.add(box(0.066, 0.056, 0.072, cap), t=(0.0, 0.0, ln / 2))
+    phand = None
+    try:
+        from game import scenery3d as _sc  # lazy
+        phand = _sc.prop("telephone_handset", None)
+    except Exception:
+        phand = None
     out = Mesh()
-    out.add(m, m=m_mul(rot_y(ya), rot_x(pa)), t=_lerp3(ear, mouth, 0.5))
+    if phand is not None:
+        # telephone_handset spans X=[-0.13, 0.13]; rotate +90 Y so length aligns with Z
+        rot_h = m_mul(m_mul(rot_y(ya), rot_x(pa)), rot_y(90.0))
+        out.add(phand, m=tuple(c * 1.05 for c in rot_h), t=_lerp3(ear, mouth, 0.5))
+    else:
+        col, cap = (64, 70, 52), (48, 52, 40)
+        m = Mesh()
+        m.add(box(0.040, 0.034, ln, col))
+        m.add(box(0.066, 0.056, 0.072, cap), t=(0.0, 0.0, -ln / 2))
+        m.add(box(0.066, 0.056, 0.072, cap), t=(0.0, 0.0, ln / 2))
+        out.add(m, m=m_mul(rot_y(ya), rot_x(pa)), t=_lerp3(ear, mouth, 0.5))
     _w.add(r, out)
     if cord:
         side = (math.cos(math.radians(yaw)), -math.sin(math.radians(yaw)))
@@ -2134,15 +2145,16 @@ _RADIO_FILL = {0: (-0.62, 0.42, -0.66), 1: (-0.70, 0.40, -0.55),
 
 
 def _radio_take(surface, t, variant, seed, tag):
-    r, buf = _w.rend()
+    r, buf = _w.rend_cine()
     r.fog, r.fog_start, r.fog_end = (11, 12, 11), 10.0, 28.0
-    _rig_terminal(r, fill=_RADIO_FILL[variant])
+    _rig_terminal(r, fill=_RADIO_FILL[variant], lamp=0.68, crt=0.40, window=0.55)
     eye, tgt, fov, hh = _RADIO_CAMS[variant]
     if variant == 1:
         eye = _lerp3(eye, tgt, 0.12 * _k(t, 0, 6600))
     _cam(r, t, eye, tgt, fov, hh=hh, seed=seed)
-    buf.fill((9, 9, 9))
     r.begin()
+    if getattr(r, "backend", "") == "gl":
+        r.char_pop = 0.28
     from engine3d.rig import mouth_flap
     live = _w.talking("VASILE") or _w.talking("MARU")
     voice = mouth_flap(int(t), seed + 5) * (0.9 if live else 0.15)
@@ -2152,9 +2164,8 @@ def _radio_take(surface, t, variant, seed, tag):
         j = _w.actor(r, a["key"], a["pose"], a["pos"], a["yaw"], t,
                      seed=a["seed"], amp=a["amp"], expression=a["expr"])
         _draw_handset(r, hs, j, a["yaw"])
-    r.flush(buf)
-    _w.present(surface, buf)
-    _w.finish(surface, seed, tag, t=t)
+    _w.present_cine(surface, r, buf, bg=(9, 9, 9), bloom=0.30, bloom_knee=0.88)
+    _w.finish(surface, seed, tag, t=t, ps2=True)
 
 
 def _route12_leaf(r, center, yaw=8.0, accent=(170, 42, 38)):
@@ -2197,15 +2208,24 @@ def _notebook_prop(r, pos, yaw, cover=(26, 28, 32), carry=True):
 
 
 def _desk_phone(r, center):
-    """Bakelite desk set in Vasile's office -> the cord jack position."""
-    from engine3d.core import Mesh, box
+    """Baked telephone_base desk set in Vasile's office -> the cord jack position."""
+    from engine3d.core import Mesh, box, rot_y
+    pbase = None
+    try:
+        from game import scenery3d as _sc  # lazy
+        pbase = _sc.prop("telephone_base", None)
+    except Exception:
+        pbase = None
     m = Mesh()
-    m.add(box(0.26, 0.09, 0.20, (34, 32, 30), center=center))
-    m.add(box(0.22, 0.025, 0.05, (52, 48, 42),
-              center=(center[0], center[1] + 0.06, center[2])))
-    for sx in (-1, 1):
-        m.add(box(0.05, 0.035, 0.06, (24, 22, 20),
-                  center=(center[0] + sx * 0.10, center[1] + 0.075, center[2])))
+    if pbase is not None:
+        m.add(pbase, tuple(c * 1.35 for c in rot_y(165.0)), (center[0], center[1] - 0.02, center[2]))
+    else:
+        m.add(box(0.26, 0.09, 0.20, (34, 32, 30), center=center))
+        m.add(box(0.22, 0.025, 0.05, (52, 48, 42),
+                  center=(center[0], center[1] + 0.06, center[2])))
+        for sx in (-1, 1):
+            m.add(box(0.05, 0.035, 0.06, (24, 22, 20),
+                      center=(center[0] + sx * 0.10, center[1] + 0.075, center[2])))
     _w.add(r, m)
     return (center[0] + 0.12, center[1] + 0.03, center[2] - 0.06)
 
@@ -2262,27 +2282,30 @@ def _vasile_office_pose(t, line):
 
 
 def _vasile_office_take(surface, t, line):
-    r, buf = _w.rend()
+    r, buf = _w.rend_cine()
     r.fog, r.fog_start, r.fog_end = (12, 11, 11), 10.0, 26.0
     from engine3d.core import Light
-    r.light = Light(direction=(0.30, 0.55, 0.38), ambient=0.36, diffuse=0.85,
-                    tint=(1.12, 1.00, 0.84))
+    r.light = Light(direction=(0.30, 0.55, 0.38), ambient=0.32, diffuse=0.82,
+                    tint=(1.08, 0.98, 0.86))
     r.set_lights([
-        {"pos": (1.00, 1.00, 1.10), "color": (255, 190, 120),
-         "intensity": 0.85, "range": 4.6},
-        {"pos": (2.80, 1.80, 4.40), "color": (86, 110, 160),
-         "intensity": 0.65, "range": 7.0},
-        {"pos": (0.20, 1.30, -0.60), "color": (90, 112, 150),
-         "intensity": 0.50, "range": 2.2},
+        {"pos": (1.00, 1.25, 1.10), "color": (255, 192, 118),
+         "intensity": 1.10, "range": 5.2},
+        {"pos": (2.80, 1.80, 4.40), "color": (86, 116, 174),
+         "intensity": 0.78, "range": 7.5},
+        {"pos": (-2.40, 1.85, 4.30), "color": (92, 120, 172),
+         "intensity": 0.65, "range": 6.5},
+        {"pos": (0.20, 1.30, -0.60), "color": (96, 118, 158),
+         "intensity": 0.52, "range": 2.6},
         {"pos": (2.30, 1.55, -1.20), "color": (150, 168, 198),
-         "intensity": 0.40, "range": 3.2},
+         "intensity": 0.45, "range": 3.4},
     ])
     turn = _w.ease5(t, 2200, 1500) if line == 3 else 0.0
     eye = _lerp3((2.70, 1.72, -2.35), (2.60, 1.75, -2.20), turn)
     tgt = _lerp3((0.25, 1.36, 2.85), (0.25, 1.30, 1.60), turn)
     _cam(r, t, eye, tgt, 42 + 4 * turn, hh=0.008, seed=38)
-    buf.fill((8, 8, 8))
     r.begin()
+    if getattr(r, "backend", "") == "gl":
+        r.char_pop = 0.28
     _w.vasile_office(r, t)
     jack = _desk_phone(r, (1.38, 0.90, 1.28))
     _desk_map(r, t)
@@ -2291,66 +2314,72 @@ def _vasile_office_take(surface, t, line):
                       expression="stern" if line == 1 else "neutral")
     if hs is not None:
         _draw_handset(r, hs, joints, yaw, jack=jack)
-    r.flush(buf)
-    _w.present(surface, buf)
-    _w.finish(surface, 6304 + line, "GUARD HQ // VASILE'S OFFICE", t=t)
+    _w.present_cine(surface, r, buf, bg=(8, 8, 9), bloom=0.30, bloom_knee=0.86)
+    _w.finish(surface, 6304 + line, "GUARD HQ // VASILE'S OFFICE", t=t, ps2=True)
 
 
 def _radio_insert(surface, t):
-    """E3 insert: the Route 12 leaf, the circled code, a hand lifting the
-    handset, the GUARD HQ channel lamp lighting."""
-    r, buf = _w.rend()
+    """E3 close-up: Biribel's posed rig reaching over the Route 12 leaf to
+    lift the real telephone_handset off the desk as the GUARD HQ lamp lights."""
+    r, buf = _w.rend_cine()
     r.fog, r.fog_start, r.fog_end = (11, 12, 11), 10.0, 26.0
-    _rig_terminal(r, fill=(-0.58, 0.46, -0.68), lamp=0.65)
+    _rig_terminal(r, fill=(-0.58, 0.46, -0.68), lamp=0.72, crt=0.35)
     k = _k(t, 0, 1100)
-    eye = (1.45 - k * 0.10, 1.40 + k * 0.02, 0.80 - k * 0.05)
-    _cam(r, t, eye, (0.18, 0.98, 1.55), 36, hh=0.004, seed=46)
-    buf.fill((8, 9, 8))
+    eye = (-0.82 - k * 0.08, 1.62 - k * 0.03, -0.26 - k * 0.05)
+    _cam(r, t, eye, (0.58, 1.24, 1.34), 44, hh=0.004, seed=46)
     r.begin()
-    _w.terminal_office(r, t, handset=True)
-    _route12_leaf(r, (0.08, 0.886, 1.55), yaw=6)
-    # the handset hand comes up over the first second
-    from engine3d.core import Mesh, box
-    hx = 0.60 - 0.04 * k
-    hy = 1.20 + 0.16 * k
-    hz = 1.60 - 0.14 * k
-    m = Mesh()
-    m.add(box(0.095, 0.055, 0.075, (128, 102, 84), center=(hx, hy, hz)))
-    m.add(box(0.11, 0.07, 0.09, (42, 44, 42),
-              center=(hx - 0.02, hy - 0.06, hz + 0.02)))
-    _w.add(r, m)
-    # channel lamps on the set: GUARD HQ red, OPEN dark
-    _w.add(r, box(0.036, 0.028, 0.012, (222, 82, 58),
-                  center=(0.60, 1.18, 1.482), emissive=True))
+    if getattr(r, "backend", "") == "gl":
+        r.char_pop = 0.26
+    from engine3d.core import box
+    _w.terminal_office(r, t, handset=False)
+    _route12_leaf(r, (0.12, 0.886, 1.46), yaw=6)
+    # Posed Biribel rig reaching for the handset on the telephone_base
+    mark = (0.55, 0.0, 0.86)
+    yaw = -148.0
+    p = _b_base(10.0)
+    p["head_p"] = 20.0 - 8.0 * k
+    p["head_y"] = -10.0
+    rest_pt = (1.28, 1.03, 1.52)
+    lifted_pt = (1.14, 1.24, 1.32)
+    hand_tgt = _lerp3(rest_pt, lifted_pt, k)
+    p = _hand(_BIRI, p, mark, yaw, "r", hand_tgt, _OUT["r"])
+    p = _hand(_BIRI, p, mark, yaw, "l", (0.28, 0.96, 1.36), _OUT["l"])
+    j = _w.actor(r, _BIRI, p, mark, yaw, t, seed=46, amp=0.18, expression="stern")
+    hs = {"ear": (hand_tgt[0] - 0.09, hand_tgt[1] + 0.05, hand_tgt[2]),
+          "mouth": (hand_tgt[0] + 0.09, hand_tgt[1] - 0.03, hand_tgt[2] - 0.02),
+          "hand": _joints(_BIRI, p, mark, yaw)["rhand"]}
+    _draw_handset(r, hs, j, yaw, jack=(1.28, 0.94, 1.48))
+    # channel lamps on the transceiver: GUARD HQ red, OPEN dark
+    _w.add(r, box(0.036, 0.028, 0.012, (236, 82, 58),
+                  center=(0.60, 1.18, 1.522), emissive=True))
     _w.add(r, box(0.036, 0.028, 0.012, (36, 52, 44),
-                  center=(0.90, 1.18, 1.482), emissive=False))
-    r.flush(buf)
-    _w.present(surface, buf)
-    _w.finish(surface, 6310, "THE CALL // ROUTE 12", t=t)
+                  center=(0.90, 1.18, 1.522), emissive=False))
+    _w.present_cine(surface, r, buf, bg=(8, 9, 8), bloom=0.30, bloom_knee=0.86)
+    _w.finish(surface, 6310, "THE CALL // ROUTE 12", t=t, ps2=True)
 
 
 def _maru_insert(surface, t):
     """The second channel opens: OPEN CHANNEL lamp, needle jump."""
-    r, buf = _w.rend()
+    r, buf = _w.rend_cine()
     r.fog, r.fog_start, r.fog_end = (11, 12, 11), 10.0, 24.0
-    _rig_terminal(r, fill=(-0.45, 0.44, -0.78))
-    _cam(r, t, (1.32, 1.18, 1.02), (0.72, 1.04, 1.55), 34, hh=0.004, seed=47)
-    buf.fill((8, 9, 8))
+    _rig_terminal(r, fill=(-0.45, 0.44, -0.78), lamp=0.65)
+    _cam(r, t, (1.28, 1.18, 1.00), (0.74, 1.04, 1.56), 34, hh=0.004, seed=47)
     r.begin()
+    if getattr(r, "backend", "") == "gl":
+        r.char_pop = 0.24
     from engine3d.core import box
     _w.terminal_office(r, t, handset=True, voice=1.0)
-    _w.add(r, box(0.036, 0.028, 0.012, (222, 82, 58),
-                  center=(0.60, 1.18, 1.482), emissive=True))
+    _w.add(r, box(0.036, 0.028, 0.012, (236, 82, 58),
+                  center=(0.60, 1.18, 1.522), emissive=True))
     on = t >= 250
     if on:
-        col = (70, 218, 132) if (int(t // 110) % 5) else (36, 92, 60)
+        col = (76, 232, 142) if (int(t // 110) % 5) else (36, 92, 60)
     else:
         col = (36, 52, 44)
     _w.add(r, box(0.036, 0.028, 0.012, col,
-                  center=(0.90, 1.18, 1.482), emissive=on))
-    r.flush(buf)
-    _w.present(surface, buf)
-    _w.finish(surface, 6311, "MARU // OPEN CHANNEL", t=t)
+                  center=(0.90, 1.18, 1.522), emissive=on))
+    _w.present_cine(surface, r, buf, bg=(8, 9, 8), bloom=0.34, bloom_knee=0.82)
+    _w.finish(surface, 6311, "MARU // OPEN CHANNEL", t=t, ps2=True)
 
 
 def _radio_vasile(surface, t):
@@ -2378,43 +2407,46 @@ def _radio_maru(surface, t):
 
 
 def _cut_line(surface, t):
-    """E9: the switch, the dead channel lamp, the notebook going inside the
-    coat.  The choice, on screen, with no line."""
+    """E9: Biribel's posed rig slams the cutoff switch dead, then pockets
+    Volkov's black notebook before sprinting out into the yard."""
     if t < 1500:
-        r, buf = _w.rend()
+        r, buf = _w.rend_cine()
         r.fog, r.fog_start, r.fog_end = (11, 12, 11), 10.0, 24.0
-        _rig_terminal(r, fill=(-0.55, 0.44, -0.72))
-        _cam(r, t, (1.30, 1.20, 0.98), (0.70, 1.04, 1.55), 34,
+        _rig_terminal(r, fill=(-0.55, 0.44, -0.72), lamp=0.68)
+        _cam(r, t, (-0.86, 1.60, -0.22), (0.54, 1.24, 1.32), 44,
              hh=0.004, seed=48)
-        buf.fill((8, 9, 8))
         r.begin()
-        from engine3d.core import Mesh, box
+        if getattr(r, "backend", "") == "gl":
+            r.char_pop = 0.26
+        from engine3d.core import box
         _w.terminal_office(r, t, handset=True, voice=0.0)
         on = t < 650
         _w.add(r, box(0.036, 0.028, 0.012,
-                      (222, 82, 58) if on else (34, 40, 38),
-                      center=(0.60, 1.18, 1.482), emissive=on))
+                      (236, 82, 58) if on else (34, 40, 38),
+                      center=(0.60, 1.18, 1.522), emissive=on))
         _w.add(r, box(0.036, 0.028, 0.012, (36, 52, 44),
-                      center=(0.90, 1.18, 1.482), emissive=False))
-        push = _w.ease5(t, 320, 280)
-        m = Mesh()
-        m.add(box(0.055, 0.032, 0.048, (128, 102, 84),
-                  center=(0.51, 1.00 - 0.015 * push, 1.49)))
-        m.add(box(0.07, 0.05, 0.06, (42, 44, 42),
-                  center=(0.56, 0.96 - 0.015 * push, 1.49)))
-        _w.add(r, m)
-        r.flush(buf)
-        _w.present(surface, buf)
-        _w.finish(surface, 6312, "THE CALL // CUT", t=t)
+                      center=(0.90, 1.18, 1.522), emissive=False))
+        push = _w.ease5(t, 260, 360)
+        mark = (0.55, 0.0, 0.86)
+        yaw = -152.0
+        p = _b_base(11.0)
+        p["head_p"] = 18.0
+        p["head_y"] = -14.0
+        sw_pt = _lerp3((0.52, 1.16, 1.38), (0.50, 1.00, 1.50), push)
+        p = _hand(_BIRI, p, mark, yaw, "r", sw_pt, _OUT["r"])
+        _w.actor(r, _BIRI, p, mark, yaw, t, seed=48, amp=0.15, expression="stern")
+        _w.present_cine(surface, r, buf, bg=(8, 9, 8), bloom=0.30, bloom_knee=0.86)
+        _w.finish(surface, 6312, "THE CALL // CUT", t=t, ps2=True)
         return
-    r, buf = _w.rend()
+    r, buf = _w.rend_cine()
     r.fog, r.fog_start, r.fog_end = (12, 12, 11), 10.0, 28.0
-    _rig_terminal(r, fill=(-0.60, 0.42, -0.70), lamp=0.45)
-    _cam(r, t, (-1.25, 1.62, -1.55), (0.42, 1.28, 0.88), 38,
+    _rig_terminal(r, fill=(-0.60, 0.42, -0.70), lamp=0.60)
+    _cam(r, t, (-1.38, 1.64, -1.82), (0.44, 1.42, 0.88), 40,
          hh=0.006, seed=49)
-    buf.fill((8, 8, 8))
     r.begin()
-    _w.terminal_office(r, t, handset=False)
+    if getattr(r, "backend", "") == "gl":
+        r.char_pop = 0.28
+    _w.terminal_office(r, t, handset=True)
     pose = _b_base(6)
     pose["head_p"] = 12
     nb = _local(_R_MARK, _R_YAW, up=1.12, fwd=0.30)
@@ -2424,9 +2456,8 @@ def _cut_line(surface, t):
     _w.actor(r, _BIRI, pose, _R_MARK, _R_YAW, t, seed=50, amp=0.25,
              expression="sad")
     _notebook_prop(r, nb, _R_YAW, carry=False)
-    r.flush(buf)
-    _w.present(surface, buf)
-    _w.finish(surface, 6313, "THE CALL // CUT", t=t)
+    _w.present_cine(surface, r, buf, bg=(8, 8, 8), bloom=0.28, bloom_knee=0.88)
+    _w.finish(surface, 6313, "THE CALL // CUT", t=t, ps2=True)
 
 
 _PICKUP_ROUTE = {}
@@ -2605,24 +2636,25 @@ def _in_cabin(pos, yaw, bank, pitch):
 
 
 def _heli_cabin(surface, t):
-    """H2: inside the door. Biribel seated, the capital behind him, Maru
-    at the controls up front, the door sliding shut on the lights."""
-    t = min(t, 8200)
-    r, buf = _w.rend()
+    """H2 (0..4400 ms): inside the door right after boarding. Biribel seated
+    with the notebook, the capital glow outside the door, Maru glancing back
+    as the door slides shut."""
+    t = min(t, 4400)
+    r, buf = _w.rend_cine()
     r.fog, r.fog_start, r.fog_end = (10, 12, 18), 18.0, 140.0
     heli, hyaw, hbank, hpitch = heli_at("m6_helicopter", t)
     L = _w.heli_xform(heli, hyaw, hbank, hpitch)
-    open_k = 1.0 - _w.ease5(t, 6600, 900)
+    open_k = 1.0 - _w.ease5(t, 2400, 1100)
     from engine3d.core import Light
-    r.light = Light(direction=(0.42, 0.38, -0.55), ambient=0.32,
-                    diffuse=0.60, sky=0.05, tint=(1.02, 0.92, 0.84))
+    r.light = Light(direction=(0.42, 0.38, -0.55), ambient=0.30,
+                    diffuse=0.62, sky=0.06, tint=(1.02, 0.92, 0.84))
     r.set_lights([
-        {"pos": L(-0.2, 1.85, 0.4), "color": (255, 76, 50),
-         "intensity": 0.55, "range": 2.1},
-        {"pos": L(0.6, 1.25, -0.7), "color": (70, 190, 130),
-         "intensity": 0.30, "range": 1.6},
-        {"pos": L(-0.9, 1.60, -0.8), "color": (140, 160, 190),
-         "intensity": 0.45, "range": 2.6},
+        {"pos": L(-0.2, 1.85, 0.4), "color": (255, 82, 54),
+         "intensity": 0.72, "range": 2.4},
+        {"pos": L(0.6, 1.25, -0.7), "color": (74, 210, 140),
+         "intensity": 0.42, "range": 1.8},
+        {"pos": L(-0.9, 1.60, -0.8), "color": (146, 168, 204),
+         "intensity": 0.58, "range": 2.8},
     ])
     # Biribel has his back to the open door, so the capital's lights sit
     # behind him; Maru flies from the right-hand seat ahead of him.
@@ -2635,21 +2667,24 @@ def _heli_cabin(surface, t):
     look_front = L(-2.0, 1.5, 0.5)       # back toward the lens
     _ppose, proot = _w.heli_pilot()
     phead = (proot[0], 1.92, proot[2] + 0.10)
-    look_at = (look_out if 5600 < t < 6900
-               else (L(*phead) if t >= 6900 else look_front))
+    look_at = (look_out if 1100 < t < 2700
+               else (L(*phead) if t >= 2700 else look_front))
     pose["twist"], pose["head_y"] = _look(seat, yaw, look_at)
-    pose["head_p"] = 1.0 if t > 6400 else -4.0
-    # she checks over her shoulder once the door is shut
-    glance = _w.ease5(t, 7000, 500)
+    pose["head_p"] = 1.0 if t > 2200 else -4.0
+    # Maru glances back as the door slides shut
+    glance = _w.ease5(t, 2800, 650)
     tw, hy = _look(proot, 0.0, (root[0], 1.90, root[2]))
     pilot = (tw * glance, hy * glance)
     eye = L(-0.80, 1.86, -1.30)
     tgt = L(0.30, 1.48, 1.30)
     _cam(r, t, eye, tgt, 72, hh=0.008, seed=80)
     _w.night(r, buf, t, top=(5, 7, 14), bot=(22, 24, 40), stars=40,
-             moon=(-8, 11.0), sodium=(96, 52, 28), seed=81, star_cut=0.45)
+             moon=(-8, 11.0), sodium=(96, 52, 28), seed=81, star_cut=0.45,
+             gpu=(getattr(r, "backend", "") == "gl"))
     _w.static_scene(r, "m6_heli_cabin")
     r.begin()
+    if getattr(r, "backend", "") == "gl":
+        r.char_pop = 0.28
     _w.capital(r, t)
     _north_ridge(r)
     _w.static_end(r)
@@ -2657,78 +2692,88 @@ def _heli_cabin(surface, t):
                   pitch=hpitch, door=open_k, blur=0.5, pilot=pilot)
     # the capital's lights, seen through the open door behind him
     r.add_sprite(L(8.0, 1.1, 6.0),
-                 _fx.window_glow(_fx.SODIUM, 6.0, 2.2, 0.12),
+                 _fx.window_glow(_fx.SODIUM, 6.0, 2.2, 0.14),
                  layer=_fx.FX_LAYER)
     r.add_sprite(L(10.0, 0.7, 8.0),
-                 _fx.window_glow(_fx.SODIUM, 9.0, 1.8, 0.08),
+                 _fx.window_glow(_fx.SODIUM, 9.0, 1.8, 0.10),
                  layer=_fx.FX_LAYER)
     for i in range(7):
         r.add_sprite(L(12.0 + (i % 3) * 1.2, 0.7 + (i % 4) * 0.45,
                        5.0 + (i * 1.7) % 6.0),
-                     _fx.glow(_fx.SODIUM_PALE, 0.22, t, seed=91 + i,
-                              intensity=0.45),
+                     _fx.glow(_fx.SODIUM_PALE, 0.24, t, seed=91 + i,
+                              intensity=0.55),
                      layer=_fx.FX_LAYER)
     _door_jump_seat(r, L)
+    nb_pos = _local(seat, yaw, up=0.74, fwd=0.34)
+    for side, sgn in (("l", -1), ("r", 1)):
+        pose = _hand(_BIRI, pose, seat, yaw, side,
+                     _local(nb_pos, yaw, right=sgn * 0.082))
     _w.actor(r, _BIRI, pose, seat, yaw, t, seed=82, amp=0.22,
-             expression="sad" if t > 5200 else "neutral")
-    _notebook_prop(r, _local(seat, yaw, up=1.02, fwd=0.33), yaw,
-                   carry=False)
-    _w.snow3d(r, t, seed=84, n=30, spread=8, height=6, speed=1.2,
+             expression="sad" if t > 1400 else "neutral")
+    _notebook_prop(r, nb_pos, yaw, carry=False)
+    _w.snow3d(r, t, seed=84, n=36, spread=8, height=6, speed=1.2,
               skip=_in_cabin(heli, hyaw, hbank, hpitch), depth=True)
-    r.flush(buf)
-    _w.present(surface, buf)
-    _w.finish(surface, 6315, "EN ROUTE // KRAP BORDER", t=t)
+    _w.present_cine(surface, r, buf, bloom=0.32, bloom_knee=0.86)
+    _w.finish(surface, 6315, "EN ROUTE // KRAP BORDER", t=t, ps2=True)
 
 
 def _heli_turn(surface, t):
-    """H3: exterior from the east. Capital low on the left, dark hills on
-    the right; the nose swings from the one to the other and the lights
-    shrink into the dark."""
-    t = min(t, 12000)
-    r, buf = _w.rend()
+    """H3 (4400..8800 ms): exterior wide shot of Maru's gunship
+    (maru_gunship.glb) lifting off above the rail yard and banking north
+    away from the capital lights into the dark hills."""
+    t = min(t, 8800)
+    r, buf = _w.rend_cine()
     r.fog, r.fog_start, r.fog_end = (11, 13, 21), 70.0, 260.0
     heli, hyaw, hbank, hpitch = heli_at("m6_helicopter", t)
-    q = _w.travel(t, 8200, 3800)
-    lift = heli_at("m6_helicopter", 8200)[0]
-    _rig_insert(r, amb=0.26, dif=0.50, fill=(0.40, 0.55, -0.45),
+    q = _w.travel(t, 4400, 4400)
+    lift = heli_at("m6_helicopter", 4400)[0]
+    _rig_insert(r, amb=0.26, dif=0.54, fill=(0.40, 0.55, -0.45),
                 bounce={"pos": (heli[0] + 3.0, heli[1] - 4.0, heli[2] + 4.0),
-                        "color": (255, 176, 112), "intensity": 0.95,
-                        "range": 20.0})
-    eye = (lift[0] + 48.0, lift[1] + 7.0 + 3.0 * q, lift[2] + 11.0)
+                        "color": (255, 176, 112), "intensity": 1.15,
+                        "range": 22.0})
+    eye = (lift[0] + 38.0, lift[1] + 6.5 + 3.5 * q, lift[2] + 10.0)
     anchor = (lift[0] - 10.0, lift[1] + 6.0, lift[2] - 4.0)
-    f = 0.55
+    f = 0.60
     tgt = tuple(anchor[i] * (1.0 - f) + heli[i] * f for i in range(3))
-    _cam(r, t, eye, tgt, 50, hh=0.012, seed=45,
+    _cam(r, t, eye, tgt, 48, hh=0.010, seed=45,
          roll=-0.16 * math.sin(math.pi * q))
     _w.night(r, buf, t, top=(5, 7, 14), bot=(22, 24, 40), stars=64,
-             moon=(-8, 11.0), sodium=(96, 52, 28), seed=46, star_cut=0.35)
+             moon=(-8, 11.0), sodium=(96, 52, 28), seed=46, star_cut=0.35,
+             gpu=(getattr(r, "backend", "") == "gl"))
     _w.static_scene(r, "m6_heli_turn")
     r.begin()
+    if getattr(r, "backend", "") == "gl":
+        r.char_pop = 0.24
     _w.terrain(r, t, lights=False)
     _w.border_compound(r, t, warm=0.35)
     _w.capital(r, t, dx=-60.0, dz=-10.0)
     _w.static_end(r)
-    _w.helicopter(r, t, heli, yaw=hyaw, rotor_speed=0.8,
-                  bank=hbank, pitch=hpitch, blur=0.55)
-    # at this range the stock nav lights are sub-pixel: bigger strobes so
-    # the airframe still reads as it shrinks into the dark
+    from cutscenes import cast3d as _c3
+    mspin = (t * 0.92) % 360.0
+    tspin = (t * 1.55) % 360.0
+    # Shared gunship GLB (roll polarity opposite to heli_xform: pass -hbank)
+    _c3.put_maru_gunship(r, heli, hyaw, hpitch, -hbank, mspin, tspin)
     L = _w.heli_xform(heli, hyaw, hbank, hpitch)
-    r.add_sprite(L(0.0, 2.66, -1.62),
-                 _fx.beacon((255, 40, 32), 0.9, t, period_ms=1000.0,
+    ppose, _proot = _w.heli_pilot()
+    pseat = _c3.maru_gunship_info().get("pilot_seat", (-0.42, 0.62, 1.92))
+    _air_actor(r, "maru", ppose, pseat, 0.0, t, L, seed=62, amp=0.15,
+               expression="neutral", mouth=0.0)
+    r.add_sprite(L(0.0, 2.72, -1.62),
+                 _fx.beacon((255, 44, 34), 0.95, t, period_ms=900.0,
                             phase=0.75, intensity=1.0), layer=_fx.FX_LAYER)
-    r.add_sprite(L(0.08, 3.30, -8.16),
-                 _fx.beacon((255, 248, 226), 0.7, t, period_ms=1200.0,
-                            phase=0.25, intensity=0.9), layer=_fx.FX_LAYER)
-    _w.snow3d(r, t, seed=47, n=56, spread=24, height=16, speed=1.0)
-    r.flush(buf)
-    _w.present(surface, buf)
-    _w.finish(surface, 6307, "THE LAST SIGNAL", t=t)
+    r.add_sprite(L(0.08, 3.20, -7.80),
+                 _fx.beacon((255, 248, 226), 0.75, t, period_ms=1100.0,
+                            phase=0.25, intensity=0.95), layer=_fx.FX_LAYER)
+    r.add_sprite(L(0.0, 0.85, 3.55),
+                 _fx.glow((255, 242, 208), 0.85, t, seed=48,
+                          core=(255, 255, 240), intensity=0.90), layer=_fx.FX_LAYER)
+    _w.snow3d(r, t, seed=47, n=64, spread=24, height=16, speed=1.0)
+    _w.present_cine(surface, r, buf, bloom=0.34, bloom_knee=0.84)
+    _w.finish(surface, 6307, "THE LAST SIGNAL", t=t, ps2=True)
 
 
 def _helicopter(surface, t):
-    if t < 4600:
-        _heli_pickup(surface, t)
-    elif t < 8200:
+    if t < 4400:
         _heli_cabin(surface, t)
     else:
         _heli_turn(surface, t)
@@ -3139,7 +3184,6 @@ M6_3D_SCENES = {
     "m6_boxcar_volkov": _boxcar_volkov,
     "m6_boxcar_biribel": _boxcar_biribel,
     "m6_boxcar_exit": _boxcar_exit,
-    "m6_customs_return": _customs_return,
     "m6_customs_terminal": _customs_terminal,
     "m6_radio_vasile": _radio_vasile,
     "m6_radio_silence": _radio_silence,

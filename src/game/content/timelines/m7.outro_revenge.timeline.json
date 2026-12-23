@@ -1,0 +1,195 @@
+{
+ "schema": "ae.timeline/1",
+ "id": "m7.outro_revenge",
+ "shots": [
+  {
+   "scene": "m7_flashback_revenge",
+   "speaker": "",
+   "text": "",
+   "min_ms": 31800,
+   "full_frame": true,
+   "self_graded": true,
+   "hide_caption": true,
+   "quiet_ui": true,
+   "hard_cut_in": true,
+   "auto_advance": true,
+   "lighting": [
+    14,
+    8,
+    8
+   ],
+   "cues": [
+    [
+     0,
+     "m7_tx_lock",
+     0.5
+    ],
+    [
+     260,
+     "squelch_head",
+     0.28
+    ],
+    [
+     2300,
+     "braam_downpitch",
+     0.34
+    ],
+    [
+     2600,
+     "m6_page_turn",
+     0.36
+    ],
+    [
+     2920,
+     "crt_thunk",
+     0.28
+    ],
+    [
+     5250,
+     "rig_impact_crack",
+     0.3
+    ],
+    [
+     5570,
+     "crt_thunk",
+     0.28
+    ],
+    [
+     7750,
+     "terminal_glitch",
+     0.26
+    ],
+    [
+     8070,
+     "crt_thunk",
+     0.28
+    ],
+    [
+     10150,
+     "squelch_head",
+     0.28
+    ],
+    [
+     10470,
+     "m7_tx_lock",
+     0.34
+    ],
+    [
+     12550,
+     "m6_rifle_crack",
+     0.3
+    ],
+    [
+     12870,
+     "crt_thunk",
+     0.28
+    ],
+    [
+     14850,
+     "m6_page_turn",
+     0.36
+    ],
+    [
+     15170,
+     "crt_thunk",
+     0.3
+    ],
+    [
+     17000,
+     "m7_crate",
+     0.32
+    ],
+    [
+     17320,
+     "shotgun_pump",
+     0.36
+    ],
+    [
+     19100,
+     "m7_radio_tune",
+     0.3
+    ],
+    [
+     19280,
+     "menu_click",
+     0.28
+    ],
+    [
+     19460,
+     "menu_click",
+     0.28
+    ],
+    [
+     19640,
+     "menu_click",
+     0.3
+    ],
+    [
+     19820,
+     "menu_click",
+     0.3
+    ],
+    [
+     20000,
+     "menu_click",
+     0.32
+    ],
+    [
+     20180,
+     "m7_tx_lock",
+     0.36
+    ],
+    [
+     20900,
+     "radio_static",
+     0.28
+    ],
+    [
+     22100,
+     "glass_shatter",
+     0.24
+    ],
+    [
+     23550,
+     "wind_gust",
+     0.4
+    ],
+    [
+     23850,
+     "braam_downpitch",
+     0.38
+    ],
+    [
+     24800,
+     "rig_impact_crack",
+     0.48
+    ],
+    [
+     24850,
+     "m7_tx_lock",
+     0.5
+    ],
+    [
+     25200,
+     "shotgun_pump",
+     0.4
+    ],
+    [
+     26900,
+     "braam_downpitch",
+     0.4
+    ],
+    [
+     27080,
+     "squelch_head",
+     0.24
+    ]
+   ]
+  }
+ ],
+ "tracks": {},
+ "params": {},
+ "metadata": {
+  "source": "m7 ending choice convergence flashback, Revenge route (Old Friends)"
+ }
+}

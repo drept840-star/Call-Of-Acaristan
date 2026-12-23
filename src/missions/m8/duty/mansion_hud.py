@@ -5,6 +5,7 @@ import math
 import pygame
 
 from core.config import HEIGHT, WIDTH, font_terminal, font_terminal_small
+from game import fpv3d as _fpv
 from missions.m6 import hud3d as H
 from missions.m6 import yard_hud as U
 from missions.m7 import raid_hud as RH
@@ -103,19 +104,20 @@ def minimap(surface, s):
 
 
 def callouts(surface, s):
+    from ui.radio import draw_comms_card
     live = [c for c in s.lines if s.t - c[0] < c[3]][-2:]
-    y = HEIGHT - 212
+    y = 84
     for t0, who, text, dur in live:
         k = min(1.0, (dur - (s.t - t0)) / 0.4, (s.t - t0) / 0.15 + 0.05)
         alpha = int(255 * max(0.0, min(1.0, k)))
-        H._text(surface, font_terminal_small, who + ":", SPEAKER.get(who, H.TEXT),
-                (WIDTH // 2 - 6, y), "topright", alpha)
-        H._text(surface, font_terminal_small, text, H.TEXT, (WIDTH // 2 + 2, y), "topleft", alpha)
-        y += 20
+        rect = draw_comms_card(surface, who, text, x=18, y=y, alpha=alpha,
+                               accent=SPEAKER.get(who, H.TEXT))
+        if rect is not None:
+            y = rect.bottom + 6
 
 
 def _bar(surface, title, frac, col, hi):
-    cx, y, w, h = WIDTH // 2, 58, 320, 12
+    cx, y, w, h = WIDTH // 2 + 54, 82, 320, 12
     pygame.draw.rect(surface, (16, 18, 22), (cx - w // 2 - 2, y - 2, w + 4, h + 4))
     if frac > 0.0:
         pygame.draw.rect(surface, col, (cx - w // 2, y, int(w * frac), h))
@@ -143,9 +145,9 @@ def _heli_bar(surface, s):
         return
     frac = 1.0 - left / s.HELI_SPIN
     secs = int(math.ceil(left))
-    title = "RETARDOVICI'S HELICOPTER  //  ROTORS %d%%  -  %d S" % (int(frac * 100), secs)
+    title = "HELICOPTER  //  ROTORS %d%%  -  %d S" % (int(frac * 100), secs)
     if s.phase == "liftoff":
-        title = "RETARDOVICI'S HELICOPTER  //  LIFTING OFF"
+        title = "HELICOPTER  //  LIFTING OFF"
         frac = 1.0
     _bar(surface, title, frac, (226, 150, 56), (255, 210, 120))
 
@@ -158,7 +160,7 @@ def _area_card(surface, s):
     if age > 3.6:
         return
     a = int(255 * max(0.0, min(1.0, age / 0.35, (3.6 - age) / 0.7)))
-    cx = WIDTH // 2
+    cx = WIDTH // 2 + 62
     H._text(surface, font_terminal, title, (236, 222, 190), (cx, 108), "midtop", a)
     H._text(surface, font_terminal_small, sub, (176, 170, 156), (cx, 140), "midtop", a)
 
@@ -184,7 +186,11 @@ def draw(surface, s):
         H.marker(surface, s.marker_screen, dist, None, col=U.OBJECTIVE_COL)
     rel_tot = s.reload_total()
     slot_prog, slot_count = s.reload_shell_info()
-    U.reticle(surface, int(3 * s.recoil - 2 * s.ads))
+    fp_on = bool(getattr(s, "_fp_active", lambda: False)())
+    if not (fp_on and s.ads > 0.82 and not s.reloading
+            and getattr(s, "swapping", 0.0) <= 0.0
+            and getattr(s, "wall_k", 0.0) < 0.08):
+        U.reticle(surface, int(3 * s.recoil - 2 * s.ads))
     H.crosshair(surface, 0, lines=False,
                 reload_frac=(1.0 - s.reloading / rel_tot) if s.reloading else 0.0,
                 hit_age=s.t - s.hit_mark)
@@ -197,7 +203,8 @@ def draw(surface, s):
                  cw="fallow12", label="FALLOW 12", caliber="12GA", kind="shell", reload_ms=132,
                  slot_prog=slot_prog, slot_count=slot_count)
     H._text(surface, font_terminal_small, "[1/2/Q] WEAPONS", (156, 152, 138),
-            (WIDTH - 32, HEIGHT - 28), "bottomright", 200)
+            (WIDTH - 28, HEIGHT - 148), "bottomright", 200)
+    _fpv.draw_view_pill(surface, _fpv.is_story_fp(), x_right=28, y_bottom=118)
     callouts(surface, s)
     _area_card(surface, s)
     prompt = s.prompt()

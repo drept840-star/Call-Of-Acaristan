@@ -1,11 +1,27 @@
 """True 3D oil-rig strike cinematic, rendered by the game's engine3d."""
 import math
+import os
 import random
+import sys
 
 import pygame
 
 from engine3d import (Mesh, Renderer, box, disc_xz, clamp, lerp, mix_col,
                       m_apply, m_mul, rot_x, rot_y, rot_z, smooth)
+
+
+def _mobile_fast():
+    env = os.environ.get("ACA_MOBILE_3D_FAST", "").strip().lower()
+    if env in ("0", "false", "off"):
+        return False
+    if env in ("1", "true", "on"):
+        return True
+    return bool(
+        sys.platform == "android"
+        or os.environ.get("ANDROID_ARGUMENT")
+        or os.environ.get("ANDROID_PRIVATE")
+        or os.environ.get("P4A_BOOTSTRAP")
+    )
 
 RIGS = ((-20.0, 52.0), (0.0, 37.0), (19.0, 46.0))  # LEFT far, CENTER near, RIGHT mid
 DECK_Y = 6.4
@@ -283,7 +299,9 @@ def _water_mesh():
 # ── sprite painters (must stay within ~3.4m of their anchor for the GL depth mask) ──
 def _flame_fn(seed, t, size_m, heat=1.0, smoke_mix=0.0, drift=0.0):
     from cutscenes import fire3d as _f3d
-    t_ms = t * (1000.0 / 60.0)
+    # Quantize flame animation to ~15 fps on mobile so fire3d's surface cache stays hot.
+    qt = (int(t) // 4) * 4 if _mobile_fast() else t
+    t_ms = qt * (1000.0 / 60.0)
     h_m = size_m * 2.4
     return _f3d.emit_flame_sprite(
         t_ms, seed=seed, width_m=size_m * 1.45, height_m=h_m,
@@ -293,12 +311,12 @@ def _flame_fn(seed, t, size_m, heat=1.0, smoke_mix=0.0, drift=0.0):
 
 def _smoke_fn(seed, t, size_m, drift=1.0, density=1.0):
     from cutscenes import fire3d as _f3d
-    t_ms = t * (1000.0 / 60.0)
+    mob = _mobile_fast()
 
     def draw(s, sx, sy, scale, z):
         r = max(6, int(size_m * scale))
         cy_off = int(r * 0.4)
-        n = 12
+        n = 5 if mob else 12
         for i in range(n):
             f = (i / n + t * .035 + seed * .31) % 1.0
             ph = seed * 2.17 + i * 1.83
@@ -311,7 +329,16 @@ def _smoke_fn(seed, t, size_m, drift=1.0, density=1.0):
             if a <= 3:
                 continue
             warmth = max(0, min(4, int((1.0 - f * 2.1) * 4.0)))
-            img = _f3d.smoke_puff_surface(warmth, (seed + i) % 6, rr, min(140, a), (sh, sh - 2, sh + 2))
+            if mob:
+                # Bucket radius, alpha, and shade so smoke_puff_surface hits cache instead
+                # of rebuilding noise surfaces every frame on ARM64.
+                rr = max(6, ((rr + 3) // 6) * 6)
+                a = max(16, min(140, (a // 24) * 24))
+                sh = max(36, (sh // 12) * 12)
+                variant = (seed + i) % 3
+            else:
+                variant = (seed + i) % 6
+            img = _f3d.smoke_puff_surface(warmth, variant, rr, min(140, a), (sh, sh - 2, sh + 2))
             s.blit(img, (int(sx + ox - rr), int(sy + cy_off + oy - rr)))
     draw.bounds_m = (size_m * 2.2, size_m * 2.2)
     return draw
@@ -361,9 +388,24 @@ def _sparks_fn(seed, age):
 
 
 def _reflection_fn(seed, t, heat):
+    mob = _mobile_fast()
+
     def draw(s, sx, sy, scale, z):
         w = max(8, int(2.6 * scale))
         h = max(6, int(3.1 * scale))
+        if mob:
+            cx, top = int(sx), int(sy)
+            for j in range(5):
+                yy = top + int(2 + j * h / 5)
+                wob = math.sin(t * .13 + j * 1.7 + seed) * w * .16
+                seg = w * (.58 - j * .08) * (.65 + .35 * math.sin(t * .21 + j * 2.3))
+                if seg <= 1:
+                    continue
+                k = max(0.25, heat * (1 - j / 6.0))
+                col = (int(215 * k), int(95 * k), int(34 * k))
+                pygame.draw.line(s, col, (cx + int(wob - seg / 2), yy),
+                                 (cx + int(wob + seg / 2), yy), 1)
+            return
         img = pygame.Surface((w, h), pygame.SRCALPHA)
         for j in range(9):
             yy = int(2 + j * h / 10)
@@ -379,16 +421,26 @@ def _reflection_fn(seed, t, heat):
     return draw
 
 
+_GLOW_CACHE = {}
+
+
 def _glow_fn(color, radius_m, pulse=0.0, t=0):
     def draw(s, sx, sy, scale, z):
         k = 1.0 + pulse * math.sin(t * .25)
         r = max(2, int(radius_m * scale * k))
-        d = r * 4 + 4
-        img = pygame.Surface((d, d), pygame.SRCALPHA)
-        c = d // 2
-        for rr, a in ((r * 2, 60), (int(r * 1.3), 120), (r, 235)):
-            if rr >= 1:
-                pygame.draw.circle(img, (*color, a), (c, c), rr)
+        key = (color, r)
+        img = _GLOW_CACHE.get(key)
+        if img is None:
+            if len(_GLOW_CACHE) >= 64:
+                _GLOW_CACHE.clear()
+            d = r * 4 + 4
+            img = pygame.Surface((d, d), pygame.SRCALPHA)
+            c = d // 2
+            for rr, a in ((r * 2, 60), (int(r * 1.3), 120), (r, 235)):
+                if rr >= 1:
+                    pygame.draw.circle(img, (*color, a), (c, c), rr)
+            _GLOW_CACHE[key] = img
+        c = img.get_width() // 2
         s.blit(img, (int(sx) - c, int(sy) - c))
     return draw
 
@@ -421,7 +473,8 @@ def _boat_light_fn(t):
 def _glitter_mesh(t):
     m = Mesh()
     rng = random.Random(7)
-    for i in range(120):
+    count = 36 if _mobile_fast() else 120
+    for i in range(count):
         gx = -32 + rng.random() * 36
         gz = 6 + rng.random() * 112
         tw = .5 + .5 * math.sin(t * .11 + i * 2.17)
@@ -634,7 +687,17 @@ def _missile_pos(m, u=None):
 
 class OilRigAttack3D:
     def __init__(self, width, height):
-        self.w, self.h = max(1, width // 2), max(1, height // 2)
+        self._out_size = (int(width), int(height))
+        if _mobile_fast():
+            cap_w = 360
+            if width > cap_w:
+                s = cap_w / float(width)
+                self.w = max(160, (int(round(width * s)) // 2) * 2)
+                self.h = max(100, (int(round(height * s)) // 2) * 2)
+            else:
+                self.w, self.h = max(1, width // 2), max(1, height // 2)
+        else:
+            self.w, self.h = max(1, width // 2), max(1, height // 2)
         self.r = Renderer(self.w, self.h, fog=FOG_COL, fog_start=40, fog_end=135)
         self.r.light.ambient, self.r.light.diffuse, self.r.light.sky = .5, .62, .1
         self.r.light.dir = (-0.45, 0.75, -0.5)
@@ -645,14 +708,21 @@ class OilRigAttack3D:
         self.boat = _boat_mesh()
         self.missile = _missile_mesh()
         self._bg = pygame.Surface((self.w, self.h))
+        self._rendered = pygame.Surface((self.w, self.h))
+        self._sky_base = self._build_sky_base()
+        self._cloud_surfs = self._build_clouds()
+        self._moon_surf = self._build_moon()
+        self._wreck_cache = {}
+        self._boat_faces = [(f[0], f[1], f[2], f[3], None, f[4]) for f in self.boat.faces]
+        self._missile_faces = [(f[0], f[1], f[2], f[3], None, f[4]) for f in self.missile.faces]
+        self._overlay_surf = None
         srng = random.Random(11)
         self._stars = [(srng.uniform(0, 1), srng.uniform(0, .42), srng.random())
-                       for _ in range(70)]
+                       for _ in range(36 if _mobile_fast() else 70)]
 
-    # ── screen-space sky (drawn into _bg under the 3D scene) ──
-    def _paint_sky(self, t, cam):
-        bg = self._bg
+    def _build_sky_base(self):
         w, h = self.w, self.h
+        s = pygame.Surface((w, h))
         horizon = int(h * .52)
         for y in range(h):
             if y < horizon:
@@ -660,40 +730,58 @@ class OilRigAttack3D:
                 c = (int(10 + 30 * f), int(17 + 35 * f), int(34 + 34 * f))
             else:
                 c = (36, 46, 60)
-            pygame.draw.line(bg, c, (0, y), (w, y))
+            pygame.draw.line(s, c, (0, y), (w, y))
+        mist = pygame.Surface((w, 14), pygame.SRCALPHA)
+        for yy in range(14):
+            a = int(26 * (1 - abs(yy - 7) / 7))
+            pygame.draw.line(mist, (*FOG_COL, a), (0, yy), (w, yy))
+        s.blit(mist, (0, horizon - 7))
+        return s
+
+    def _build_moon(self):
+        rad = 34
+        s = pygame.Surface((rad * 2, rad * 2), pygame.SRCALPHA)
+        for rr, a in ((34, 6), (26, 10), (19, 14), (14, 20), (11, 26)):
+            pygame.draw.circle(s, (190, 205, 225, a), (rad, rad), rr)
+        pygame.draw.circle(s, (224, 230, 234), (rad, rad), 9)
+        pygame.draw.circle(s, (200, 208, 214), (rad - 3, rad + 2), 3)
+        pygame.draw.circle(s, (210, 217, 222), (rad + 3, rad - 3), 2)
+        return s
+
+    def _build_clouds(self):
+        w = self.w
+        out = []
+        for i in range(4):
+            cw = int(w * (.3 + .09 * i))
+            ch = 8 + i * 3
+            cloud = pygame.Surface((cw, ch * 4), pygame.SRCALPHA)
+            for inset, a in ((0, 26), (1, 20), (2, 14)):
+                pygame.draw.ellipse(cloud, (16, 22, 36, a),
+                                    (inset * 6, inset * 3, cw - inset * 12, ch * 4 - inset * 6))
+            out.append((cw, cloud))
+        return out
+
+    # ── screen-space sky (drawn into _bg under the 3D scene) ──
+    def _paint_sky(self, t, cam):
+        bg = self._bg
+        w, h = self.w, self.h
+        horizon = int(h * .52)
+        bg.blit(self._sky_base, (0, 0))
         # stars
         for fx, fy, tw in self._stars:
             a = .35 + .65 * abs(math.sin(t * .05 + tw * 9))
             b = int(120 * a * (1 - fy * 1.8))
             if b > 12:
                 bg.set_at((int(fx * w), int(fy * horizon)), (b, b, int(b * 1.1)))
-        # moon + halo, slight parallax against the camera
+        # cached moon + halo
         mx = int(w * .21 - cam[0] * .45)
         my = int(h * .16 - (cam[1] - 8) * .8)
-        for rr, a in ((34, 6), (26, 10), (19, 14), (14, 20), (11, 26)):
-            glow = pygame.Surface((rr * 2, rr * 2), pygame.SRCALPHA)
-            pygame.draw.circle(glow, (190, 205, 225, a), (rr, rr), rr)
-            bg.blit(glow, (mx - rr, my - rr))
-        pygame.draw.circle(bg, (224, 230, 234), (mx, my), 9)
-        pygame.draw.circle(bg, (200, 208, 214), (mx - 3, my + 2), 3)
-        pygame.draw.circle(bg, (210, 217, 222), (mx + 3, my - 3), 2)
-        # slow cloud bands, soft and thin
-        for i in range(4):
-            cw = int(w * (.3 + .09 * i))
-            ch = 8 + i * 3
+        bg.blit(self._moon_surf, (mx - 34, my - 34))
+        # cached cloud bands
+        for i, (cw, cloud) in enumerate(self._cloud_surfs):
             cx = int((i * 260 + t * .05 * (1 + i * .3) - cam[0] * (.5 + i * .18)) % (w + cw) - cw // 2)
             cy = int(h * (.06 + .06 * i))
-            cloud = pygame.Surface((cw, ch * 4), pygame.SRCALPHA)
-            for inset, a in ((0, 26), (1, 20), (2, 14)):
-                pygame.draw.ellipse(cloud, (16, 22, 36, a),
-                                    (inset * 6, inset * 3, cw - inset * 12, ch * 4 - inset * 6))
             bg.blit(cloud, (cx, cy))
-        # horizon mist band
-        mist = pygame.Surface((w, 14), pygame.SRCALPHA)
-        for yy in range(14):
-            a = int(26 * (1 - abs(yy - 7) / 7))
-            pygame.draw.line(mist, (*FOG_COL, a), (0, yy), (w, yy))
-        bg.blit(mist, (0, horizon - 7))
 
     def _camera(self, t, shake, cuts):
         center, left, right, aftermath = cuts
@@ -754,7 +842,7 @@ class OilRigAttack3D:
             bob = .06 * math.sin(t * .09)
             verts = [tuple(m_apply(tf, v)[i] + (boat_x, .12 + bob, 22)[i]
                            for i in range(3)) for v in self.boat.verts]
-            r.add_dynamic(verts, [(f[0], f[1], f[2], f[3], None, f[4]) for f in self.boat.faces])
+            r.add_dynamic(verts, self._boat_faces)
             add(_wake_mesh(boat_x, t))
             r.add_sprite((boat_x - .5, 3.2, 22), _boat_light_fn(t), layer=6)
 
@@ -765,18 +853,47 @@ class OilRigAttack3D:
                 since = max(0, t - impact_frames[i])
                 heat = max(.55, 1.0 - since / 1400.0)
                 reduced = getattr(state, "reduced_motion", False)
-                # Shared local collapse pose; translate EVERY part to this rig.
-                # Keep geometry/materials continuous with the baked standing rig.
-                poses, sink = _collapse_parts(self.rig_parts, since, i, reduced)
-                flip = -1 if i == 2 else 1
+                # Cache collapsed wreck clipping AND GL packed vertex arrays so
+                # destroyed rigs never re-clip or re-pack hundreds of quads per frame.
+                if reduced or since >= COLLAPSE_FRAMES + 300:
+                    q_since = -1
+                elif since >= COLLAPSE_FRAMES:
+                    q_since = COLLAPSE_FRAMES + ((int(since) - COLLAPSE_FRAMES) // 24) * 24
+                elif _mobile_fast():
+                    q_since = (int(since) // 3) * 3
+                else:
+                    q_since = int(since)
                 char_t = smooth(clamp((since - COLLAPSE_FRAMES) / 500.0))
-                char_amt = 0.62 * char_t
-                tint = ((40, 38, 36), char_amt) if char_amt > 0.02 else None
-                for mesh, verts in zip(self.rig_parts, poses):
-                    wreck = _visible_wreck(mesh, _rig_world_vertices(verts, i))
-                    r.add_dynamic(wreck.verts,
-                                  [(f[0], f[1], f[2], f[3], None, f[4])
-                                   for f in wreck.faces], tint=tint)
+                char_q = round(0.62 * char_t, 2)
+                tint = ((40, 38, 36), char_q) if char_q > 0.02 else None
+                use_packed = hasattr(r, "add_packed") and hasattr(r, "pack")
+                wkey = (i, q_since, bool(reduced), char_q if use_packed else None, use_packed)
+                cached_w = self._wreck_cache.get(i)
+                if cached_w is not None and cached_w[0] == wkey:
+                    wrecks = cached_w[1]
+                else:
+                    poses, _sink = _collapse_parts(
+                        self.rig_parts,
+                        (COLLAPSE_FRAMES + 300) if q_since < 0 else q_since,
+                        i, reduced,
+                    )
+                    wrecks = []
+                    for mesh, verts in zip(self.rig_parts, poses):
+                        wreck = _visible_wreck(mesh, _rig_world_vertices(verts, i))
+                        wfaces = [(f[0], f[1], f[2], f[3], None, f[4]) for f in wreck.faces]
+                        if use_packed:
+                            rows = r.pack(wreck.verts, wfaces, tint=tint)
+                            if rows is not None:
+                                wrecks.append(rows)
+                        else:
+                            wrecks.append((wreck.verts, wfaces))
+                    self._wreck_cache[i] = (wkey, wrecks)
+                if use_packed:
+                    for rows in wrecks:
+                        r.add_packed(rows)
+                else:
+                    for wverts, wfaces in wrecks:
+                        r.add_dynamic(wverts, wfaces, tint=tint)
                 anchors = _rig_fire_anchors(since, i, reduced)
                 # Smaller flames reveal the collapse silhouette. Submerged
                 # sockets quench; the remaining oil fire sits on the water.
@@ -831,7 +948,7 @@ class OilRigAttack3D:
             behind = _missile_pos(m, max(0.0, m["t"] - .01))
             dirv = (ahead[0] - behind[0], ahead[1] - behind[1], ahead[2] - behind[2])
             mv = _orient_missile(self.missile, head, dirv)
-            r.add_dynamic(mv, [(f[0], f[1], f[2], f[3], None, f[4]) for f in self.missile.faces])
+            r.add_dynamic(mv, self._missile_faces)
             tail = _missile_pos(m, max(0.0, m["t"] - .004))
             r.add_sprite(tail, _glow_fn((255, 170, 70), .22, pulse=.1, t=t), layer=6)
 
@@ -854,8 +971,9 @@ class OilRigAttack3D:
                                  _smoke_fn(i * 37 + 2, t, 1.0, drift=.9, density=.5), layer=5)
 
         # rain falls straight down past the camera; two depths for parallax.
-        for i in range(64):
-            near = i < 40
+        rain_n = 20 if _mobile_fast() else 64
+        for i in range(rain_n):
+            near = i < (12 if _mobile_fast() else 40)
             fall = (t * (.55 if near else .34) + i * 3.71) % 15
             ry = 15.5 - fall
             rx = cam[0] + math.sin(i * 12.9898) * (24 if near else 55)
@@ -864,27 +982,34 @@ class OilRigAttack3D:
             col = (86, 104, 124) if near else (66, 80, 100)
             r.add_line3d((rx, ry, rz), (rx - .45, ry - ln, rz + .12), col, 1, layer=6)
 
-        rendered = self._bg.copy()
+        rendered = self._rendered
+        rendered.blit(self._bg, (0, 0))
         r.flush(rendered)
-        if (self.w, self.h) != (w, h):
-            rendered = pygame.transform.scale(rendered, (w, h))
         ox = 0 if getattr(state, "reduced_motion", False) else int(math.sin(t * .9) * min(2, shake / 7))
         oy = 0 if getattr(state, "reduced_motion", False) else int(math.cos(t * .7) * min(2, shake / 9))
-        surface.fill((0, 0, 0))
-        surface.blit(rendered, (ox, oy))
+        if ox == 0 and oy == 0 and (self.w, self.h) != (w, h):
+            pygame.transform.scale(rendered, (w, h), surface)
+        else:
+            out_s = pygame.transform.scale(rendered, (w, h)) if (self.w, self.h) != (w, h) else rendered
+            surface.fill((0, 0, 0))
+            surface.blit(out_s, (ox, oy))
         if not getattr(state, "reduced_motion", False) and any(0 <= t - f < 12 for f in impact_frames):
-            flash = pygame.Surface((w, h), pygame.SRCALPHA)
-            flash.fill((255, 165, 78, max(0, 75 - min(t - f for f in impact_frames if 0 <= t - f < 12) * 6)))
-            surface.blit(flash, (0, 0))
+            if self._overlay_surf is None or self._overlay_surf.get_size() != (w, h):
+                self._overlay_surf = pygame.Surface((w, h))
+            self._overlay_surf.fill((255, 165, 78))
+            self._overlay_surf.set_alpha(max(0, 75 - min(t - f for f in impact_frames if 0 <= t - f < 12) * 6))
+            surface.blit(self._overlay_surf, (0, 0))
         if t < 60:
-            veil = pygame.Surface((w, h), pygame.SRCALPHA)
-            veil.fill((0, 0, 0, max(0, min(255, int(255 * (1 - max(0, t) / 60))))))
-            surface.blit(veil, (0, 0))
+            if self._overlay_surf is None or self._overlay_surf.get_size() != (w, h):
+                self._overlay_surf = pygame.Surface((w, h))
+            self._overlay_surf.fill((0, 0, 0))
+            self._overlay_surf.set_alpha(max(0, min(255, int(255 * (1 - max(0, t) / 60)))))
+            surface.blit(self._overlay_surf, (0, 0))
 
 
 def draw_oilrig_attack_3d(surface, state, impact_frames, force=False, shot_frames=(850, 1270, 1710, 2320)):
     global _SCENE
     size = surface.get_size()
-    if _SCENE is None or (_SCENE.w * 2, _SCENE.h * 2) != size:
+    if _SCENE is None or _SCENE._out_size != size:
         _SCENE = OilRigAttack3D(*size)
     _SCENE.draw(surface, state, impact_frames, force, shot_frames)

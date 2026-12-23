@@ -10,9 +10,9 @@ Maps short target name -> (canonical CLI flag, one-line description).
 import os
 import sys
 DEV_JUMPS = {
-    # ── Mission 0 (RPE6 Phase 10 tutorial mission) ──
+    # ── File 00 (secret archive sweep, Manifest 114) ──
     "m0": ("--dev-mission0",
-           "Mission 0 - Depot (tutorial mission, playable)"),
+           "File 00 - Depot (unlisted archive sweep, Manifest 114)"),
     # ── Mission 1 ──
     "m1": ("--dev-m1",
            "Mission 1 opening handoff (dropoff radio cut, then playable)"),
@@ -118,7 +118,9 @@ DEV_JUMPS = {
                    "Mission 7 3D raid from checkpoint 2 (trucks cleared, barn fire next)"),
     "m7-finale": ("--dev-mission7-finale", "Mission 7 burning-farm night film"),
     "m7-choice": ("--dev-mission7-choice", "Mission 7 radio choice (sets the Mission 8 route)"),
-    "m7-outro": ("--dev-mission7-outro", "Mission 7 end, straight to mission complete (route defaults to duty)"),
+    "m7-outro": ("--dev-mission7-outro", "Mission 7 choice convergence flashback (--m8-route=duty|revenge)"),
+    "m7-outro-duty": ("--dev-mission7-outro-duty", "Mission 7 choice convergence flashback (Duty / Head of State)"),
+    "m7-outro-revenge": ("--dev-mission7-outro-revenge", "Mission 7 choice convergence flashback (Revenge / Old Friends)"),
     # ── Mission 8 (slice 1: Revenge route) ──
     "m8": ("--dev-mission8", "Mission 8 The Call, Revenge route from the top (meet beat)"),
     "m8-trap": ("--dev-mission8-trap", "Mission 8 3D trap fight on Route 12 (--m8-cp=1|2|3)"),

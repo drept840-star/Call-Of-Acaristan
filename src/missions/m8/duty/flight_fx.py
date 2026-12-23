@@ -253,29 +253,30 @@ def _maru_interior_accents(info):
     fy = float(info.get("floor_y", 0.574))
     px, py, pz = PINTLE_PIVOT_LOCAL
     sx, sy, sz = info.get("pilot_seat", (-0.42, 0.62, 1.92))
-    steel = (64, 68, 74)
-    dark = (26, 30, 34)
-    olive = (46, 54, 42)
-    pad = (32, 34, 38)
-    brass = (196, 158, 64)
-    warn_y = (214, 164, 38)
+    steel = (52, 58, 66)
+    dark = (20, 23, 28)
+    gunmetal = (26, 30, 36)
+    olive = (32, 36, 34)
+    pad = (24, 27, 32)
+    brass = (176, 142, 58)
+    warn_y = (166, 126, 34)
 
     # Seal the port doorway opening from the inside so the port cabin wall is intact
-    m.add(box(0.06, 1.66, 1.92, (34, 38, 34), center=(-1.02, fy + 0.83, 0.28)))
+    m.add(box(0.06, 1.66, 1.92, (22, 26, 30), center=(-1.02, fy + 0.83, 0.28)))
     for rz in (-0.30, 0.28, 0.86):
         m.add(box(0.08, 1.58, 0.05, dark, center=(-0.99, fy + 0.81, rz)))
 
-    # Starboard doorway ceiling lintel & padded header + fore/aft jambs (hides rotor mast)
-    m.add(box(0.18, 0.14, 1.94, pad, center=(0.96, 2.15, 0.28)))
-    m.add(box(0.24, 0.08, 1.96, dark, center=(0.92, 2.23, 0.28)))
-    m.add(box(0.12, 1.62, 0.10, pad, center=(0.98, fy + 0.81, 1.20)))
-    m.add(box(0.12, 1.62, 0.10, pad, center=(0.98, fy + 0.81, -0.65)))
+    # Starboard doorway ceiling lintel & slim gunmetal fore/aft jambs (unobtrusive left framing)
+    m.add(box(0.16, 0.12, 2.18, pad, center=(0.96, 2.16, 0.40)))
+    m.add(box(0.22, 0.08, 2.20, dark, center=(0.92, 2.23, 0.40)))
+    m.add(box(0.048, 1.62, 0.048, gunmetal, center=(0.95, fy + 0.81, 1.48)))
+    m.add(box(0.062, 1.62, 0.062, gunmetal, center=(0.98, fy + 0.81, -0.65)))
 
     # High-contrast yellow/black hazard caution sill along the starboard doorway edge
     for i in range(8):
         sz0 = -0.56 + i * 0.22
         scol = warn_y if (i % 2 == 0) else dark
-        m.add(box(0.14, 0.032, 0.21, scol, center=(0.98, fy + 0.012, sz0)))
+        m.add(box(0.12, 0.028, 0.21, scol, center=(0.98, fy + 0.012, sz0)))
 
     # Rigid floor-to-trunnion steel pintle stanchion post bolted to the starboard sill
     post_top_y = py - 0.055
@@ -305,25 +306,18 @@ def _maru_interior_accents(info):
     ):
         m.add(box(0.055, 0.032, 0.018, col, center=(sx + dx, dash_y + dy, dash_z), emissive=True))
     # Warm low-intensity amber cabin utility strip tucked below the ceiling beam
-    m.add(box(0.28, 0.022, 0.08, (232, 146, 68), center=(0.15, 2.15, 0.35), emissive=True))
+    m.add(box(0.26, 0.020, 0.06, (168, 128, 86), center=(0.15, 2.15, 0.35), emissive=True))
     return m
 
 
 def tanker_mesh(burned=False):
-    """Explosive Guard fuel tanker truck (gun-truck chassis + pressurized red-rust tank)."""
+    """Explosive Guard fuel tanker superstructure (gun-truck bed + cylindrical tank)."""
     key = ("tanker", bool(burned))
     m = _CACHE.get(key)
     if m is not None:
         return m
-    m = _CACHE[key] = Mesh()
-    tank_col = (34, 32, 30) if burned else tex("steel", like=(138, 46, 36), tint=True)
-    band_col = (44, 42, 40) if burned else (214, 168, 52)
-    frame_col = (24, 26, 28)
-    m.add(box(1.95, 1.38, 3.65, tank_col, center=(0.0, 2.24, -0.55)))
-    m.add(box(1.62, 0.24, 3.55, tank_col, center=(0.0, 3.00, -0.55)))
-    for bz in (-1.85, -0.55, 0.75):
-        m.add(box(2.02, 1.44, 0.14, band_col, center=(0.0, 2.24, bz), emissive=not burned))
-    m.add(box(0.32, 0.22, 0.32, frame_col, center=(0.0, 3.16, -0.55)))
+    from game import tanker3d
+    m = _CACHE[key] = tanker3d.build_bed_tank(burned=bool(burned))
     return m
 
 
@@ -460,7 +454,7 @@ def _ucilev_turbine_core_mesh():
 
 
 def tactical_lmg_mesh(base_mesh):
-    """Dark gunmetal LMG with clear front post + open-window reflex optic."""
+    """Dark parkerized gunmetal LMG with crisp contrast + sleek low-profile reflex optic."""
     m = _CACHE.get("tlmg_optic")
     if m is not None:
         return m
@@ -475,30 +469,48 @@ def tactical_lmg_mesh(base_mesh):
         col = f[1]
         if isinstance(col, (tuple, list)) and len(col) >= 3:
             avg = (col[0] + col[1] + col[2]) / 3.0
-            if avg > 150:
-                col = (int(col[0] * 0.34), int(col[1] * 0.36), int(col[2] * 0.40))
+            chroma = max(col[0], col[1], col[2]) - min(col[0], col[1], col[2])
+            if col[0] > col[2] + 35 and avg > 95:
+                # Muted tactical brass ammo belt links
+                col = (int(col[0] * 0.78), int(col[1] * 0.74), int(col[2] * 0.68))
+            elif avg > 170:
+                # White tactical polymer -> dark parkerized gunmetal
+                col = (26, 30, 36)
+            elif avg > 130:
+                # Receiver metal -> dark blued steel with crisp edge contrast
+                col = (34, 39, 46)
+            elif avg > 92 and chroma < 30:
+                # Bright steel -> cool brushed gunmetal highlights
+                col = (56, 62, 72)
+            else:
+                # Deepen dark steel/rubber slightly for silhouette punch
+                col = (max(14, int(col[0] * 0.78)),
+                       max(16, int(col[1] * 0.80)),
+                       max(20, int(col[2] * 0.88)))
         kept.append((f[0], col) + tuple(f[2:]))
     m.faces = kept
 
-    dark = (30, 34, 40)
-    steel = (52, 58, 66)
-    hood = (38, 42, 48)
+    dark = (20, 23, 28)
+    steel = (64, 72, 82)
+    hood = (30, 35, 42)
+    bevel = (48, 54, 64)
 
     # Restore center front sight post between protective wings + tritium tip
-    m.add(box(0.0036, 0.017, 0.004, (28, 32, 36), center=(0.0, 0.128, 0.545)))
-    m.add(box(0.0032, 0.0034, 0.0036, (145, 245, 155), center=(0.0, 0.137, 0.545), emissive=True))
+    m.add(box(0.0034, 0.016, 0.004, dark, center=(0.0, 0.128, 0.545)))
+    m.add(box(0.0030, 0.0032, 0.0034, (132, 224, 146), center=(0.0, 0.137, 0.545), emissive=True))
 
-    # Open-window holographic / reflex sight mounted on the top Picatinny rail
-    m.add(box(0.036, 0.014, 0.104, dark, center=(0.0, 0.133, 0.040)))
-    for bz in (0.008, 0.070):
-        m.add(box(0.004, 0.006, 0.008, (74, 80, 88), center=(-0.019, 0.133, bz)))
-    m.add(box(0.008, 0.016, 0.052, steel, center=(0.028, 0.147, 0.040)))
-    m.add(box(0.050, 0.0045, 0.036, hood, center=(0.0, 0.1415, OPTIC_Z)))
-    m.add(box(0.016, 0.003, 0.012, (22, 24, 28), center=(0.0, 0.143, 0.022)))
-    m.add(box(0.051, 0.0045, 0.032, hood, center=(0.0, 0.1805, OPTIC_Z)))
-    m.add(box(0.044, 0.0025, 0.028, steel, center=(0.0, 0.1835, OPTIC_Z)))
+    # Compact, low-profile chamfered reflex optic (clean aperture, no clunky empty box)
+    m.add(box(0.034, 0.011, 0.088, dark, center=(0.0, 0.133, 0.044)))
+    for bz in (0.014, 0.072):
+        m.add(box(0.0035, 0.005, 0.007, steel, center=(-0.018, 0.133, bz)))
+    m.add(box(0.007, 0.013, 0.040, bevel, center=(0.021, 0.144, 0.046)))
+    m.add(box(0.038, 0.0034, 0.034, hood, center=(0.0, 0.141, OPTIC_Z)))
+    m.add(box(0.034, 0.0028, 0.026, hood, center=(0.0, 0.1765, OPTIC_Z)))
+    m.add(box(0.028, 0.0018, 0.022, steel, center=(0.0, 0.1782, OPTIC_Z)))
     for sx in (-1.0, 1.0):
-        m.add(box(0.0040, 0.038, 0.034, hood, center=(sx * 0.0235, 0.1605, OPTIC_Z)))
+        m.add(box(0.0028, 0.032, 0.028, hood, center=(sx * 0.0182, 0.159, OPTIC_Z)))
+        # Corner chamfer lugs softening the optic aperture
+        m.add(box(0.0042, 0.0042, 0.026, bevel, center=(sx * 0.0162, 0.1745, OPTIC_Z)))
     _CACHE["tlmg_optic"] = m
     return m
 
@@ -671,10 +683,10 @@ def draw_cabin_and_gun(r, scene, hpos, hmat, hyaw, eye_w, gy_world, gp, lmg_mesh
                                           seed=300 + i, intensity=0.35 * rate * (1.0 - age_h)),
                          layer=2)
 
-    # Projected holographic reticle centered inside the open optic window
-    if ads_k > 0.30:
+    # Projected holographic reticle inside the reflex aperture (subtle at hip, bright in ADS)
+    if True:
         opt_pos = v_add(at, m_apply(basis, (0.0, SIGHT_Y, OPTIC_Z)))
-        alpha = int(245 * _clamp01((ads_k - 0.30) / 0.45))
+        alpha = int(78 + 168 * _clamp01((ads_k - 0.15) / 0.55))
 
         def _reticle(surface, sx, sy, scale, z, _a=alpha):
             tile = _reticle_surface(int(round(0.023 * scale)))
@@ -684,6 +696,13 @@ def draw_cabin_and_gun(r, scene, hpos, hmat, hyaw, eye_w, gy_world, gp, lmg_mesh
             surface.blit(tile, (int(sx - tile.get_width() * 0.5),
                                 int(sy - tile.get_height() * 0.5)))
 
+        def _gl_reticle(sx, sy, scale, z, _a=alpha):
+            px = max(6, (int(round(0.023 * scale)) // 2) * 2)
+            tile = _reticle_surface(px)
+            iw, ih = tile.get_size()
+            return ((("fl_ret", iw, ih), tile, int(sx - iw * 0.5), int(sy - ih * 0.5), iw, ih, False, _a / 255.0),)
+
+        _reticle._gl_surf = _gl_reticle
         _reticle.bounds_m = (0.022, 0.022)
         _reticle.bounds_cap_px = (64, 64)
         r.add_sprite(opt_pos, _reticle, layer=2)
@@ -719,14 +738,17 @@ def draw_vip_helicopter(r, pos, yaw, pitch, roll, tm, tail_hp_frac=1.0, down_t=-
     r.add_sprite(CS._xf((0.0, 0.18, -1.6), pos, yaw, pitch, roll),
                  _fx.beacon((255, 68, 48), 0.36, int(tm), period_ms=820.0, phase=0.0), layer=_fx.FX_LAYER)
 
-    # Sweeping nose searchlight cone
+    # Strong downward white searchlight cutting through the night haze onto the street
     nose = CS._xf((0.0, 0.58, 4.90), pos, yaw, pitch, roll)
-    r.add_sprite(nose, _fx.glow((238, 246, 255), 0.56, int(tm), intensity=1.15, max_px=24),
+    r.add_sprite(nose, _fx.glow((238, 246, 255), 1.05, int(tm), core=(255, 255, 255),
+                                intensity=1.85, max_px=42),
                  layer=_fx.FX_LAYER)
-    for idx, dist in enumerate((3.0, 6.8, 11.5)):
-        bp = CS._xf((0.0, 0.58 - dist * 0.52, 4.90 + dist * 0.85), pos, yaw, pitch, roll)
-        r.add_sprite(bp, _fx.haze((208, 224, 255), 0.60 + dist * 0.18, int(tm),
-                                  seed=910 + idx, intensity=0.20 * (1.0 - idx * 0.24)), layer=_fx.FX_LAYER)
+    sw_x = math.sin(tm * 0.00115) * 0.18
+    for idx, dist in enumerate((2.6, 6.2, 10.8, 16.5, 23.0)):
+        bp = CS._xf((dist * sw_x, 0.52 - dist * 0.78, 4.90 + dist * 0.58), pos, yaw, pitch, roll)
+        r.add_sprite(bp, _fx.haze((216, 232, 255), 0.72 + dist * 0.17, int(tm),
+                                  seed=910 + idx, intensity=0.28 * (1.0 - idx * 0.17)),
+                     layer=_fx.FX_LAYER)
 
     _b, _m, _t, info = CS.helicopter_parts()
     tp = CS._xf(info["tail_hub"], pos, yaw, pitch, roll)
@@ -914,8 +936,19 @@ def _rocket_puff_fn(warmth, seed, rad_m, alpha):
         rad = max(4, min(84, int(rad_m * scale)))
         if rad < 3:
             return
-        surf = F3D.smoke_puff_surface(warmth, seed % 6, rad, alpha, shade_col=(204, 206, 218))
+        surf = F3D.smoke_puff_surface(warmth, seed % 6, rad, alpha, shade_col=(188, 194, 210))
         s.blit(surf, (int(sx - rad), int(sy - rad)))
+
+    def _gl_surf(sx, sy, scale, z):
+        rad = max(4, min(84, int(rad_m * scale)))
+        if rad < 3:
+            return ()
+        rad_q = max(4, (rad // 2) * 2)
+        surf = F3D.smoke_puff_surface(warmth, seed % 6, rad_q, alpha, shade_col=(188, 194, 210))
+        iw, ih = surf.get_size()
+        return ((("fl_rpuff", warmth, seed % 6, rad_q, alpha), surf, int(sx - iw * 0.5), int(sy - ih * 0.5), iw, ih, False),)
+
+    draw._gl_surf = _gl_surf
     draw.bounds_m = (rad_m * 1.15, rad_m * 1.15)
     draw.bounds_cap_px = (144, 144)
     return draw
@@ -984,7 +1017,7 @@ def draw_booms_and_debris(r, booms, debris, puffs, brass, now, tm, flash_reducti
     if brass:
         bm = Mesh()
         for br in brass:
-            bm.add(box(0.014, 0.014, 0.052, (224, 186, 78), emissive=False),
+            bm.add(box(0.008, 0.008, 0.030, (198, 162, 68), emissive=False),
                    rot_y(br["ry"]), (br["x"], br["y"], br["z"]))
         _w.add(r, bm)
 
@@ -1008,6 +1041,17 @@ def _smoke_puff_fn(warmth, seed, rad_m, alpha):
             return
         surf = F3D.smoke_puff_surface(warmth, seed % 6, rad, alpha, shade_col=(44, 44, 48))
         s.blit(surf, (int(sx - rad), int(sy - rad)))
+
+    def _gl_surf(sx, sy, scale, z):
+        rad = max(3, min(86, int(rad_m * scale)))
+        if rad < 3:
+            return ()
+        rad_q = max(4, (rad // 2) * 2)
+        surf = F3D.smoke_puff_surface(warmth, seed % 6, rad_q, alpha, shade_col=(44, 44, 48))
+        iw, ih = surf.get_size()
+        return ((("fl_smk", warmth, seed % 6, rad_q, alpha), surf, int(sx - iw * 0.5), int(sy - ih * 0.5), iw, ih, False),)
+
+    draw._gl_surf = _gl_surf
     draw.bounds_m = (rad_m * 1.15, rad_m * 1.15)
     draw.bounds_cap_px = (172, 172)
     return draw
@@ -1223,26 +1267,42 @@ def draw_gorge_snow(r, hpos, hv, now, reduced_motion=False, hyaw=0.0):
 
 
 def draw_air_streaks(r, hpos, hv, now, reduced_motion=False, hyaw=0.0):
-    """Layered night mist/wind streaks flowing past the helicopter to convey airspeed."""
+    """Oblique November rain and slipstream streaks coupled to helicopter airspeed."""
     if reduced_motion or hv < 2.0:
         return
-    col = (56, 68, 92)
     yr = math.radians(hyaw)
     fx, fz = math.sin(yr), math.cos(yr)
     rx, rz = math.cos(yr), -math.sin(yr)
-    ln = 1.45 if hv > 20.0 else 0.75
-    for i in range(22):
-        df = ((i * 2.1 - now * hv) % 44.0) - 22.0
-        ox = ((i * 73) % 31 - 15) * 1.15
-        oy = ((i * 41) % 15 - 5) * 0.55
-        if abs(ox) < 3.4:
-            ox += 3.8 if ox >= 0 else -3.8
+    # Near-field sharp oblique rain driven by forward airspeed + falling rain velocity
+    spd_f = max(8.0, hv)
+    ln_f = clamp(spd_f * 0.044, 0.55, 1.75)
+    drop_y = 0.62 if hv > 20.0 else 0.95
+    col_near = (96, 114, 142)
+    col_mid = (64, 78, 104)
+    for i in range(44):
+        near = (i < 22)
+        span_f = 34.0 if near else 56.0
+        df = ((i * 2.37 - now * spd_f * (1.05 if near else 0.85)) % span_f) - span_f * 0.42
+        if near:
+            ox = 3.2 + ((i * 53) % 19) * 0.78
+            oy = (((i * 29) % 17 - 8) - (now * 11.5 + i * 0.67) % 11.0) * 0.52
+            col = col_near
+            ln = ln_f
+            dy = drop_y
+        else:
+            ox = ((i * 73) % 35 - 12) * 1.25
+            if abs(ox) < 3.8:
+                ox += 4.2 if ox >= 0 else -4.2
+            oy = (((i * 41) % 19 - 7) - (now * 9.0 + i * 0.51) % 13.0) * 0.65
+            col = col_mid
+            ln = ln_f * 1.25
+            dy = drop_y * 1.15
         p0 = (
             hpos[0] + fx * df + rx * ox,
-            max(2.0, hpos[1] + oy),
+            max(1.6, hpos[1] + oy),
             hpos[2] + fz * df + rz * ox,
         )
-        p1 = (p0[0] - fx * ln, p0[1], p0[2] - fz * ln)
+        p1 = (p0[0] - fx * ln - rx * 0.14, p0[1] - dy, p0[2] - fz * ln - rz * 0.14)
         r.add_line3d(p0, p1, col, 1, layer=2)
 
 

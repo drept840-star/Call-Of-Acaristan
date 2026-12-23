@@ -54,7 +54,7 @@ meta = _load_meta()
 def player_harness(shots, fades=True):
     now, routes, ambience, cues = [1000], [], [], []
     pygame = SimpleNamespace(
-        KEYDOWN=1, K_ESCAPE=27, K_RETURN=13, K_SPACE=32,
+        KEYDOWN=1, MOUSEBUTTONDOWN=2, K_ESCAPE=27, K_RETURN=13, K_SPACE=32,
         time=SimpleNamespace(get_ticks=lambda: now[0]),
         event=SimpleNamespace(Event=lambda typ, **kw: SimpleNamespace(type=typ, **kw)),
         mouse=SimpleNamespace(set_visible=lambda value: None))

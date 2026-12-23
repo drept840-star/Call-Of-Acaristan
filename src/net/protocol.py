@@ -12,6 +12,7 @@ shapes: control/chat/actions stay reliable, while stale motion updates can be
 skipped instead of waiting behind a lost packet.
 """
 
+import ipaddress
 import json
 import math
 import zlib
@@ -72,6 +73,10 @@ T_ACTION = "act"          # reliable one-shot player action over control TCP
 T_UDP_HELLO = "udph"      # token-authenticated client -> host datagram probe
 T_UDP_ACK = "udpa"        # host -> client datagram-path confirmation
 T_UDP_FALLBACK = "udpf"  # client -> host, stop sending snapshots on UDP
+T_UDP_CAND = "udpc"      # reliable TCP exchange of UDP hole-punch candidates
+T_UDP_JOIN = "udpj"      # direct pure-UDP join handshake (zero TCP required)
+T_UDP_WELCOME = "udpw"   # host -> client pure-UDP join confirmation or kick
+MAX_UDP_CANDIDATES = 8
 T_JOIN_MATCH = "joinmatch"
 # T_YOU is host -> client, sent once when a connection is accepted: it tells
 # the client which roster slot it owns. Without it a client had no way to
@@ -111,6 +116,13 @@ T_PONG = "pong"
 # Client -> host, an intentional leave. Unlike a broken link this releases the
 # player's temporary reconnect reservation immediately.
 T_MATCH_LEAVE = "mleave"
+T_BUY = "buy"             # reliable client -> host Defusal Buy Menu purchase
+T_MAP_VOTE = "mvote"      # client -> host postmatch map vote {"m": map_key}
+T_LOBBY_CMD = "lcmd"      # client -> host postmatch lobby intent {"c": cmd}
+LOBBY_CMD_REMATCH = "rematch"
+LOBBY_CMD_LOBBY = "lobby"
+LOBBY_CMD_DEPLOY = "deploy"
+LOBBY_CMDS = (LOBBY_CMD_REMATCH, LOBBY_CMD_LOBBY, LOBBY_CMD_DEPLOY)
 TEAM_PICK_IPA = 0
 TEAM_PICK_KRAP = 1
 TEAM_PICK_TEAMS = (TEAM_PICK_IPA, TEAM_PICK_KRAP)
@@ -139,11 +151,24 @@ WPN_OS12 = 1
 WPN_K9 = 2
 WPN_NONE = 3
 WPN_SHOTGUN = 4
-WPN_BY_NAME = {"pistol": WPN_PISTOL, "os12": WPN_OS12, "k9": WPN_K9,
-               "shotgun": WPN_SHOTGUN}
-WPN_NAMES = {WPN_PISTOL: "pistol", WPN_OS12: "os12", WPN_K9: "k9", WPN_NONE: "none",
-             WPN_SHOTGUN: "shotgun"}
-
+WPN_SUPP_PISTOL = 5
+WPN_KG74U = 6
+WPN_AKM = 7
+WPN_SNIPER = 8
+WPN_LMG = 9
+WPN_TACTICAL_LMG = 10
+WPN_BY_NAME = {
+    "pistol": WPN_PISTOL, "os12": WPN_OS12, "k9": WPN_K9,
+    "shotgun": WPN_SHOTGUN, "suppressed_pistol": WPN_SUPP_PISTOL,
+    "kg74u": WPN_KG74U, "akm": WPN_AKM, "sniper": WPN_SNIPER,
+    "lmg": WPN_LMG, "tactical_lmg": WPN_TACTICAL_LMG,
+}
+WPN_NAMES = {
+    WPN_PISTOL: "pistol", WPN_OS12: "os12", WPN_K9: "k9", WPN_NONE: "none",
+    WPN_SHOTGUN: "shotgun", WPN_SUPP_PISTOL: "supp 9mm",
+    WPN_KG74U: "kg-74u", WPN_AKM: "guard ak", WPN_SNIPER: "sniper",
+    WPN_LMG: "field lmg", WPN_TACTICAL_LMG: "tact lmg",
+}
 
 
 def encode(obj):
@@ -175,7 +200,6 @@ def checksum(text):
     interpreter run), so a given player keeps the same colour between runs.
     """
     return zlib.crc32(text.encode("utf-8")) & 0xFFFFFFFF
-
 
 CHAT_COLORS = (
     (180, 180, 180),
@@ -241,7 +265,6 @@ def normalize_rows(raw_list):
             out.append(row)
     return out
 
-
 # ── Snapshot codec ──────────────────────────────────────────────────────
 # A snapshot is the host's authoritative world at one tick, sent to every
 # client. Two properties matter, and both are about the wire rather than the
@@ -289,6 +312,13 @@ F_SPRINTING = 1 << 3
 # "reloading" is a level the host broadcasts for as long as it lasts. Reusing
 # one bit for both would make a late duplicate packet restart a reload.
 F_RELOAD = 1 << 4
+# Direct-3D input flags (additive; omitted by 2D clients and bots):
+#   F_LOCAL_MOVE  mx/my are strafe/forward in the player's aim frame
+#   F_ADS         aiming down sights (tighter cone, slower walk, aim stance)
+F_LOCAL_MOVE = 1 << 5
+F_ADS = 1 << 6
+# Hold [E] interact (Defusal bomb plant / defuse)
+F_INTERACT = 1 << 7
 
 # Entity field 9 is the input sequence the host has CONSUMED for this player,
 # not the sequence it last received. Client-side prediction replays every input
@@ -331,7 +361,7 @@ TICK_RATE = 60
 MAX_SCOREBOARD_ROWS = 16
 MAX_PICKUPS = 64
 MAX_LOBBY_PLAYERS = 8
-SESSION_PHASES = ("lobby", "countdown", "playing")
+SESSION_PHASES = ("lobby", "warmup", "countdown", "playing")
 # Identity. A name is drawn above a sprite, in the kill feed and in the
 # scoreboard strip, so 16 characters is what those layouts can actually
 # show; a longer one is truncated rather than wrapped.
@@ -360,9 +390,71 @@ EV_SPAWN = 3     # a player  b -  c -  d x  e y
 # client sees ammo counts arrive twice a second, which is not the same
 # moment. Without it a dry trigger pull is completely silent.
 EV_EMPTY = 4     # a player  b -  c -  d x  e y
+# Additive headshot confirmation (paired with EV_HIT / EV_KILL so older
+# clients and tests keep their exact EV_HIT contract).
+EV_HEADSHOT = 5  # a shooter  b victim  c damage  d x  e y
+# Additive 3D per-hit impact point (emitted only for 3D shots so 2D clients
+# and tests see the exact legacy event stream).
+EV_WOUND = 6     # a shooter  b victim  c pack_wound(y_m, zone, wpn)  d hit_x  e hit_y
+# Additive killstreak / shutdown and assist events (6-slot positional).
+EV_STREAK = 7    # a killer  b streak_n  c 1=shutdown/0=streak  d x  e y
+EV_ASSIST = 8    # a assister  b victim  c killer  d x  e y
+# Additive 3D remote-shot sync (emitted only for 3D shots so 2D streams stay exact).
+EV_SHOT = 9      # a shooter  b pack_shot(wpn, y_m, hit)  c pack_pitch(deg)  d end_x  e end_y
+# Additive Bomb Defusal event (plant/defuse/explode/drop/beep/buy)
+EV_BOMB = 10     # a actor_or_team  b bomb_ev_code  c detail  d x  e y
+# Additive tactical utility event (throw/smoke/molotov/flash)
+EV_UTIL = 11     # a actor  b util_ev_code  c detail  d x  e y
 EV_FIELDS = 6
 # A peer must not be able to make us allocate an unbounded event list.
 MAX_EVENTS_PER_PACKET = 64
+
+_WOUND_ZONES = ("chest", "head", "pelvis", "legs")
+_WOUND_ZONE_ID = {name: i for i, name in enumerate(_WOUND_ZONES)}
+
+
+def pack_wound(y_m, zone="chest", weapon=WPN_PISTOL):
+    """Pack (y_metres, zone, weapon) into 0..16383 (fits inside _clamp_coord)."""
+    try:
+        y_cm = max(0, min(255, int(round(float(y_m) * 100.0))))
+    except (TypeError, ValueError):
+        y_cm = 115
+    zid = _WOUND_ZONE_ID.get(zone, 0) & 0x03
+    wid = int(weapon) & 0x0F
+    return (wid << 10) | (zid << 8) | y_cm
+
+
+def unpack_wound(packed):
+    """Unpack ``pack_wound`` -> ``(y_m, zone_str, weapon_id)``."""
+    val = int(packed) & 0x3FFF
+    return (val & 0xFF) / 100.0, _WOUND_ZONES[(val >> 8) & 0x03], (val >> 10) & 0x0F
+
+
+def pack_shot(weapon=WPN_PISTOL, y_m=1.32, hit=False):
+    """Pack (weapon_id, impact_y_m, hit_player) into 0..65535."""
+    wid = int(weapon) & 0x0F
+    hbit = 1 if hit else 0
+    try:
+        y_cm = max(0, min(2047, int(round(float(y_m) * 100.0))))
+    except (TypeError, ValueError):
+        y_cm = 132
+    return (y_cm << 5) | (hbit << 4) | wid
+
+
+def unpack_shot(packed):
+    """Unpack ``pack_shot`` -> ``(weapon_id, y_m, hit_player)``."""
+    val = int(packed) & 0xFFFF
+    return val & 0x0F, (val >> 5) / 100.0, bool((val >> 4) & 1)
+
+
+def pack_pitch(pitch_deg):
+    """Encode clamped 3D pitch (-65..65 deg) as non-negative uint 0..1300."""
+    return int(round((_clamp_pitch(pitch_deg) + 65.0) * 10.0))
+
+
+def unpack_pitch(packed):
+    """Decode ``pack_pitch`` back into -65..65 degrees."""
+    return _clamp_pitch((int(packed) / 10.0) - 65.0)
 
 
 def _clamp_coord(v):
@@ -385,6 +477,17 @@ def _wrap_angle(v):
     if f != f or f in (float("inf"), float("-inf")):
         return 0.0
     return f % 360.0
+
+
+def _clamp_pitch(v):
+    """Coerce 3D look pitch to a finite float in -65..65 deg. Never raises."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    if f != f or f in (float("inf"), float("-inf")):
+        return 0.0
+    return max(-65.0, min(65.0, f))
 
 
 def make_entity(eid, kind, x, y, angle=0.0, hp=100, state=PS_IDLE,
@@ -526,7 +629,6 @@ def default_name(player_id):
     except (TypeError, ValueError):
         return DEFAULT_PLAYER_NAME
 
-
 MAX_APPEARANCE_KEYS = 8
 APPEARANCE_ID_CHARS = 32
 APPEARANCE_GUNS = 4
@@ -570,7 +672,7 @@ def clean_appearance(raw):
 
 
 def make_join_match(map_name=None, name=None, appearance=None, token=None,
-                    resume=None, version=None, build=None):
+                    resume=None, version=None, build=None, machine=None):
     """Client -> host: the FIRST packet a match client sends.
 
     A listening socket accepts anything that connects to it, and the host
@@ -619,6 +721,9 @@ def make_join_match(map_name=None, name=None, appearance=None, token=None,
         msg["v"] = version.strip()[:16]
     if isinstance(build, str) and build.strip():
         msg["b"] = build.strip()[:16]
+    mach = clean_token(machine)
+    if mach:
+        msg["m"] = mach
     return msg
 
 
@@ -675,6 +780,13 @@ def join_match_build(msg):
         return ""
     b = msg.get("b")
     return b.strip()[:16] if isinstance(b, str) else ""
+
+
+def join_match_machine(msg):
+    """The anonymized machine tag announced at join, or ''."""
+    if not is_join_match(msg):
+        return ""
+    return clean_token(msg.get("m"))
 
 
 def join_match_name(msg):
@@ -805,6 +917,58 @@ def parse_team_pick(msg):
     if isinstance(team, bool) or not isinstance(team, int):
         return None
     return team if team in TEAM_PICK_TEAMS else None
+
+
+def make_buy(item_id):
+    """Client -> host: request purchase of Buy Menu item ``item_id``."""
+    if not isinstance(item_id, str) or not item_id:
+        return None
+    return {"t": T_BUY, "i": item_id[:24]}
+
+
+def parse_buy(msg):
+    """Validate a Defusal buy request -> item_id str or None."""
+    if not isinstance(msg, dict) or msg.get("t") != T_BUY:
+        return None
+    val = msg.get("i")
+    return val[:24] if (isinstance(val, str) and val) else None
+
+
+def make_map_vote(map_name):
+    """Client -> host: vote for *map_name* at the postmatch intermission.
+
+    The host re-validates the key against its own mode's map list; this only
+    bounds the string so a peer cannot make the host carry an unbounded one.
+    """
+    if not isinstance(map_name, str) or not map_name.strip():
+        return None
+    return {"t": T_MAP_VOTE, "m": map_name.strip()[:32]}
+
+
+def parse_map_vote(msg):
+    """The voted map key, or None when this is not a valid map vote."""
+    if not isinstance(msg, dict) or msg.get("t") != T_MAP_VOTE:
+        return None
+    val = msg.get("m")
+    if not isinstance(val, str) or not val.strip():
+        return None
+    return val.strip()[:32]
+
+
+def make_lobby_cmd(cmd):
+    """Client -> host: postmatch lobby intent ("rematch" | "lobby")."""
+    if cmd not in LOBBY_CMDS:
+        return None
+    return {"t": T_LOBBY_CMD, "c": cmd}
+
+
+def parse_lobby_cmd(msg):
+    """The lobby command, or None. "deploy" parses (a client may send it)
+    but only the host acts on its own deploy - see MatchScreen."""
+    if not isinstance(msg, dict) or msg.get("t") != T_LOBBY_CMD:
+        return None
+    cmd = msg.get("c")
+    return cmd if cmd in LOBBY_CMDS else None
 
 
 def make_kick(reason="removed by the host"):
@@ -951,14 +1115,130 @@ def parse_udp_ack(msg, expected_token=None, expected_nonce=None):
     return token, nonce, tick
 
 
-def make_action(seq, weapon=None, cycle=False):
-    """Reliable one-shot switch request, kept off the lossy input channel."""
+def _clean_udp_candidate(pair):
+    """Validate one [ipv4, port] hole-punch candidate, or None."""
+    if not isinstance(pair, (list, tuple)) or len(pair) < 2:
+        return None
+    raw_ip, raw_port = pair[0], pair[1]
+    if not isinstance(raw_ip, str) or isinstance(raw_port, bool):
+        return None
+    try:
+        ip = ipaddress.IPv4Address(raw_ip.strip())
+        port = int(raw_port)
+    except (ipaddress.AddressValueError, TypeError, ValueError):
+        return None
+    if (ip.is_unspecified or ip.is_multicast or str(ip) == "255.255.255.255"
+            or not 1 <= port <= 65535):
+        return None
+    return (str(ip), port)
+
+
+def make_udp_candidates(candidates):
+    """Build a reliable candidate-list packet for direct P2P UDP punching."""
+    out = []
+    seen = set()
+    for pair in candidates or ():
+        cand = _clean_udp_candidate(pair)
+        if cand is not None and cand not in seen:
+            seen.add(cand)
+            out.append([cand[0], cand[1]])
+            if len(out) >= MAX_UDP_CANDIDATES:
+                break
+    return {"t": T_UDP_CAND, "c": out} if out else None
+
+
+def parse_udp_candidates(msg):
+    """Validate inbound UDP hole-punch candidates -> tuple of (ip, port) or None."""
+    if not isinstance(msg, dict) or msg.get("t") != T_UDP_CAND:
+        return None
+    raw = msg.get("c")
+    if not isinstance(raw, (list, tuple)):
+        return None
+    out = []
+    seen = set()
+    for pair in raw[:MAX_UDP_CANDIDATES * 2]:
+        cand = _clean_udp_candidate(pair)
+        if cand is not None and cand not in seen:
+            seen.add(cand)
+            out.append(cand)
+            if len(out) >= MAX_UDP_CANDIDATES:
+                break
+    return tuple(out) if out else None
+
+
+def make_udp_join(join_msg, nonce):
+    """Wrap a joinmatch payload with a client nonce for direct pure-UDP join."""
+    if not is_join_match(join_msg):
+        return None
+    out = dict(join_msg)
+    out["t"] = T_UDP_JOIN
+    out["jn"] = int(nonce) & 0xFFFFFFFF
+    return out
+
+
+def parse_udp_join(msg):
+    """Validate a pure-UDP join packet -> (joinmatch_dict, nonce) or None."""
+    if not isinstance(msg, dict) or msg.get("t") != T_UDP_JOIN:
+        return None
+    nonce = msg.get("jn")
+    if (not isinstance(nonce, int) or isinstance(nonce, bool)
+            or not 0 <= nonce <= 0xFFFFFFFF):
+        return None
+    inner = dict(msg)
+    inner["t"] = T_JOIN_MATCH
+    inner.pop("jn", None)
+    return inner, nonce
+
+
+def make_udp_welcome(nonce, assign_msg=None, kick_reason=None):
+    """Host -> client reply to T_UDP_JOIN (assign fields or kick reason)."""
+    out = {"t": T_UDP_WELCOME, "jn": int(nonce) & 0xFFFFFFFF}
+    if kick_reason is not None:
+        out["k"] = str(kick_reason)[:120]
+        return out
+    if not isinstance(assign_msg, dict) or assign_msg.get("t") != T_YOU:
+        return None
+    for k, v in assign_msg.items():
+        if k != "t":
+            out[k] = v
+    return out
+
+
+def parse_udp_welcome(msg, expected_nonce=None):
+    """Validate a pure-UDP join reply -> (assign_dict_or_None, kick_or_None) or None."""
+    if not isinstance(msg, dict) or msg.get("t") != T_UDP_WELCOME:
+        return None
+    nonce = msg.get("jn")
+    if (not isinstance(nonce, int) or isinstance(nonce, bool)
+            or not 0 <= nonce <= 0xFFFFFFFF):
+        return None
+    if expected_nonce is not None and nonce != int(expected_nonce):
+        return None
+    if "k" in msg:
+        return None, str(msg.get("k") or "join rejected")[:120]
+    inner = dict(msg)
+    inner["t"] = T_YOU
+    inner.pop("jn", None)
+    if parse_assign(inner) is None:
+        return None
+    return inner, None
+
+
+def make_action(seq, weapon=None, cycle=False, drop=False, pickup=False,
+                throw=0):
+    """Reliable one-shot weapon switch / drop / pickup / utility throw request."""
     msg = {"t": T_ACTION, "q": int(seq) & 0xFFFFFFFF}
     if weapon is not None:
         msg["w"] = int(weapon) & 0xFF
     if cycle:
         msg["c"] = 1
-    return msg if (weapon is not None or cycle) else None
+    if drop:
+        msg["dr"] = 1
+    if pickup:
+        msg["pu"] = 1
+    if throw:
+        msg["th"] = int(throw) & 0xFF
+    return msg if (weapon is not None or cycle or drop or pickup or throw) else None
 
 
 def parse_action(msg):
@@ -982,7 +1262,20 @@ def parse_action(msg):
             return None
     if msg.get("c"):
         out["wcycle"] = 1
-    return out if ("w" in out or out.get("wcycle")) else None
+    if msg.get("dr"):
+        out["wdrop"] = 1
+    if msg.get("pu"):
+        out["wpickup"] = 1
+    if "th" in msg:
+        try:
+            th = int(msg["th"])
+            if 1 <= th <= 0xFF:
+                out["wthrow"] = th
+        except (TypeError, ValueError):
+            pass
+    return (out if ("w" in out or out.get("wcycle")
+                    or out.get("wdrop") or out.get("wpickup")
+                    or out.get("wthrow")) else None)
 
 
 def assign_resumed(msg):
@@ -991,7 +1284,6 @@ def assign_resumed(msg):
         return False
     value = msg.get("resumed")
     return isinstance(value, int) and not isinstance(value, bool) and value == 1
-
 
 # ── Authoritative events ─────────────────────────────────────────────────
 # The host states what happened; the client only presents it. Before this,
@@ -1074,13 +1366,142 @@ def parse_events(msg):
                 int(ev[0]) & 0xFF,
                 int(ev[1]) & 0xFFFF,
                 int(ev[2]) & 0xFFFF,
-                int(float(ev[3]) & 0x7FFFFFFF),
+                int(float(ev[3])) & 0x7FFFFFFF,
                 _clamp_coord(ev[4]),
                 _clamp_coord(ev[5]),
             ))
         except (TypeError, ValueError):
             continue
     return tick, out
+
+
+def _clean_defusal_state(raw):
+    """Validate and bound the additive Defusal round/bomb/economy state block."""
+    if not isinstance(raw, dict):
+        return None
+    out = {}
+    for k in ("r", "win_r", "half_r", "pistol", "atk", "clk", "bc", "fuse",
+              "act_p", "buy", "wt"):
+        if k in raw:
+            try:
+                out[k] = int(raw[k])
+            except (TypeError, ValueError):
+                pass
+    for k in ("bx", "by"):
+        if k in raw:
+            out[k] = _clamp_coord(raw[k])
+    if "act_u" in raw:
+        try:
+            out["act_u"] = max(0.0, min(1.0, float(raw["act_u"])))
+        except (TypeError, ValueError):
+            out["act_u"] = 0.0
+    for k, lim in (("phase", 16), ("bs", 16), ("site", 4), ("act_k", 12),
+                   ("bnr", 40), ("sub", 56)):
+        v = raw.get(k)
+        if isinstance(v, str):
+            out[k] = v[:lim]
+    for tk in ("rs", "ls", "alive", "cash", "plants", "defuses"):
+        tbl = raw.get(tk)
+        if isinstance(tbl, dict):
+            clean = {}
+            for kk, vv in list(tbl.items())[:MAX_SCOREBOARD_ROWS]:
+                try:
+                    clean[str(int(kk))] = int(vv)
+                except (TypeError, ValueError):
+                    continue
+            out[tk] = clean
+    for lk in ("helm", "kit"):
+        out[lk] = _dead_slots(raw.get(lk))
+    return out if out else None
+
+
+def _telemetry_table(raw):
+    """Normalize per-slot postmatch telemetry {slot: {hs,best,dmg}}.
+
+    Additive and bounded like every other table here: a row that is not a
+    dict of sane ints is dropped, never raised on, on either direction.
+    """
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for k, v in list(raw.items())[:MAX_SCOREBOARD_ROWS]:
+        if not isinstance(v, dict):
+            continue
+        try:
+            pid = int(k) & 0xFFFF
+            row = {f: max(0, min(0x7FFFFFFF, int(v.get(f, 0))))
+                   for f in ("hs", "best", "dmg")}
+        except (TypeError, ValueError):
+            continue
+        if row["hs"] or row["best"] or row["dmg"]:
+            out[str(pid)] = row
+    return {"telemetry": out} if out else {}
+
+
+def _map_votes_tables(state):
+    """Publish the host's live vote tally + candidate list, both bounded."""
+    out = {}
+    votes = state.get("map_votes")
+    if isinstance(votes, dict):
+        clean = {}
+        for k, v in list(votes.items())[:MAX_SCOREBOARD_ROWS]:
+            if not isinstance(k, str) or not k:
+                continue
+            try:
+                clean[k[:32]] = max(0, min(0xFFFF, int(v)))
+            except (TypeError, ValueError):
+                continue
+        if clean:
+            out["map_votes"] = clean
+    cands = state.get("vote_maps")
+    if isinstance(cands, (list, tuple)):
+        clean_c = [str(c)[:32] for c in cands[:MAX_SCOREBOARD_ROWS]
+                   if isinstance(c, str) and c]
+        if clean_c:
+            out["vote_maps"] = clean_c
+    return out
+
+
+def _clean_util_state(raw):
+    """Validate and bound the additive tactical utility state block."""
+    if not isinstance(raw, dict):
+        return None
+    out = {}
+    inv = raw.get("inv")
+    if isinstance(inv, dict):
+        clean_inv = {}
+        for k, v in list(inv.items())[:MAX_SCOREBOARD_ROWS]:
+            if not isinstance(v, (list, tuple)):
+                continue
+            try:
+                clean_inv[str(int(k))] = [int(u) & 0xFF for u in v[:4]]
+            except (TypeError, ValueError):
+                continue
+        if clean_inv:
+            out["inv"] = clean_inv
+    for key, n_cols in (("proj", 5), ("zones", 7)):
+        rows = raw.get(key)
+        if isinstance(rows, (list, tuple)):
+            clean_r = []
+            for row in rows[:16]:
+                if not isinstance(row, (list, tuple)) or len(row) < n_cols:
+                    continue
+                try:
+                    if key == "proj":
+                        clean_r.append([int(row[0]) & 0xFFFF, int(row[1]) & 0xFF,
+                                        _clamp_coord(row[2]), _clamp_coord(row[3]),
+                                        max(0.0, min(20.0, float(row[4])))])
+                    else:
+                        clean_r.append([int(row[0]) & 0xFFFF, int(row[1]) & 0xFF,
+                                        _clamp_coord(row[2]), _clamp_coord(row[3]),
+                                        max(8, min(600, int(row[4]))),
+                                        max(0, min(0xFFFF, int(row[5]))),
+                                        max(1, min(0xFFFF, int(row[6])))])
+                except (TypeError, ValueError):
+                    continue
+            if clean_r:
+                out[key] = clean_r
+    return out if out else None
 
 
 def make_match_state(state):
@@ -1132,10 +1553,33 @@ def make_match_state(state):
             msg["score_limit"] = max(1, min(99, int(state["score_limit"])))
         except (TypeError, ValueError):
             pass
-    # Small int-keyed maps: teams and ammo. JSON turns int keys into strings,
-    # so these are normalised to strings here and back at the parse site.
+    # Authoritative map key + host-owned intermission expiry (additive;
+    # older readers simply never see them and keep their assign-packet map).
+    map_name = state.get("map_name")
+    if isinstance(map_name, str) and map_name:
+        msg["map_name"] = map_name[:32]
+    if state.get("intermission_expired"):
+        msg["intermission_expired"] = 1
+    msg.update(_telemetry_table(state.get("telemetry")))
+    msg.update(_map_votes_tables(state))
+    if "bot_count" in state:
+        try:
+            msg["bot_count"] = max(0, min(7, int(state["bot_count"])))
+        except (TypeError, ValueError):
+            pass
+    ut = _clean_util_state(state.get("util"))
+    if ut is not None:
+        msg["util"] = ut
+    # Small int-keyed maps: teams, ammo, reserve, armour, assists, streaks.
+    # JSON turns int keys into strings, so these are normalised to strings here
+    # and back at the parse site.
+    if state.get("overtime"):
+        msg["overtime"] = 1
     for src, dst in (("teams", "teams"), ("team_scores", "team_scores"),
-                     ("ammo", "ammo")):
+                     ("ammo", "ammo"), ("reserve", "reserve"),
+                     ("armour", "armour"), ("assists", "assists"),
+                     ("streaks", "streaks"), ("plants", "plants"),
+                     ("defuses", "defuses")):
         table = state.get(src)
         if isinstance(table, dict):
             out = {}
@@ -1231,6 +1675,9 @@ def make_match_state(state):
     match_id = state.get("match_id")
     if isinstance(match_id, str) and match_id:
         msg["mid"] = match_id[:MATCH_ID_CHARS]
+    df = _clean_defusal_state(state.get("defusal"))
+    if df is not None:
+        msg["defusal"] = df
     return msg
 
 
@@ -1248,7 +1695,6 @@ def _names_table(raw):
         if clean:
             out[str(pid)] = clean
     return {"names": out} if out else {}
-
 
 MATCH_ID_CHARS = 16
 
@@ -1360,7 +1806,25 @@ def parse_match_state(msg):
             out["score_limit"] = max(1, min(99, int(msg["score_limit"])))
         except (TypeError, ValueError):
             pass
-    for key in ("teams", "team_scores", "ammo"):
+    map_name = msg.get("map_name")
+    if isinstance(map_name, str) and map_name:
+        out["map_name"] = map_name[:32]
+    if msg.get("intermission_expired"):
+        out["intermission_expired"] = True
+    out.update(_telemetry_table(msg.get("telemetry")))
+    out.update(_map_votes_tables(msg))
+    if "bot_count" in msg:
+        try:
+            out["bot_count"] = max(0, min(7, int(msg["bot_count"])))
+        except (TypeError, ValueError):
+            pass
+    ut = _clean_util_state(msg.get("util"))
+    if ut is not None:
+        out["util"] = ut
+    if msg.get("overtime"):
+        out["overtime"] = True
+    for key in ("teams", "team_scores", "ammo", "reserve",
+                "armour", "assists", "streaks", "plants", "defuses"):
         table = msg.get(key)
         if isinstance(table, dict):
             clean = {}
@@ -1443,6 +1907,9 @@ def parse_match_state(msg):
     match_id = msg.get("mid")
     if isinstance(match_id, str) and match_id:
         out["match_id"] = match_id[:MATCH_ID_CHARS]
+    df = _clean_defusal_state(msg.get("defusal"))
+    if df is not None:
+        out["defusal"] = df
     return out
 
 
@@ -1463,7 +1930,8 @@ def assign_mode(msg):
 
 
 def make_input(seq, move_x, move_y, aim, buttons=0, weapon=None, cycle=False,
-               render_tick=None):
+               render_tick=None, pitch=None, drop=False, pickup=False,
+               throw=0):
     """Client -> host intent for one tick.
 
     ``move_x``/``move_y`` are -1/0/1 axes rather than pixels: the host
@@ -1491,11 +1959,19 @@ def make_input(seq, move_x, move_y, aim, buttons=0, weapon=None, cycle=False,
         msg["w"] = int(weapon) & 0xFF
     if cycle:
         msg["c"] = 1
+    if drop:
+        msg["dr"] = 1
+    if pickup:
+        msg["pu"] = 1
+    if throw:
+        msg["th"] = int(throw) & 0xFF
     # Optional client display time used only for bounded host-side hit
     # rewind. Keep old packets byte-for-byte small when it is not supplied.
     if (isinstance(render_tick, int) and not isinstance(render_tick, bool)
             and 0 <= render_tick <= 0xFFFFFFFF):
         msg["rt"] = render_tick
+    if pitch is not None:
+        msg["p"] = round(_clamp_pitch(pitch), 2)
     return msg
 
 
@@ -1551,4 +2027,17 @@ def parse_input(msg):
     # asked to switch at all.
     if msg.get("c"):
         out["wcycle"] = 1
+    if msg.get("dr"):
+        out["wdrop"] = 1
+    if msg.get("pu"):
+        out["wpickup"] = 1
+    if "th" in msg:
+        try:
+            th = int(msg["th"])
+            if 1 <= th <= 0xFF:
+                out["wthrow"] = th
+        except (TypeError, ValueError):
+            pass
+    if "p" in msg:
+        out["p"] = _clamp_pitch(msg.get("p"))
     return out

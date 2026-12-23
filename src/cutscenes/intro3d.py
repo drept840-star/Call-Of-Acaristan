@@ -226,8 +226,15 @@ def _sun_disc(r, buf, sun):
 
 
 # ── shared sets ─────────────────────────────────────────────────────────────
+_TOWER_CACHE = {}
+
+
 def _towers(seed, z0, z1, x0, x1, hmin=60.0, hmax=150.0, n=9, crane=True):
     """Stepped glass/panel towers with clustered lit window bands -> (meshes, beacon points)."""
+    key = (seed, z0, z1, x0, x1, hmin, hmax, n, crane)
+    cached = _TOWER_CACHE.get(key)
+    if cached is not None:
+        return cached
     rng = random.Random(seed)
     out, beacons = [], []
     xs = sorted(rng.uniform(x0, x1) for _ in range(n))
@@ -278,7 +285,9 @@ def _towers(seed, z0, z1, x0, x1, hmin=60.0, hmax=150.0, n=9, crane=True):
             cm.add(_beam((x - 22, top, z), (x - 22, top - 18, z), 0.08, STEEL_D))
             out.append(cm)
             beacons.append((x - 30, top + 0.8, z))
-    return out, beacons
+    res = (out, beacons)
+    _TOWER_CACHE[key] = res
+    return res
 
 
 def _beacons(r, t, pts, col=(255, 52, 40), period=1600.0):
@@ -343,51 +352,105 @@ def _wave(x, z, t):
             + 0.08 * math.sin((x + z) * 0.48 + s * 2.2))
 
 
+_SEA_CACHE = {}
+
+
 def _sea(r, t):
-    """Smooth dusk ocean swell with continuous Fresnel/sun glitter path."""
-    cam = r.cam
-    sun = v_norm(SUN)
-    rows = []
-    for z in SEA_Z:
-        half = 42.0 + max(0.0, z) * 0.95
-        amp = 1.0 / (1.0 + max(0.0, z) / 60.0)
-        rows.append([((2.0 * j / SEA_N - 1.0) * half,
-                      amp * _wave((2.0 * j / SEA_N - 1.0) * half, z, t), float(z))
-                     for j in range(SEA_N + 1)])
-    verts = [p for row in rows for p in row]
-    faces = []
-    n1 = SEA_N + 1
-    n_rows = len(rows) - 1
-    for i in range(n_rows):
-        hz = i / float(n_rows)
-        # Near water: deep slate-teal; far water: picks up warm dusk horizon tint
-        base = (
-            int(22 + 56 * hz * hz),
-            int(34 + 26 * hz * hz),
-            int(46 + 4 * hz),
+    """Smooth dusk ocean swell with continuous Fresnel/sun glitter path (NumPy vectorized)."""
+    import numpy as np
+    import os as _os
+    sea_n = 32 if _os.environ.get("ACA_MOBILE_3D_FAST", "").strip().lower() in ("1", "true", "on") else SEA_N
+    st = _SEA_CACHE.get(sea_n)
+    if st is None:
+        n_rows = len(SEA_Z) - 1
+        n1 = sea_n + 1
+        zs = np.asarray(SEA_Z, dtype=np.float32)
+        half = 42.0 + np.maximum(0.0, zs) * 0.95
+        amp = 1.0 / (1.0 + np.maximum(0.0, zs) / 60.0)
+        u = (2.0 * np.arange(n1, dtype=np.float32) / float(sea_n)) - 1.0
+        gx = half[:, None] * u[None, :]                 # (R+1, N+1)
+        gz = np.broadcast_to(zs[:, None], gx.shape)
+        gamp = np.broadcast_to(amp[:, None], gx.shape)
+        xf = gx.reshape(-1).astype(np.float32)
+        zf = gz.reshape(-1).astype(np.float32)
+        ampf = gamp.reshape(-1).astype(np.float32)
+        wv = np.empty((len(xf), 3), dtype=np.float32)
+        wv[:, 0] = xf
+        wv[:, 2] = zf
+        # Precompute triangle vertex indices (2 * n_rows * sea_n, 3)
+        ii = np.arange(n_rows, dtype=np.int32)[:, None]
+        jj = np.arange(sea_n, dtype=np.int32)[None, :]
+        a = (ii * n1 + jj).reshape(-1)
+        b = a + 1
+        c = b + n1
+        d = a + n1
+        tri = np.empty((len(a) * 2, 3), dtype=np.int32)
+        tri[0::2, 0] = a; tri[0::2, 1] = d; tri[0::2, 2] = c
+        tri[1::2, 0] = a; tri[1::2, 1] = c; tri[1::2, 2] = b
+        hz = (np.repeat(np.arange(n_rows, dtype=np.float32), sea_n * 2) / float(n_rows))
+        base = np.stack((
+            22.0 + 56.0 * hz * hz,
+            34.0 + 26.0 * hz * hz,
+            46.0 + 4.0 * hz,
+        ), axis=1).astype(np.float32)
+        n_tri = len(tri)
+        gl_buf = np.zeros((n_tri * 3, 21), dtype=np.float32)
+        gl_buf[:, 9] = 1.0     # shade
+        gl_buf[:, 10] = 1.0    # fog
+        gl_buf[:, 20] = -1.0   # tex = none
+        lay_arr = np.zeros(n_tri, dtype=np.float32)
+        ds_arr = np.zeros(n_tri, dtype=np.bool_)
+        em_arr = np.zeros(n_tri, dtype=np.bool_)
+        fb_arr = np.zeros(n_tri, dtype=np.float32)
+        sun_np = np.asarray(v_norm(SUN), dtype=np.float32)
+        gm = np.asarray(GLINT_MID, dtype=np.float32)
+        gl = np.asarray(GLINT, dtype=np.float32)
+        st = _SEA_CACHE[sea_n] = (
+            xf, zf, ampf, wv, tri, tri.reshape(-1), base, gl_buf,
+            lay_arr, ds_arr, em_arr, fb_arr, sun_np, gm, gl,
         )
-        for j in range(SEA_N):
-            a, b = i * n1 + j, i * n1 + j + 1
-            c, d = b + n1, a + n1
-            for tri in ((a, d, c), (a, c, b)):
-                p0, p1, p2 = verts[tri[0]], verts[tri[1]], verts[tri[2]]
-                n = v_norm(v_cross(v_sub(p1, p0), v_sub(p2, p0)))
-                ctr = tuple((p0[k] + p1[k] + p2[k]) / 3.0 for k in range(3))
-                vd = v_norm(v_sub(ctr, cam))
-                dn = v_dot(vd, n)
-                refl = tuple(vd[k] - 2.0 * dn * n[k] for k in range(3))
-                sp = v_dot(refl, sun)
-                # Smooth continuous sunset sheen + soft specular core (never harsh binary emissive)
-                sheen = max(0.0, min(1.0, (sp - 0.85) / 0.14)) ** 2
-                spark = max(0.0, min(1.0, (sp - 0.960) / 0.038)) ** 2.2
-                col = tuple(
-                    min(255, int(base[k]
-                                 + (GLINT_MID[k] - base[k]) * sheen * 0.68
-                                 + (GLINT[k] - GLINT_MID[k]) * spark * 0.82))
-                    for k in range(3)
-                )
-                faces.append((tri, col, 0, False, None, False))
-    r.add_dynamic(verts, faces)
+
+    (xf, zf, ampf, wv, tri, tri_flat, base, gl_buf,
+     lay_arr, ds_arr, em_arr, fb_arr, sun_np, gm, gl) = st
+
+    s = float(t) * 0.001
+    wv[:, 1] = ampf * (
+        0.28 * np.sin(xf * 0.19 + zf * 0.05 + s * 1.1)
+        + 0.20 * np.sin(zf * 0.15 - xf * 0.07 - s * 1.4)
+        + 0.08 * np.sin((xf + zf) * 0.48 + s * 2.2)
+    )
+    p0 = wv[tri[:, 0]]
+    p1 = wv[tri[:, 1]]
+    p2 = wv[tri[:, 2]]
+    nrm = np.cross(p1 - p0, p2 - p0)
+    nlen = np.linalg.norm(nrm, axis=1, keepdims=True)
+    nrm /= np.where(nlen > 1e-12, nlen, 1.0)
+
+    cam = np.asarray(r.cam, dtype=np.float32)
+    ctr = (p0 + p1 + p2) * (1.0 / 3.0)
+    vd = ctr - cam
+    vlen = np.linalg.norm(vd, axis=1, keepdims=True)
+    vd /= np.where(vlen > 1e-12, vlen, 1.0)
+    dn = np.einsum("ij,ij->i", vd, nrm)[:, None]
+    refl = vd - 2.0 * dn * nrm
+    sp = refl @ sun_np
+    sheen = np.clip((sp - 0.85) / 0.14, 0.0, 1.0) ** 2.0
+    spark = np.clip((sp - 0.960) / 0.038, 0.0, 1.0) ** 2.2
+    col = np.clip(
+        base
+        + (gm[None, :] - base) * (sheen[:, None] * 0.68)
+        + (gl[None, :] - gm[None, :]) * (spark[:, None] * 0.82),
+        0.0, 255.0,
+    )
+
+    if hasattr(r, "add_packed"):
+        gl_buf[:, 0:3] = wv[tri_flat]
+        gl_buf[:, 3:6] = np.repeat(col, 3, axis=0)
+        gl_buf[:, 6:9] = np.repeat(nrm, 3, axis=0)
+        r.add_packed(gl_buf)
+    else:
+        groups = [(tri, col, lay_arr, ds_arr, nrm, em_arr, fb_arr)]
+        r._emit_np((wv, groups, ()), wv, dynamic_light=r.light)
 
 
 def _rig_local(kind, seed):

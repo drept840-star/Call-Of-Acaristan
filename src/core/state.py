@@ -20,6 +20,7 @@ class GameState:
         self._footstep_timer = 0
         self._walk_footstep_timer = 0
         self._last_explosion_triggers = set()
+        self.campaign_choices = {}
         self.reset()
     def reset(self):
         """Reset everything that should be fresh at the start of a mission."""
@@ -312,6 +313,8 @@ class GameState:
         self.m7_raid_active = False         # the raid owns the frame
         self.m7_raid_cp = 0                 # raid checkpoint: 0 start, 1 orchard cleared, 2 trucks cleared
         self.m7_outro = False               # one-shot: app.py takes it via m7.take_outro_request()
+        self.m0_3d_active = False           # M0 Depot 114 ground-level 3D scene owns the frame
+        self.m0_briefing_active = False     # M0 opening archive playback briefing lock
         # Mission 8: The Call (slice 1: Revenge route)
         self.mission8_stage = ""            # stage token (missions.m8.meta REVENGE_STAGES / DUTY_STAGES)
         self.m8_trap_active = False         # the trap/gantry fight owns the frame

@@ -1,5 +1,7 @@
 import pygame
 from engine.assets import load_image as _load_image  # RPE6 D5: raw loads via engine.assets
+from engine.assets import configure_loaders as _configure_asset_loaders
+from engine.assets import sprites as _sprites_facade
 import math
 import sys
 import random
@@ -12,6 +14,13 @@ def resource_path(relative_path):
     except AttributeError:
         base_path = os.path.abspath(".")
     return os.path.join(base_path, relative_path)
+_configure_asset_loaders(resource_path)
+_sprites_facade.configure(resource_path)
+try:
+    from mobile import apply_mobile_strings as _apply_mob_strings
+    _apply_mob_strings()
+except Exception:
+    pass
 pygame.init()
 from audio.audio import AudioManager
 audio = AudioManager()
@@ -22,6 +31,13 @@ def windowed_size():
     """Largest 10:7 window that fits 85% of the desktop, never below the canvas."""
     info = pygame.display.Info()
     dw, dh = info.current_w, info.current_h
+    try:
+        from mobile import is_mobile_preview as _is_mobile_preview
+        from mobile import preview_window_size as _preview_window_size
+        if _is_mobile_preview():
+            return _preview_window_size(dw, dh)
+    except Exception:
+        pass
     if dw <= 0 or dh <= 0:
         return (WIDTH, HEIGHT)
     scale = max(1.0, min(dw * 0.85 / WIDTH, dh * 0.85 / HEIGHT))
@@ -52,13 +68,49 @@ def windowed_size():
 # the engine's screen service is re-pointed at the canvas (game code, engine
 # included, draws on the canvas -- the display surface belongs to present()).
 from engine.core import App as _EngineApp
-_engine_app = _EngineApp().boot(display_size=windowed_size(),
-                                display_flags=pygame.RESIZABLE,
-                                force_mode=True)
+_android_boot = False
+try:
+    from mobile import is_android as _is_android_boot
+    _android_boot = _is_android_boot()
+except Exception:
+    pass
+if _android_boot:
+    try:
+        from mobile import android_display_size as _android_display_size
+        _info = pygame.display.Info()
+        _android_size = _android_display_size(_info.current_w, _info.current_h)
+    except Exception:
+        _android_size = (1516, HEIGHT)
+    try:
+        _engine_app = _EngineApp().boot(
+            display_size=_android_size,
+            display_flags=pygame.FULLSCREEN | pygame.SCALED,
+            force_mode=True,
+        )
+    except Exception:
+        _engine_app = _EngineApp().boot(
+            display_size=(0, 0),
+            display_flags=pygame.FULLSCREEN,
+            force_mode=True,
+        )
+else:
+    _engine_app = _EngineApp().boot(display_size=windowed_size(),
+                                    display_flags=pygame.RESIZABLE,
+                                    force_mode=True)
+    _icon_path = resource_path(os.path.join("assets", "logo.ico"))
+    if os.path.isfile(_icon_path):
+        try:
+            pygame.display.set_icon(_load_image(_icon_path))
+        except Exception:
+            pass
 # Same object identity forever: consumers that copied `screen` at import stay
 # valid across every set_mode (display-mode switches no longer rebind it).
 screen = pygame.Surface((WIDTH, HEIGHT)).convert()
 _engine_app.set_screen(screen)   # RPE6 A-001: engine draws on the canvas
+from engine.audio import AudioMixer as _AudioMixer, PygameBackend as _PygameAudioBackend
+_engine_audio = _AudioMixer(_PygameAudioBackend(adopt_existing=True))
+_engine_audio.boot()
+_engine_app.services.register("audio", _engine_audio, replace=True)
 clock = pygame.time.Clock()
 LETTER_H = 80
 SCENE_TOP = LETTER_H
@@ -166,24 +218,61 @@ _MONO_R = os.path.join(_FONT_DIR, "IBMPlexMono-Regular.ttf")
 _MONO_B = os.path.join(_FONT_DIR, "IBMPlexMono-Bold.ttf")
 _MONO_SB = os.path.join(_FONT_DIR, "IBMPlexMono-SemiBold.ttf")
 _DISP = os.path.join(_FONT_DIR, "Oswald.ttf")
+_DISP_PIXEL = os.path.join(_FONT_DIR, "Jersey15-Regular.ttf")
+_MONO_PIXEL = os.path.join(_FONT_DIR, "DepartureMono-Regular.otf")
+
+
+class _CrispFont:
+    """Force hard-edged (antialias=False) pixel rasterization for bundled fonts."""
+    __slots__ = ("_f",)
+
+    def __init__(self, f):
+        self._f = f
+
+    def render(self, text, antialias, color, background=None):
+        if background is None:
+            image = self._f.render(text, False, color)
+        else:
+            image = self._f.render(text, False, color, background)
+        # antialias=False yields an 8-bit surface; convert so callers that
+        # still smoothscale or alpha-composite text keep working.
+        try:
+            return image.convert_alpha() if image.get_flags() & pygame.SRCALPHA else image.convert()
+        except Exception:
+            return image
+
+    def __getattr__(self, name):
+        return getattr(self._f, name)
+
+
+def _pick_font(*candidates):
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    return candidates[-1]
 
 
 def _load_font(path, size, fallback_family, bold=False):
     # RPE6 Phase 4: the loader lives in engine.text (same pygame calls, same
     # file-exists check and SysFont fallback; one font path for the whole tree).
     from engine.text import load_face as _load_face
-    return _load_face(path, size, fallback_family, bold)
+    return _CrispFont(_load_face(path, size, fallback_family, bold))
 
 
-font_title = _load_font(_DISP, 80, "Impact")
-font_btn = _load_font(_MONO_SB, 24, "Arial", True)
-font_terminal = _load_font(_MONO_B, 21, "Consolas", True)
-font_terminal_small = _load_font(_MONO_R, 14, "Consolas")
-font_dialogue = _load_font(_MONO_B, 22, "Consolas", True)
-font_speaker = _load_font(_MONO_SB, 26, "Consolas", True)
-font_prompt = _load_font(_MONO_B, 16, "Consolas", True)
-font_location = _load_font(_DISP, 36, "Impact")
-font_location_sub = _load_font(_MONO_R, 18, "Consolas")
+_DISP_FACE = _pick_font(_DISP_PIXEL, _DISP)
+_MONO_FACE_R = _pick_font(_MONO_PIXEL, _MONO_R)
+_MONO_FACE_B = _pick_font(_MONO_PIXEL, _MONO_B)
+_MONO_FACE_SB = _pick_font(_MONO_PIXEL, _MONO_SB)
+
+font_title = _load_font(_DISP_FACE, 88, "Impact")
+font_btn = _load_font(_MONO_FACE_SB, 22, "Consolas", True)
+font_terminal = _load_font(_MONO_FACE_B, 22, "Consolas", True)
+font_terminal_small = _load_font(_MONO_FACE_R, 12, "Consolas")
+font_dialogue = _load_font(_MONO_FACE_B, 22, "Consolas", True)
+font_speaker = _load_font(_DISP_FACE, 30, "Impact", True)
+font_prompt = _load_font(_MONO_FACE_B, 15, "Consolas", True)
+font_location = _load_font(_DISP_FACE, 45, "Impact")
+font_location_sub = _load_font(_MONO_FACE_R, 18, "Consolas")
 # ── Background image ──
 bg_image_path = resource_path(os.path.join("assets", "bg.jpg"))
 if os.path.exists(bg_image_path):
@@ -212,7 +301,10 @@ def make_grain(w, h, rng=None):
         s.set_at(
             (r.randint(0, w - 1), r.randint(0, h - 1)), (255, 255, 240, a)
         )
-    return s
+    try:
+        return s.convert_alpha()
+    except Exception:
+        return s
 _grain_rng = _engine_app.rng.stream("grain")
 GRAIN_VARIANTS = [make_grain(WIDTH, HEIGHT, _grain_rng) for _ in range(6)]
 grain_idx = 0
@@ -303,25 +395,37 @@ def draw_cityscape(surface, ground_y, palette, time_ticks, parallax=0.0):
         lx_offset = int(lx - parallax * 0.9)
         pygame.draw.rect(surface, (30, 32, 38), (lx_offset - 2, ground_y - 120, 4, 120))
         pygame.draw.rect(surface, (30, 32, 38), (lx_offset - 12, ground_y - 122, 14, 4))
+        surface.blit(_get_skyline_halo(), (lx_offset - 42, ground_y - 136))
+        pygame.draw.circle(surface, (220, 200, 130), (lx_offset - 6, ground_y - 122), 4)
+_SKYLINE_HALO = None
+
+
+def _get_skyline_halo():
+    global _SKYLINE_HALO
+    if _SKYLINE_HALO is None:
         halo = pygame.Surface((60, 40), pygame.SRCALPHA)
         for r in range(20, 0, -1):
             alpha = int(6 * r)
             pygame.draw.circle(halo, (200, 180, 100, alpha), (30, 20), r)
-        surface.blit(halo, (lx_offset - 42, ground_y - 136))
-        pygame.draw.circle(surface, (220, 200, 130), (lx_offset - 6, ground_y - 122), 4)
+        _SKYLINE_HALO = _opt_alpha(halo)
+    return _SKYLINE_HALO
+
+
 def draw_rain(surface, drops, speed_mul=1.0, rng=None):
     """``rng``: respawn stream (default the global legacy RNG); M1 passes its seeded one."""
     from core import artpack  # lazy: config is imported by artpack
     rng = rng or _rng_legacy
+    fast = _FAST_2D or (os.environ.get("ACA_FAST_2D", "").strip() == "1")
     for i, (x, y, spd) in enumerate(drops):
         ex = x - int(spd * 0.4)
         ey = y + int(spd * speed_mul)
-        tier = 0 if spd < 13 else (1 if spd < 17 else 2)
-        st = artpack.get("rain_%d" % (tier + (3 if i % 2 else 0)))
-        if st is not None:
-            surface.blit(st, (x - st.get_width() + 1, y))
-        else:
-            pygame.draw.line(surface, C_RAIN, (x, y), (ex, ey), 1)
+        if not (fast and (i & 1)):
+            tier = 0 if spd < 13 else (1 if spd < 17 else 2)
+            st = artpack.get("rain_%d" % (tier + (3 if i % 2 else 0)))
+            if st is not None:
+                surface.blit(st, (x - st.get_width() + 1, y))
+            else:
+                pygame.draw.line(surface, C_RAIN, (x, y), (ex, ey), 1)
         drops[i] = (x - 1, ey, spd)
         if ey > SCENE_BOT:
             drops[i] = (
@@ -334,15 +438,17 @@ def rain_drawables(drops, speed_mul=1.0):
     (screen space). Submit it at the same point of the frame the painter ran at (B-032)."""
     from core import artpack  # lazy: config is imported by artpack
     from engine.render2d import LineDraw as _LineDraw, SCREEN as _SCREEN, SurfaceDraw as _SurfaceDraw  # lazy
+    fast = _FAST_2D or (os.environ.get("ACA_FAST_2D", "").strip() == "1")
     for i, (x, y, spd) in enumerate(drops):
         ex = x - int(spd * 0.4)
         ey = y + int(spd * speed_mul)
-        tier = 0 if spd < 13 else (1 if spd < 17 else 2)
-        st = artpack.get("rain_%d" % (tier + (3 if i % 2 else 0)))
-        if st is not None:
-            yield _SurfaceDraw(st, (x - st.get_width() + 1, y), space=_SCREEN)
-        else:
-            yield _LineDraw([(x, y), (ex, ey)], C_RAIN, 1, space=_SCREEN)
+        if not (fast and (i & 1)):
+            tier = 0 if spd < 13 else (1 if spd < 17 else 2)
+            st = artpack.get("rain_%d" % (tier + (3 if i % 2 else 0)))
+            if st is not None:
+                yield _SurfaceDraw(st, (x - st.get_width() + 1, y), space=_SCREEN)
+            else:
+                yield _LineDraw([(x, y), (ex, ey)], C_RAIN, 1, space=_SCREEN)
         drops[i] = (x - 1, ey, spd)
         if ey > SCENE_BOT:
             drops[i] = (
@@ -363,9 +469,39 @@ def _make_vignette(strength=130):
         rh = int(r * 1.15)
         rect = (cx - r, cy - rh // 2, rw, rh)
         pygame.draw.ellipse(vig, (0, 0, 0, alpha), rect)
-    return vig
+    try:
+        return vig.convert_alpha()
+    except Exception:
+        return vig
 VIGNETTE = _make_vignette(130)
+_FAST_2D = os.environ.get("ACA_FAST_2D", "").strip() == "1"
+_VIG_STRIPS = None
+
+
+def _vignette_strips():
+    """Four edge-border strips sliced from VIGNETTE (skips empty center on mobile)."""
+    global _VIG_STRIPS
+    if _VIG_STRIPS is None:
+        pad = 72
+        rects = (
+            pygame.Rect(0, 0, WIDTH, pad),
+            pygame.Rect(0, HEIGHT - pad, WIDTH, pad),
+            pygame.Rect(0, pad, pad, HEIGHT - pad * 2),
+            pygame.Rect(WIDTH - pad, pad, pad, HEIGHT - pad * 2),
+        )
+        strips = []
+        for r in rects:
+            s = _opt_alpha(VIGNETTE.subsurface(r).copy())
+            strips.append((s, r.topleft))
+        _VIG_STRIPS = tuple(strips)
+    return _VIG_STRIPS
+
+
 def draw_vignette(surface, strength=130):
+    if _FAST_2D:
+        for s, pos in _vignette_strips():
+            surface.blit(s, pos)
+        return
     surface.blit(VIGNETTE, (0, 0))
 def draw_letterbox(surface):
     pygame.draw.rect(surface, (0, 0, 0), (0, 0, WIDTH, LETTER_H))
@@ -378,7 +514,10 @@ def _make_scanlines():
     sl = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
     for y in range(SCENE_TOP, SCENE_BOT, 4):
         pygame.draw.line(sl, (0, 0, 0, 18), (0, y), (WIDTH, y))
-    return sl
+    try:
+        return sl.convert_alpha()
+    except Exception:
+        return sl
 SCANLINES = _make_scanlines()
 def draw_scanlines(surface):
     # Honor the Graphics → Scanlines toggle. Settings are pushed into the
@@ -392,6 +531,20 @@ def draw_scanlines(surface):
     except Exception:
         pass
     surface.blit(SCANLINES, (0, 0))
+def _opt_opaque(s):
+    try:
+        return s.convert()
+    except Exception:
+        return s
+
+
+def _opt_alpha(s):
+    try:
+        return s.convert_alpha()
+    except Exception:
+        return s
+
+
 def _make_floor_texture():
     rng = random.Random(42)
     ts = 128
@@ -438,7 +591,7 @@ def _make_floor_texture():
         )
         for i in range(len(pts) - 1):
             pygame.draw.line(surf, crack_col, pts[i], pts[i + 1], 1)
-    return surf
+    return _opt_opaque(surf)
 FLOOR_TILE = _make_floor_texture()
 FLOOR_TILE_SIZE = 128
 def _make_slum_floor():
@@ -475,7 +628,7 @@ def _make_slum_floor():
             (ex, ey),
             1,
         )
-    return surf
+    return _opt_opaque(surf)
 SLUM_FLOOR = _make_slum_floor()
 def _make_container_tile(r_or_color=65, g=55, b=50):
     if isinstance(r_or_color, tuple):
@@ -519,7 +672,7 @@ def _make_container_tile(r_or_color=65, g=55, b=50):
             (corner_x + 1, corner_y + 1),
             2,
         )
-    return t
+    return _opt_opaque(t)
 def _make_warehouse_wall():
     t = pygame.Surface((TILE_SIZE, TILE_SIZE))
     t.fill((50, 48, 45))
@@ -542,7 +695,7 @@ def _make_warehouse_wall():
         dx = rng.randint(0, TILE_SIZE - 1)
         dy = rng.randint(0, TILE_SIZE - 1)
         pygame.draw.circle(t, (55, 52, 48), (dx, dy), 2)
-    return t
+    return _opt_opaque(t)
 CONTAINER_TILE_RED = _make_container_tile(80, 45, 40)
 CONTAINER_TILE_BLUE = _make_container_tile(40, 55, 75)
 CONTAINER_TILE_RUST = _make_container_tile(70, 55, 40)
@@ -560,7 +713,7 @@ def _make_muzzle_flash():
         cb = int(180 * (1 - ratio * 0.8))
         pygame.draw.circle(surf, (cr, cg, cb, a), (cx, cy), r)
     pygame.draw.circle(surf, (255, 255, 240, 200), (cx, cy), 6)
-    return surf
+    return _opt_alpha(surf)
 MUZZLE_FLASH = _make_muzzle_flash()
 class Particle:
     def __init__(self, x, y, color):
@@ -806,6 +959,16 @@ bay_door_shadow = pygame.Surface((TILE_SIZE * 3 + 8, TILE_SIZE + 8), pygame.SRCA
 pygame.draw.rect(bay_door_shadow, (0, 0, 0, 80), (4, 4, TILE_SIZE * 3, TILE_SIZE), border_radius=4)
 player_shadow = pygame.Surface((36, 18), pygame.SRCALPHA)
 pygame.draw.ellipse(player_shadow, (0, 0, 0, 100), (0, 0, 36, 18))
+DOOR_TILE = _opt_opaque(DOOR_TILE)
+DOOR_FRAME_TILE = _opt_alpha(DOOR_FRAME_TILE)
+BAY_DOOR_TILE = _opt_opaque(BAY_DOOR_TILE)
+BAY_DOOR_FRAME_TILE = _opt_alpha(BAY_DOOR_FRAME_TILE)
+BAY_DOOR_TILE_3W = _opt_opaque(BAY_DOOR_TILE_3W)
+BAY_DOOR_FRAME_3W = _opt_alpha(BAY_DOOR_FRAME_3W)
+wall_shadow = _opt_alpha(wall_shadow)
+bullet_glow = _opt_alpha(bullet_glow)
+bay_door_shadow = _opt_alpha(bay_door_shadow)
+player_shadow = _opt_alpha(player_shadow)
 
 # Per-frame cache for get_scaled_mouse(): the pointer is reported in window
 # pixels, the game draws in 1000x700 canvas pixels, and the mapping between
@@ -814,16 +977,58 @@ pygame.draw.ellipse(player_shadow, (0, 0, 0, 100), (0, 0, 36, 18))
 _scaled_mouse_cache = None
 _scaled_mouse_raw = None
 
+_MOB_MOD = None
+_MOB_TRIED = False
+
+
+def _mobile_api():
+    """Cached access to ``mobile`` helpers (zero per-frame import overhead)."""
+    global _MOB_MOD, _MOB_TRIED
+    if not _MOB_TRIED:
+        _MOB_TRIED = True
+        try:
+            import mobile as _m
+            _MOB_MOD = _m
+        except Exception:
+            _MOB_MOD = None
+    return _MOB_MOD
+
+
+def _mobile_fill_mode():
+    """0=WIDE (up to 16:9), 1=FULL (edge-to-edge), 2=FIT (exact 10:7)."""
+    try:
+        from core.user_settings import SETTINGS as _s
+        return int(getattr(_s, "mobile_fill_mode", 0))
+    except Exception:
+        return 0
+
 
 def letterbox_rect(window_w, window_h):
     """Where the 1000x700 canvas lands in a window of this size: (x, y, w, h).
 
-    Scale by min(dw/WIDTH, dh/HEIGHT) and centre: aspect preserved, black bars
-    on the overflow axis. present() blits exactly here and get_scaled_mouse()
-    inverts exactly this mapping, so the pointer and the picture can never
-    disagree about where anything is.
+    On desktop PC this always preserves the exact 10:7 aspect ratio with
+    black bars on the overflow axis. On Mobile / Android Preview it honours
+    ``SETTINGS.mobile_fill_mode`` (0=WIDE up to 16:9, 1=FULL edge-to-edge,
+    2=FIT exact 10:7) so wide phone screens avoid excessive empty bars.
+    present() blits here and window_to_canvas()/get_scaled_mouse() invert
+    this exact mapping so pointer and picture always agree.
     """
-    scale = min(window_w / WIDTH, window_h / HEIGHT) if WIDTH and HEIGHT else 1.0
+    if not WIDTH or not HEIGHT or window_w <= 0 or window_h <= 0:
+        return (0, 0, max(1, int(window_w)), max(1, int(window_h)))
+    mob = _mobile_api()
+    if mob is not None and mob.is_mobile():
+        mode = _mobile_fill_mode()
+        if mode == 1:
+            return (0, 0, int(window_w), int(window_h))
+        if mode == 0 and (window_w / float(window_h)) > (WIDTH / float(HEIGHT)):
+            # WIDE: full display height, relaxed horizontal aspect up to 16:9
+            # (fills 100% of 16:9 screens and ~80-88% of 19.5:9/20:9 phones).
+            sh = int(window_h)
+            base_w = int(round(sh * WIDTH / float(HEIGHT)))
+            wide_w = int(round(sh * (16.0 / 9.0)))
+            sw = max(base_w, min(int(window_w), wide_w))
+            return ((int(window_w) - sw) // 2, 0, sw, sh)
+    scale = min(window_w / WIDTH, window_h / HEIGHT)
     sw = max(1, int(WIDTH * scale))
     sh = max(1, int(HEIGHT * scale))
     return ((window_w - sw) // 2, (window_h - sh) // 2, sw, sh)
@@ -832,74 +1037,208 @@ def letterbox_rect(window_w, window_h):
 # Letterbox presentation state. present() runs once per frame: the scaled
 # intermediate is cached per window size (a per-frame allocation here was a
 # measured hitch source), and the bars are repainted only when the window
-# changes size.
-_PRESENT_CACHE = {"target": None, "scaled": None}
+# changes size (or narrow cached side rails on mobile).
+_PRESENT_CACHE = {
+    "target": None,
+    "rect": None,
+    "scaled": None,
+    "rail_l": None,
+    "rail_r": None,
+    "rail_key": None,
+}
 
 
 def reset_present_cache():
-    """Drop cached presentation state (after any set_mode/display change)."""
+    """Drop cached presentation state (after any set_mode/display/fill change)."""
     _PRESENT_CACHE["target"] = None
+    _PRESENT_CACHE["rect"] = None
     _PRESENT_CACHE["scaled"] = None
+    _PRESENT_CACHE["rail_l"] = None
+    _PRESENT_CACHE["rail_r"] = None
+    _PRESENT_CACHE["rail_key"] = None
+
+
+def _ensure_mobile_rails(dw, dh, ox, sw):
+    """Build cached ZARYA-86 dark gunmetal side rails once per layout."""
+    rw = max(0, dw - (ox + sw))
+    key = (ox, rw, dh)
+    if _PRESENT_CACHE["rail_key"] == key:
+        return _PRESENT_CACHE["rail_l"], _PRESENT_CACHE["rail_r"]
+    _PRESENT_CACHE["rail_key"] = key
+
+    def _make_rail(w, is_left):
+        if w <= 0 or dh <= 0:
+            return None
+        s = pygame.Surface((w, dh))
+        s.fill((11, 14, 13))
+        # Subtle tactical vertical seam + amber accent tick near playfield edge
+        edge_x = w - 1 if is_left else 0
+        inner_x = max(0, w - 2) if is_left else min(w - 1, 1)
+        pygame.draw.line(s, (34, 38, 34), (inner_x, 0), (inner_x, dh), 1)
+        pygame.draw.line(s, (78, 66, 44), (edge_x, 0), (edge_x, dh), 1)
+        tick_h = max(24, dh // 12)
+        pygame.draw.line(s, (186, 134, 54), (edge_x, dh // 2 - tick_h // 2),
+                         (edge_x, dh // 2 + tick_h // 2), 1)
+        try:
+            return s.convert()
+        except Exception:
+            return s
+
+    _PRESENT_CACHE["rail_l"] = _make_rail(ox, True)
+    _PRESENT_CACHE["rail_r"] = _make_rail(rw, False)
+    return _PRESENT_CACHE["rail_l"], _PRESENT_CACHE["rail_r"]
 
 
 def present(source=None):
-    """Blit the 1000x700 game canvas onto the OS window, aspect locked.
-
-    Call right before pygame.display.flip(). The display surface is the real
-    window at whatever size the user chose; the canvas is scaled into
-    letterbox_rect() -- nearest-neighbour, which stays crisp and cheap -- and
-    centred, so a 16:9 fullscreen gets pillarbox bars instead of fat text and
-    a tall window gets letterbox bars instead of stretched sprites.
+    """Blit the 1000x700 game canvas onto the OS window, aspect locked (or
+    mobile fill mode), and draw the touch overlay on top when on mobile.
     """
     display_surf = pygame.display.get_surface()
     if display_surf is None:
         return
     source = screen if source is None else source
     dw, dh = display_surf.get_size()
+    mob = _mobile_api()
+    _mob = bool(mob is not None and mob.is_mobile())
+
     if (dw, dh) == (WIDTH, HEIGHT):
         display_surf.blit(source, (0, 0))
+        if _mob:
+            mob.overlay().draw(display_surf)
         return
+
     ox, oy, sw, sh = letterbox_rect(dw, dh)
-    if _PRESENT_CACHE["target"] != (dw, dh):
+    rect_key = (dw, dh, ox, oy, sw, sh)
+    if _mob:
+        ov = mob.overlay()
+        layout_changed = _PRESENT_CACHE["rect"] != rect_key
+        # Never clear the center canvas area (about to be overwritten).
+        # Paint full rails on layout change; afterwards repaint only dirty
+        # overlay rects so idle rails cost ~0 ms while controls never smear.
+        if ox > 0 or (ox + sw) < dw:
+            rl, rr = _ensure_mobile_rails(dw, dh, ox, sw)
+            rx0 = ox + sw
+            rw = max(0, dw - rx0)
+            if layout_changed:
+                if rl is not None:
+                    display_surf.blit(rl, (0, 0))
+                if rr is not None:
+                    display_surf.blit(rr, (rx0, 0))
+            else:
+                l_rect = pygame.Rect(0, 0, ox, dh) if rl is not None else None
+                r_rect = pygame.Rect(rx0, 0, rw, dh) if rr is not None else None
+                for dr in ov.dirty_rects():
+                    if l_rect is not None:
+                        cl = dr.clip(l_rect)
+                        if cl.w > 0 and cl.h > 0:
+                            display_surf.blit(rl, cl.topleft, cl)
+                    if r_rect is not None:
+                        cr = dr.clip(r_rect)
+                        if cr.w > 0 and cr.h > 0:
+                            display_surf.blit(rr, cr.topleft, (cr.x - rx0, cr.y, cr.w, cr.h))
+        if oy > 0:
+            bot_y = oy + sh
+            if layout_changed:
+                display_surf.fill((11, 14, 13), (0, 0, dw, oy))
+                if bot_y < dh:
+                    display_surf.fill((11, 14, 13), (0, bot_y, dw, dh - bot_y))
+            else:
+                t_rect = pygame.Rect(0, 0, dw, oy)
+                b_rect = pygame.Rect(0, bot_y, dw, max(0, dh - bot_y))
+                for dr in ov.dirty_rects():
+                    ct = dr.clip(t_rect)
+                    if ct.w > 0 and ct.h > 0:
+                        display_surf.fill((11, 14, 13), ct)
+                    if b_rect.h > 0:
+                        cb = dr.clip(b_rect)
+                        if cb.w > 0 and cb.h > 0:
+                            display_surf.fill((11, 14, 13), cb)
+        _PRESENT_CACHE["target"] = (dw, dh)
+        _PRESENT_CACHE["rect"] = rect_key
+    elif _PRESENT_CACHE["rect"] != rect_key:
         display_surf.fill((0, 0, 0))
         _PRESENT_CACHE["target"] = (dw, dh)
-    scaled = _PRESENT_CACHE["scaled"]
-    if scaled is None or scaled.get_size() != (sw, sh):
-        scaled = _PRESENT_CACHE["scaled"] = pygame.Surface((sw, sh)).convert()
-    pygame.transform.scale(source, (sw, sh), scaled)
-    display_surf.blit(scaled, (ox, oy))
+        _PRESENT_CACHE["rect"] = rect_key
 
-
-def get_scaled_mouse():
-    """Return the mouse position in the 1000x700 canvas space the game draws in.
-
-    pygame reports window pixels; the canvas is letterboxed inside the window
-    (letterbox_rect), so this inverts that mapping. A pointer in the black
-    bars clamps to the nearest canvas edge, which is what UI hit-tests want.
-    """
-    global _scaled_mouse_cache, _scaled_mouse_raw
-    raw_pos = pygame.mouse.get_pos()
-    display = pygame.display.get_surface()
-    display_size = display.get_size() if display is not None else (WIDTH, HEIGHT)
-    cache_key = (raw_pos, display_size)
-    if _scaled_mouse_raw == cache_key and _scaled_mouse_cache is not None:
-        return _scaled_mouse_cache
-
-    if display_size != (WIDTH, HEIGHT):
-        ox, oy, sw, sh = letterbox_rect(*display_size)
-        scale = sw / WIDTH if WIDTH else 1.0
-        if scale > 0:
-            lx = int((raw_pos[0] - ox) / scale)
-            ly = int((raw_pos[1] - oy) / scale)
-        else:
-            lx, ly = raw_pos
+    if (sw, sh) == (WIDTH, HEIGHT):
+        # 1:1 blit (zero CPU scaling!).
+        display_surf.blit(source, (ox, oy))
     else:
-        lx, ly = raw_pos
+        _direct_ok = False
+        if (
+            ox >= 0 and oy >= 0 and (ox + sw) <= dw and (oy + sh) <= dh
+            and source.get_bitsize() == display_surf.get_bitsize()
+            and source.get_masks() == display_surf.get_masks()
+        ):
+            try:
+                dest = (
+                    display_surf
+                    if (ox == 0 and oy == 0 and sw == dw and sh == dh)
+                    else display_surf.subsurface((ox, oy, sw, sh))
+                )
+                pygame.transform.scale(source, (sw, sh), dest)
+                _direct_ok = True
+            except Exception:
+                _direct_ok = False
+        if not _direct_ok:
+            scaled = _PRESENT_CACHE["scaled"]
+            if scaled is None or scaled.get_size() != (sw, sh):
+                scaled = _PRESENT_CACHE["scaled"] = pygame.Surface((sw, sh)).convert()
+            pygame.transform.scale(source, (sw, sh), scaled)
+            display_surf.blit(scaled, (ox, oy))
 
-    result = (
+    if _mob:
+        mob.overlay().draw(display_surf)
+
+
+def window_to_canvas(wx, wy, display_size=None):
+    """Map display-surface pixel coordinates ``(wx, wy)`` to 1000x700 canvas."""
+    if display_size is None:
+        display = pygame.display.get_surface()
+        display_size = display.get_size() if display is not None else (WIDTH, HEIGHT)
+    if display_size == (WIDTH, HEIGHT):
+        return (
+            max(0, min(WIDTH, int(wx))),
+            max(0, min(HEIGHT, int(wy))),
+        )
+    ox, oy, sw, sh = letterbox_rect(*display_size)
+    lx = int((wx - ox) * WIDTH / float(sw)) if sw > 0 else int(wx)
+    ly = int((wy - oy) * HEIGHT / float(sh)) if sh > 0 else int(wy)
+    return (
         max(0, min(WIDTH, lx)),
         max(0, min(HEIGHT, ly)),
     )
+
+
+def get_mouse_pressed():
+    """Mouse button state ``(left, mid, right)``, merged with held mobile touch buttons."""
+    raw = pygame.mouse.get_pressed()
+    mob = _mobile_api()
+    if mob is not None and mob.is_mobile():
+        t0, t1, t2 = mob.overlay().held_mouse_buttons()
+        if t0 or t1 or t2:
+            return (bool(raw[0] or t0), bool(raw[1] or t1), bool(raw[2] or t2))
+    return raw
+
+
+def get_scaled_mouse():
+    """Return the mouse/touch position in the 1000x700 canvas space the game draws in."""
+    global _scaled_mouse_cache, _scaled_mouse_raw
+    mob = _mobile_api()
+    if mob is not None and mob.is_mobile():
+        ov = mob.overlay()
+        pt = ov.pointer_canvas()
+        if pt is not None:
+            return pt
+    raw_pos = pygame.mouse.get_pos()
+    display = pygame.display.get_surface()
+    display_size = display.get_size() if display is not None else (WIDTH, HEIGHT)
+    fill_mode = _mobile_fill_mode() if (mob is not None and mob.is_mobile()) else -1
+    cache_key = (raw_pos, display_size, fill_mode)
+    if _scaled_mouse_raw == cache_key and _scaled_mouse_cache is not None:
+        return _scaled_mouse_cache
+
+    result = window_to_canvas(raw_pos[0], raw_pos[1], display_size)
     _scaled_mouse_cache = result
     _scaled_mouse_raw = cache_key
     return result

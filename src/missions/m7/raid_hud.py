@@ -7,6 +7,7 @@ import math
 import pygame
 
 from core.config import HEIGHT, WIDTH, font_terminal, font_terminal_small
+from game import fpv3d as _fpv
 from missions.m6 import hud3d as H
 from missions.m6 import yard_hud as U
 
@@ -77,15 +78,16 @@ def minimap(surface, s):
 
 
 def callouts(surface, s):
+    from ui.radio import draw_comms_card
     live = [c for c in s.lines if s.t - c[0] < c[3]][-2:]
-    y = HEIGHT - 212
+    y = 84
     for t0, who, text, dur in live:
         k = min(1.0, (dur - (s.t - t0)) / 0.4, (s.t - t0) / 0.15 + 0.05)
         col = SPEAKER.get(who, (228, 230, 222))
         alpha = int(255 * max(0.0, min(1.0, k)))
-        r = H._text(surface, font_terminal_small, who + ":", col, (WIDTH // 2 - 6, y), "topright", alpha)
-        H._text(surface, font_terminal_small, text, H.TEXT, (WIDTH // 2 + 2, y), "topleft", alpha)
-        y += 20
+        rect = draw_comms_card(surface, who, text, x=18, y=y, alpha=alpha, accent=col)
+        if rect is not None:
+            y = rect.bottom + 6
 
 
 def bodi_clock(surface, s):
@@ -122,8 +124,17 @@ def draw(surface, s):
     cx, cy = WIDTH // 2, HEIGHT // 2
     if s.dying:
         k = max(0.0, min(1.0, s.death_t / 2.0))
-        veil = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-        veil.fill((0, 0, 0, int(255 * k)))
+        veil = _cache.get("dying_veil")
+        if veil is None or veil.get_size() != (WIDTH, HEIGHT):
+            veil = pygame.Surface((WIDTH, HEIGHT))
+            veil.fill((0, 0, 0))
+            try:
+                if pygame.display.get_surface() is not None:
+                    veil = veil.convert()
+            except Exception:
+                pass
+            _cache["dying_veil"] = veil
+        veil.set_alpha(int(255 * k))
         surface.blit(veil, (0, 0))
         img = font_terminal.render(s.death_msg, True, (220, 200, 190))
         surface.blit(img, img.get_rect(center=(cx, cy)))
@@ -134,7 +145,9 @@ def draw(surface, s):
     minimap(surface, s)
     if s.marker_screen is not None and dist is not None:
         H.marker(surface, s.marker_screen, dist, None, col=U.OBJECTIVE_COL)
-    U.reticle(surface, int(3 * s.recoil - 2 * s.ads))
+    fp_on = bool(getattr(s, "_fp_active", lambda: False)())
+    if not (fp_on and s.ads > 0.82 and not s.reloading and getattr(s, "wall_k", 0.0) < 0.08):
+        U.reticle(surface, int(3 * s.recoil - 2 * s.ads))
     rel_tot = s.reload_total() if hasattr(s, "reload_total") else s.RELOAD_S
     slot_prog, slot_count = s.reload_shell_info() if hasattr(s, "reload_shell_info") else (None, None)
     H.crosshair(surface, 0, lines=False,
@@ -144,6 +157,7 @@ def draw(surface, s):
     U.weapon(surface, s.hp(), s.hp_max(), s.mag, s.MAG, s.reserve, s.reloading, rel_tot,
              cw="fallow12", label="FALLOW 12", caliber="12GA", kind="shell", reload_ms=132,
              slot_prog=slot_prog, slot_count=slot_count)
+    _fpv.draw_view_pill(surface, _fpv.is_story_fp(), x_right=28, y_bottom=118)
     bodi_clock(surface, s)
     if getattr(s, "pig_dead", False):
         H._text(surface, font_terminal_small, "BODI HAS TURNED ON YOU", H.DANGER,

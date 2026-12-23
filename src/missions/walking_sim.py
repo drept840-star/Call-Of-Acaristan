@@ -501,12 +501,14 @@ def update_walking_sim(keys):
             dy *= 0.707
         is_moving = dx != 0 or dy != 0
         _walk_player_moving = is_moving
-        walk_player.move(dx, dy, walk_walls)
+        walk_player.move(dx, dy, walk_walls, play_steps=False)
         global _walk_footstep_timer
         if is_moving:
             _walk_footstep_timer -= _dt_mul
             if _walk_footstep_timer <= 0:
-                audio.play("footstep_walk", volume=0.30 if sprinting else 0.20)
+                from core.surfaces import material_at
+                mat = material_at(walk_player.rect.centerx, walk_player.rect.centery, "WALK")
+                audio.play_footstep(mat, volume=0.38 if sprinting else 0.24, walk=not sprinting)
                 _walk_footstep_timer = (22 if sprinting else 35) + _rng_legacy.randint(0, 10)
                 if sprinting and not getattr(STATE, "reduced_motion", False):
                     STATE.screen_shake = max(STATE.screen_shake, 1)
@@ -644,7 +646,11 @@ def _finish_walk_fp_cutscene():
     if reward in ("kid_kevlar", "stash_kevlar"):
         warehouse_hp_bonus += 10
         if walk_player:
-            walk_player.max_hp = 100 + warehouse_hp_bonus
+            try:
+                from mobile import scale_campaign_hp as _scale_hp
+                walk_player.max_hp = _scale_hp(100 + warehouse_hp_bonus)
+            except Exception:
+                walk_player.max_hp = 100 + warehouse_hp_bonus
             walk_player.hp = walk_player.max_hp
         speaker = npc["name"] if npc else "SYSTEM"
         if npc:
@@ -1051,7 +1057,8 @@ def _draw_walk_fp_cutscene(surface):
         def _speech_bubble(text, x, y, alpha):
             if alpha <= 0:
                 return
-            txt = font_dialogue.render(text, True, (230, 220, 195))
+            from core import subtitles_i18n as _i18n
+            txt = font_dialogue.render(_i18n.tr_line(text), True, (230, 220, 195))
             txt.set_alpha(alpha)
             tw = txt.get_width() + 24
             bg = pygame.Surface((tw, 34), pygame.SRCALPHA)
@@ -1184,8 +1191,18 @@ def handle_walk_interact():
             npc["has_given"] = True
             player_rations -= 1
             if npc["reward"] == "kevlar":
+                try:
+                    from core.save_system import record_campaign_choice
+                    record_campaign_choice("walk_helped", "kid")
+                except Exception:
+                    pass
                 _start_walk_fp_cutscene("kid_kevlar", "kid_kevlar", npc=npc)
             else:
+                try:
+                    from core.save_system import record_campaign_choice
+                    record_campaign_choice("walk_helped", "woman")
+                except Exception:
+                    pass
                 warehouse_intel_given = True
                 audio.play("pickup", volume=0.5)
                 set_walk_dialogue(npc["name"], "\n".join(npc["thanks"]))
@@ -3050,6 +3067,9 @@ def _draw_walk_return_overlay(surface):
         by = LETTER_H + 18
         surface.blit(bg, (bx, by))
         surface.blit(restore, (WIDTH // 2 - restore.get_width() // 2, by + 5))
+_OVERLOOK_PANEL_CACHE = {"key": None, "surf": None}
+
+
 def _draw_walk_attack_overlook(surface, force=False):
     """Render the rig-strike film through the perspective 3D scene."""
     if not force and not (STATE.walk_attack_active or STATE.walk_terminal_active):
@@ -3059,18 +3079,29 @@ def _draw_walk_attack_overlook(surface, force=False):
         surface, STATE, RIG_IMPACT_FRAMES, force,
         (ATK_TARGET_CENTER, ATK_TARGET_LEFT, ATK_TARGET_RIGHT, ATK_FISHERMAN_3),
     )
-    panel = pygame.Surface((390, 57), pygame.SRCALPHA)
-    panel.fill((5, 10, 17, 176))
-    pygame.draw.rect(panel, (42, 72, 104, 180), panel.get_rect(), 1)
-    pygame.draw.rect(panel, C_KRAP_BLUE, (0, 0, 3, 57))
-    title = font_terminal.render(_T("ws.krap_observation_feed"), True, (145, 186, 216))
     status = STATE.walk_terminal_status or "STANDBY"
-    color = (184, 86, 54) if all(s == "DESTROYED" for s in STATE.rig_status) else C_ORANGE
-    body = font_prompt.render(status, True, color)
-    clock = font_terminal_small.render(_T("ws.clock", m="{:02d}".format(elapsed // 60), s="{:02d}".format(elapsed % 60)), True, (120, 140, 160))
-    panel.blit(title, (12, 5))
-    panel.blit(clock, (panel.get_width() - clock.get_width() - 12, 7))
-    panel.blit(body, (12, 32))
+    all_dead = all(s == "DESTROYED" for s in STATE.rig_status)
+    sec_key = elapsed // 60
+    pkey = (status, all_dead, sec_key)
+    panel = _OVERLOOK_PANEL_CACHE["surf"]
+    if panel is None or _OVERLOOK_PANEL_CACHE["key"] != pkey:
+        panel = pygame.Surface((390, 57), pygame.SRCALPHA)
+        panel.fill((5, 10, 17, 176))
+        pygame.draw.rect(panel, (42, 72, 104, 180), panel.get_rect(), 1)
+        pygame.draw.rect(panel, C_KRAP_BLUE, (0, 0, 3, 57))
+        title = font_terminal.render(_T("ws.krap_observation_feed"), True, (145, 186, 216))
+        color = (184, 86, 54) if all_dead else C_ORANGE
+        body = font_prompt.render(status, True, color)
+        clock = font_terminal_small.render(_T("ws.clock", m="{:02d}".format(elapsed // 60), s="{:02d}".format(elapsed % 60)), True, (120, 140, 160))
+        panel.blit(title, (12, 5))
+        panel.blit(clock, (panel.get_width() - clock.get_width() - 12, 7))
+        panel.blit(body, (12, 32))
+        try:
+            panel = panel.convert_alpha()
+        except Exception:
+            pass
+        _OVERLOOK_PANEL_CACHE["key"] = pkey
+        _OVERLOOK_PANEL_CACHE["surf"] = panel
     surface.blit(panel, (16, SCENE_TOP + 12))
 # ── KRAP extraction van (parked inside the street, east end) ──────────
 _WALK_VAN_W, _WALK_VAN_H = 168, 62
@@ -3525,11 +3556,21 @@ def draw_walking_sim():
             obj_text = "OBJECTIVE: Observe..."
         elif walk_after_firefight or STATE.walk_after_firefight:
             obj_text = "OBJECTIVE: Board the KRAP van."
-        obj_bg = pygame.Surface((400, 30), pygame.SRCALPHA)
-        pygame.draw.rect(obj_bg, (0, 0, 0, 150), (0, 0, 400, 30))
-        pygame.draw.line(obj_bg, C_KRAP_BLUE, (0, 0), (0, 30), 3)
-        screen.blit(obj_bg, (20, LETTER_H + 10))
+        from core import subtitles_i18n as _i18n
+        obj_text = _i18n.tr_objective(obj_text)
         obj_surf = font_prompt.render(obj_text, True, C_WHITE)
+        box_w = max(400, obj_surf.get_width() + 24)
+        global _WALK_OBJ_BG
+        if _WALK_OBJ_BG is None or _WALK_OBJ_BG.get_width() != box_w:
+            ob = pygame.Surface((box_w, 30), pygame.SRCALPHA)
+            pygame.draw.rect(ob, (0, 0, 0, 150), (0, 0, box_w, 30))
+            pygame.draw.line(ob, C_KRAP_BLUE, (0, 0), (0, 30), 3)
+            try:
+                ob = ob.convert_alpha()
+            except Exception:
+                pass
+            _WALK_OBJ_BG = ob
+        screen.blit(_WALK_OBJ_BG, (20, LETTER_H + 10))
         screen.blit(obj_surf, (30, LETTER_H + 18))
         rat_surf = font_terminal_small.render(
             _T("ws.rations_e_player_rations_kevlar", player_rations=player_rations, warehouse_hp_bonus=warehouse_hp_bonus, warehouse_mag_bonus=warehouse_mag_bonus),
@@ -3552,3 +3593,6 @@ def draw_walking_sim():
         col = _hud_crosshair.color_for(cb, default=C_ORANGE)
         size = max(3, int(SETTINGS.crosshair_size))
         _hud_crosshair.draw_combat(screen, ch_x, ch_y, size=size, color=col)
+
+
+_WALK_OBJ_BG = None

@@ -1,6 +1,7 @@
 import pygame
 from core.config import (C_ENEMY_SKIN, C_IPA_ARMBAND, C_IPA_UNIFORM, C_MAG_BANDANA, C_MAG_UNIFORM, ENEMY_ATTACK_RANGE, ENEMY_DAMAGE, ENEMY_DETECT_RANGE, ENEMY_FIRE_COOLDOWN, ENEMY_HEAR_RADIUS, PATH_RECALC_INTERVAL, PATH_WAYPOINT_REACH, PROBE_LEN, Particle, TILE_SIZE, audio, font_terminal_small)
 from core.state import STATE
+from core.camera import clamp_bullet_spawn
 import math
 from engine.core import LEGACY_RNG as _rng_legacy  # RPE6 R6: named 'legacy' rng stream
 import heapq
@@ -877,12 +878,15 @@ class Enemy:
     def _shoot(self, px, py, bullets, particles, walls):
         gx, gy = self._gun_pos()
         spread = _rng_legacy.uniform(-0.06, 0.06)
-        # Spawn exactly at the muzzle, not 5 pixels ahead of it.
-        bx = gx
-        by = gy
+        # Keep the muzzle spawn outside walls/cover so enemies flush against a
+        # wall cannot fire rounds that start inside or past the wall.
+        bx, by = clamp_bullet_spawn(
+            self.rect.centerx, self.rect.centery, gx, gy, walls
+        )
         damage = 8 if self.is_ambush_enemy else ENEMY_DAMAGE
         bullets.append({
             "x": bx, "y": by,
+            "prev_x": bx, "prev_y": by,
             "dx": math.cos(self.angle + spread) * 18,
             "dy": math.sin(self.angle + spread) * 18,
             "life": 60,

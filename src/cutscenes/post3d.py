@@ -99,6 +99,11 @@ def _vignette_surf(w: int, h: int, strength: float):
 def apply_post(surf, spec, t: int, scene_id: str = "", dur_ms: int = 0) -> None:
     if not spec:
         return
+    if (
+        os.environ.get("ACA_FAST_2D", "").strip() == "1"
+        or os.environ.get("ACA_MOBILE_3D_FAST", "").strip().lower() in ("1", "true", "on")
+    ):
+        return
     q = _quality()
     if q <= 0:
         return

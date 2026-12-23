@@ -25,6 +25,7 @@ Checkpoints: 0 start, 1 and 2 after the first two beats, 3 the gantry.
 """
 from functools import lru_cache
 import math
+from .. import director
 import random
 
 import pygame
@@ -44,6 +45,7 @@ from engine.anim import gait_cycle_m, locomotion_pose, mask_pose
 from engine.render3d import VehicleDestructionManager
 from engine3d.rig import os12_mag_mesh as _os12_mag_mesh
 from engine3d.ik import solve_leg as _solve_leg
+from game import fpv3d as _fpv
 from game.vehicle_fx import default_vehicle_fx
 from missions.m7 import raid3d as R
 from missions.m7 import raid_world as RW
@@ -98,14 +100,53 @@ handheld_flash = R.handheld_flash
 _fwd, _right, _wrap, _yaw, _ease = R._fwd, R._right, R._wrap, R._yaw, R._ease
 
 
+def _cyl_ring(m, radius, y0, y1, col, n=12, cx=0.0, cz=0.0,
+              cap_top=None, cap_bot=None, alt_col=None):
+    """Vertical n-sided cylinder band with optional top/bottom caps and alternating hazard stripes."""
+    pts0 = []
+    pts1 = []
+    for i in range(n):
+        a = (2.0 * math.pi * i) / n
+        x = cx + math.cos(a) * radius
+        z = cz + math.sin(a) * radius
+        pts0.append((x, y0, z))
+        pts1.append((x, y1, z))
+    for i in range(n):
+        j = (i + 1) % n
+        c = alt_col if (alt_col is not None and (i % 2 == 1)) else col
+        # Outward normal for CCW-from-above ring: (pts0[i], pts1[i], pts1[j], pts0[j]) -> check winding
+        m.face([pts0[i], pts0[j], pts1[j], pts1[i]], c, 2, True)
+    if cap_top is not None:
+        m.face(list(reversed(pts1)), cap_top, 2, True)
+    if cap_bot is not None:
+        m.face(pts0, cap_bot, 2, True)
+
+
 def _barrel_mesh():
+    """High-contrast 12-sided cylindrical crimson steel 55-gallon hazard fuel drum."""
+    from engine3d.textures import tex
     m = Mesh()
-    rust = (146, 48, 34)
-    band = (44, 42, 46)
-    m.add(box(0.62, 0.94, 0.62, rust, center=(0.0, 0.47, 0.0)))
-    for yy in (0.24, 0.72):
-        m.add(box(0.66, 0.08, 0.66, band, center=(0.0, yy, 0.0)))
-    m.add(box(0.18, 0.06, 0.18, (222, 166, 54), center=(0.12, 0.97, 0.12)))
+    crimson = tex("steel", like=(204, 38, 32), tint=True)
+    crimson_dark = tex("steel", like=(148, 28, 24), tint=True)
+    hoop_steel = tex("steel", like=(196, 200, 208), tint=True)
+    chime_steel = (74, 78, 86)
+    haz_yel = (242, 198, 40)
+    haz_blk = (24, 24, 28)
+    # Main cylindrical drum shell
+    _cyl_ring(m, 0.305, 0.04, 0.88, crimson, n=12, cap_top=crimson_dark)
+    # Crimped dark-steel top & bottom chimes (with recessed top dish look)
+    _cyl_ring(m, 0.326, 0.00, 0.05, chime_steel, n=12)
+    _cyl_ring(m, 0.326, 0.87, 0.92, chime_steel, n=12)
+    # Inner lip rim ring at top so the lid sits recessed
+    _cyl_ring(m, 0.306, 0.88, 0.92, (56, 58, 66), n=12)
+    # Two raised bright silver-steel rolling hoops (with upward-facing rim sheen)
+    _cyl_ring(m, 0.334, 0.285, 0.335, hoop_steel, n=12, cap_top=(204, 208, 216))
+    _cyl_ring(m, 0.334, 0.585, 0.635, hoop_steel, n=12, cap_top=(204, 208, 216))
+    # High-contrast yellow/black hazard belly stripe between the hoops
+    _cyl_ring(m, 0.314, 0.385, 0.535, haz_yel, n=12, alt_col=haz_blk)
+    # Twin realistic bung caps on the recessed lid (2" brass fill + 3/4" steel vent)
+    _cyl_ring(m, 0.052, 0.88, 0.922, (216, 178, 58), n=8, cx=0.13, cz=0.07, cap_top=(232, 198, 86))
+    _cyl_ring(m, 0.032, 0.88, 0.916, (154, 158, 166), n=8, cx=-0.13, cz=-0.07, cap_top=(176, 180, 188))
     return m
 
 
@@ -380,6 +421,8 @@ class TrapScene:
     _ground_move = R.RaidScene._move
     _anim_ctl = R.RaidScene._anim_ctl
     _update_wall_k = R.RaidScene._update_wall_k
+    _fpv_ctl = R.RaidScene._fpv_ctl
+    _fp_arms = R.RaidScene._fp_arms
 
     def __init__(self):
         self._active = False
@@ -394,6 +437,12 @@ class TrapScene:
         self._meshes = {}
         self._last_snd = -9.0
         self._setup(0)
+
+    def _fp_active(self):
+        return (_fpv.is_story_fp()
+                and not self.dying
+                and self.phase not in ("climb", "catwalk")
+                and not REV.is_locking(self))
 
     # --- lifecycle -------------------------------------------------------------
 
@@ -414,6 +463,7 @@ class TrapScene:
         self._setup(int(getattr(STATE, "m8_trap_cp", 0) or 0))
         self._grab(True)
         try:
+            S3.squad()
             self._warm()
         except Exception:
             pass
@@ -456,7 +506,10 @@ class TrapScene:
             self._truck_crashed = _crashed_truck_mesh(self._truck)
         REV.warm()
         self._ensure_meshes()
-        S3.renderer()
+        r = S3.renderer()[0]
+        if hasattr(r, "add_resident"):
+            S3.parked_rows(r)
+        director.prepare(r, director.loose_sign)
 
     def _ensure_meshes(self):
         if self._meshes:
@@ -520,7 +573,7 @@ class TrapScene:
         self.last_flash = -9.0
         self.flash_seed = 0
         self._flash_basis = None
-        self.gate_open = cp >= 2
+        self.gate_open = cp >= 1
         self.grenades = []
         self.grenade_markers = []
         self.debris = []
@@ -589,13 +642,22 @@ class TrapScene:
         self._climb_pose_cur = None
         self.marker_screen = None
         self._muzzle = None
+        self._fpv_ctl().reset()
         self.turn = None                     # the raid's borrowed methods read it
         self.sniper_locked = False
-        self.floods_on = cp < 3
+        self.detail = director.quality()
+        self.lane_at = self.t - 6 if cp >= 2 else None
+        self.sunrise_at = self.t - 5
+        self.memory_elapsed = None
+        self.floods_on = 0 < cp < 3
         self.flood_poles = [True for _ in W.FLOOD_POLES]
         self.fuse_alive = True
         self.supply_left = cp <= 1
-        self.radio_checked = cp >= 3
+        self.radio_checked = cp >= 3 or bool(st and st.get("radio"))
+        if st and "poles" in st:
+            self.flood_poles = list(st["poles"])
+            self.floods_on = st["light"] and cp < 3
+            self.fuse_alive = st["fuse"]
         self.vasile_out = cp >= 3
         self.vasile_yaw = 180.0
         self._pa_beat = cp
@@ -613,7 +675,8 @@ class TrapScene:
         else:
             self.phase = "approach"
         if p is not None:
-            p.hp = getattr(p, "max_hp", 115) or 115
+            from mobile import scale_campaign_hp as _scale_hp
+            p.hp = getattr(p, "max_hp", _scale_hp(115)) or _scale_hp(115)
         if cp == 0:
             self.say("BODI", "Quiet. Too quiet for a man who picked the place.", 3.2)
 
@@ -628,7 +691,7 @@ class TrapScene:
         fx, fz = W.FUSEBOX_AT
         self.fuse_box = (fx - 0.35, fz - 0.35, fx + 0.35, fz + 0.35, 1.5)
         self.fuse_prop_idx = len(self.world.props)
-        self.world.props.append(self.fuse_box)
+        self.world.props.append(self.fuse_box if self.fuse_alive else None)
         sx, sz = W.SUPPLY_AT
         s_box = (sx - 0.5, sz - 0.35, sx + 0.5, sz + 0.35, 0.65)
         self.world.props.append(s_box)
@@ -1102,6 +1165,11 @@ class TrapScene:
         if not self._active or self.paused:
             return
         dt = clamp(float(getattr(STATE, "dt", 1.0 / 60.0)), 0.0, 0.05)
+        if self.memory_elapsed is not None:
+            self.memory_elapsed += dt
+            if self.memory_elapsed >= 3.45:
+                self._end_memory()
+            return
         self.t += dt
         self._snd("bed", "gantry" if self.phase in ("clear", "climb", "catwalk") else "trap")
         self._snd("update", dt)
@@ -1110,6 +1178,18 @@ class TrapScene:
             if self.death_t >= 2.4:
                 self._setup(self.cp)
             return
+        try:
+            from mobile import aim_assist as _mob_aa, is_mobile as _is_mob_tp
+            if _is_mob_tp():
+                _ey, _tg, _fv, _ = self.camera()
+                _mob_aa.apply_3d_aim_assist(
+                    self, dt,
+                    enemies=self.brain.enemies,
+                    camera=(_ey, _tg, _fv),
+                    yaw_sign=1.0, pitch_sign=1.0, pitch_clamp=R.PITCH_LIM,
+                )
+        except Exception:
+            pass
         k = keys if keys is not None else pygame.key.get_pressed()
         if self.swapping > 0.0:
             self.swapping = max(0.0, self.swapping - dt)
@@ -1132,10 +1212,37 @@ class TrapScene:
         else:
             self._ground_move(k, dt)
             self._update_wall_k(dt)
+        rg_v = _right(self.yaw)
+        strafe_v = self.vel[0] * rg_v[0] + self.vel[1] * rg_v[2]
+        swapping = self.swapping > 0.0
+        swap_u = clamp((self._swap_dur - self.swapping) / max(0.01, self._swap_dur), 0.0, 1.0) if swapping else 1.0
+        draw_wpn = self._swap_from if (swapping and swap_u < 0.5) else self.weapon
+        rel_tot = self.reload_total()
+        self._fpv_ctl().update(
+            dt,
+            weapon="shotgun" if draw_wpn == "shotgun" else "os12",
+            walk_speed=math.hypot(*self.vel),
+            strafe_speed=strafe_v,
+            walk_phase=self.stride * 2.4,
+            sprint=self.sprint,
+            ads=self.ads,
+            reloading=self.reloading > 0.0,
+            reload_prog=(1.0 - self.reloading / rel_tot) if self.reloading > 0.0 else 0.0,
+            reload_elapsed=(self._reload_dur - self.reloading) if (self.reloading > 0.0 and self.weapon == "shotgun") else None,
+            reload_n=self._reload_n if (self.reloading > 0.0 and self.weapon == "shotgun") else None,
+            reload_dry=self._reload_dry,
+            swapping=swapping,
+            swap_u=swap_u,
+            wall_k=self.wall_k,
+            py=self.py,
+        )
         step = int(self.stride / STEP_M)
         if step != self._step_i:
             self._step_i = step
-            self._snd("step", step, self.phase == "catwalk")
+            from core.surfaces import m8_trap_material
+            mat = m8_trap_material(self.px, self.pz, self.phase == "catwalk")
+            self._snd("step", step, self.phase == "catwalk", mat,
+                      0.28 if self.sprint else 0.20)
         if self.reloading:
             self.reloading = max(0.0, self.reloading - dt)
             elapsed = self._reload_dur - self.reloading
@@ -1392,7 +1499,14 @@ class TrapScene:
         if self.radio_checked:
             return
         self.radio_checked = True
+        self.memory_elapsed = 0.0
+        if self.cp_state is not None:
+            self.cp_state["radio"] = True
         self._snd("pa_squelch")
+
+    def _end_memory(self):
+        # Start the original VO when its caption clock and game HUD resume.
+        self.memory_elapsed = None
         self.say("BIRIBEL", "Darius's set. Still tuned to channel four.", 3.0)
         self.say("BODI", "Leave it. Keep your eyes on the tanker.", 2.8)
 
@@ -1440,6 +1554,16 @@ class TrapScene:
     # --- camera and fire ---------------------------------------------------------
 
     def camera(self):
+        if self._fp_active():
+            bob_r, bob_u, nod_p, _roll, fov_d = self._fpv_ctl().camera_offsets()
+            rg = _right(self.yaw)
+            eye = (self.px + rg[0] * bob_r, self.py + R.EYE_H + bob_u, self.pz + rg[2] * bob_r)
+            fv = _fwd(self.yaw, clamp(self.pitch + 1.6 * self.cam_kick + nod_p, *R.PITCH_LIM))
+            tgt = (eye[0] + fv[0] * 10.0, eye[1] + fv[1] * 10.0, eye[2] + fv[2] * 10.0)
+            fov_ads = 50.0 if self.weapon == "shotgun" else 48.0
+            fov = (R.FOV_FP + (fov_ads - R.FOV_FP) * self.ads
+                   + fov_d * (1.0 - self.ads) - 1.4 * self.cam_kick)
+            return eye, tgt, fov, 0.0
         back, right, up = (R.BOOM[i] + (R.BOOM_ADS[i] - R.BOOM[i]) * self.ads for i in range(3))
         pivot = (self.px, self.py + R.EYE_H + up, self.pz)
         f = _fwd(self.yaw, self.pitch)
@@ -1499,6 +1623,7 @@ class TrapScene:
             self.cam_kick = min(2.6, self.cam_kick + 2.0)
             self.pitch = clamp(self.pitch + 0.55, *R.PITCH_LIM)
             self._anim_ctl().trigger_recoil(pitch_deg=8.0, rifle_deg=13.5, cam_pitch=1.8)
+            self._fpv_ctl().on_shot("shotgun", pump_delay=R.PUMP_DELAY)
             self._snd("shot", True)
             cone = 0.65 if self.ads > 0.5 else 1.0
             rays = [_fwd(self.yaw + dy * cone, look_pitch + dp * cone) for dy, dp in R.PELLET_FAN]
@@ -1512,6 +1637,7 @@ class TrapScene:
             self.cam_kick = min(1.5, self.cam_kick + 0.45)
             self.pitch = clamp(self.pitch + (0.14 if self.ads > 0.5 else 0.28), *R.PITCH_LIM)
             self._anim_ctl().trigger_recoil(pitch_deg=3.4, yaw_deg=math.cos(ang) * 1.2, rifle_deg=6.0, cam_pitch=0.65)
+            self._fpv_ctl().on_shot("os12")
             self._snd("rifle_shot")
             rays = [_fwd(self.yaw + math.cos(ang) * rad, look_pitch + math.sin(ang) * rad)]
             body_dmg, head_dmg = 24.0, 52.0
@@ -1615,7 +1741,8 @@ class TrapScene:
                 impact_pts.append((end, "dust"))
 
         for end in lanes:
-            self.tracers.append((self.t, src, end, (255, 226, 160)))
+            t_src = o if (self._fp_active() and math.dist(o, end) < 1.1) else src
+            self.tracers.append((self.t, t_src, end, (255, 226, 160)))
         for end, kind in impact_pts:
             self.impacts.append((self.t, end, kind))
         ld = _fwd(self.yaw, look_pitch)
@@ -1661,6 +1788,8 @@ class TrapScene:
             self._pa("Leave the road, Biribel. Bodi - take the tractor back to Valea Seaca.", 3.6)
             self.say("BODI", "Wrecks and catwalk! Watch the red sniper dot!", 3.2)
         elif n == 2:
+            self.lane_at = self.t
+            self._snd("metal", -0.3)
             self._pa("Keep him off the booths. Don't let him past the tanker.", 3.4)
             self.say("BODI", "Truck in the north lane! Hit the engine or that red drum!", 3.4)
         else:
@@ -1678,13 +1807,13 @@ class TrapScene:
             self._clear(1)
         elif self.phase == "advance1":
             elapsed = self.t - self._phase_at
-            if (elapsed >= 2.2 and (self.pz >= 8.0 or self.px >= -51.0)) or elapsed >= FORCE_ADV_S:
+            if (elapsed >= 2.2 and (self.pz >= 18.9 or self.px >= -36)) or elapsed >= FORCE_ADV_S:
                 self._begin_wave(2)
         elif self.phase == "w2" and not b.pending(2):
             self._clear(2)
         elif self.phase == "advance2":
             elapsed = self.t - self._phase_at
-            if (elapsed >= 2.2 and (self.pz >= 30.0 or self.px >= -25.0)) or elapsed >= FORCE_ADV_S:
+            if (elapsed >= 2.2 and (self.pz >= 44.0 or self.px >= -20.0)) or elapsed >= FORCE_ADV_S:
                 self._begin_wave(3)
         elif self.phase == "w3" and not b.pending(3):
             self._road_clear()
@@ -1696,7 +1825,9 @@ class TrapScene:
     def _cp_snapshot(self):
         wpns = {k: list(v) for k, v in self.wpns.items()}
         wpns[self.weapon] = [self.mag, self.reserve]
-        return dict(px=self.px, pz=self.pz, yaw=self.yaw, wpns=wpns)
+        return dict(px=self.px, pz=self.pz, yaw=self.yaw, wpns=wpns,
+                    radio=self.radio_checked, poles=tuple(self.flood_poles),
+                    light=self.floods_on, fuse=self.fuse_alive)
 
     def _clear(self, n):
         self.phase = "advance%d" % n
@@ -1722,6 +1853,8 @@ class TrapScene:
 
     def _road_clear(self):
         self.phase = "clear"
+        self.floods_on = False
+        self.sunrise_at = self.t
         self._phase_at = self.t
         self.cp = 3
         self.cp_state = None
@@ -1758,7 +1891,7 @@ class TrapScene:
         if self.phase == "advance1":
             return W.SUPPLY_AT if self.supply_left else ADVANCE_1_PT
         if self.phase == "advance2":
-            return ADVANCE_2_PT
+            return ADVANCE_2_PT if self.radio_checked else W.RADIO_AT
         if self.phase == "clear":
             return LADDER_FOOT
         if self.phase == "catwalk":
@@ -1778,6 +1911,8 @@ class TrapScene:
         if self.phase == "advance1":
             return "Push north to the toll booths", math.hypot(tx - self.px, tz - self.pz)
         if self.phase == "advance2":
+            if not self.radio_checked:
+                return "Pass the tanker  /  Optional: Darius's radio", math.hypot(tx - self.px, tz - self.pz)
             return "Advance past the burnt tanker", math.hypot(tx - self.px, tz - self.pz)
         if self.phase == "w3":
             return "Break the Guard holdout at the gantry foot", None
@@ -1843,8 +1978,8 @@ class TrapScene:
                 out.append({
                     "pos": (b["x"], b["y"] + 1.2, b["z"]),
                     "color": (255, 224, 166) if age < 0.14 else (255, 138, 46),
-                    "intensity": (4.2 if big else 3.2) * flash + (1.9 if big else 1.2) * fire_k,
-                    "range": (16.0 if big else 11.0) + 6.0 * flash,
+                    "intensity": (3.2 if big else 2.4) * flash + (1.25 if big else 0.85) * fire_k,
+                    "range": (11.5 if big else 8.5) + 4.5 * flash,
                 })
         for tr in self.brain.trucks:
             if tr["crashed"]:
@@ -1852,7 +1987,7 @@ class TrapScene:
                 if age < 35.0:
                     fl = 0.85 + 0.15 * math.sin(self.t * 11.3)
                     out.append({"pos": (tr["x"], 1.5, tr["z"] - 1.6), "color": (255, 132, 44),
-                                "intensity": 1.5 * fl * max(0.25, 1.0 - age / 35.0), "range": 13.0})
+                                "intensity": 1.15 * fl * max(0.25, 1.0 - age / 35.0), "range": 10.5})
         if len(out) < 6:
             out.extend(self.veh_fx.active_lights(cap=6 - len(out)))
         return out[:6]
@@ -1860,15 +1995,35 @@ class TrapScene:
     def draw(self, surface):
         if not self._active:
             return
+        if self.memory_elapsed is not None:
+            from cutscenes import m8films  # lazy: the film uses the shared plaza
+            m8films.radio_echo(surface, self.memory_elapsed*1000)
+            return
         self._ensure_meshes()
         tm = self.t * 1000.0
         eye, tgt, fov, _dist = self.camera()
-        r = S3.frame(eye, tgt, fov, self._lights())
+        fp_on = self._fp_active()
+        cam_roll = self._fpv_ctl().camera_offsets()[3] if fp_on else 0.0
+        lights = self._lights()
+        recall = self.phase == "advance1" and director.memory_strength(self.t-self._phase_at) > 0.3
+        r = S3.frame(eye, tgt, fov, lights, t=int(tm), roll=cam_roll, memory=recall,
+                     size=director.BUFFERS[self.detail])
         del _w.LAST[:]
+        vm_frame = None
+        if fp_on:
+            swapping = self.swapping > 0.0
+            swap_u = clamp((self._swap_dur - self.swapping) / max(0.01, self._swap_dur), 0.0, 1.0) if swapping else 1.0
+            draw_wpn = self._swap_from if (swapping and swap_u < 0.5) else self.weapon
+            rig = "shotgun" if draw_wpn == "shotgun" else "os12"
+            fvec, rvec, uvec = _fpv.camera_basis(eye, tgt)
+            vm_frame = self._fpv_ctl().compute_frame(
+                eye, fvec, rvec, uvec, self._fp_arms(), rig, ads=self.ads,
+            )
         if self._truck is None:
             self._truck = RW.truck()
         if self._truck_crashed is None:
             self._truck_crashed = _crashed_truck_mesh(self._truck)
+        director.road(r, self)
         self._draw_props(r, tm)
         cam = getattr(r, "cam", None)
         for t in self.brain.trucks:
@@ -1897,7 +2052,11 @@ class TrapScene:
                                      _fx.glow((255, 236, 200), 0.52, tm, core=(255, 250, 236),
                                               intensity=1.1, max_px=30), layer=_fx.FX_LAYER)
         self._draw_bodi(r, tm)
-        self._draw_player(r, tm)
+        if fp_on and vm_frame is not None:
+            self._muzzle = vm_frame["muzzle_world"]
+            self._flash_basis = None
+        else:
+            self._draw_player(r, tm)
         self._draw_vasile(r, tm)
         self._draw_enemies(r, tm)
         self.veh_fx.draw(r, tm)
@@ -1918,7 +2077,14 @@ class TrapScene:
         tx, tz = self.objective_point()
         ty = S3.CATWALK_Y + 1.6 if self.phase == "catwalk" else 1.6
         self.marker_screen = self._project(r, (tx, ty, tz)) if tx is not None else None
-        S3.present(r, surface)
+        overlay_fn = None
+        if vm_frame is not None:
+            overlay_fn = lambda rr: _fpv.draw_overlay(
+                rr, vm_frame, tm, scene_lights=lights,
+                ambient_tint=(0.84, 0.82, 0.94),
+            )
+        S3.present(r, surface, overlay_fn=overlay_fn)
+        director.grade_road(surface, self)
         draw_vignette(surface)
         HUD.draw(surface, self)
 
@@ -1973,8 +2139,8 @@ class TrapScene:
         for bar in self.barrels:
             if bar["alive"]:
                 RW.put(r, self._meshes["barrel"], bar["x"], 0.0, bar["z"], 0.0)
-                r.add_sprite((bar["x"], 1.08, bar["z"]),
-                             _fx.glow((255, 130, 56), 0.22, tm, intensity=0.45, max_px=14),
+                r.add_sprite((bar["x"], 1.06, bar["z"]),
+                             _fx.glow((255, 140, 62), 0.15, tm, intensity=0.28, max_px=10),
                              layer=_fx.FX_LAYER)
         fuse_key = "fuse_on" if self.fuse_alive else "fuse_off"
         RW.put(r, self._meshes[fuse_key], W.FUSEBOX_AT[0], 0.0, W.FUSEBOX_AT[1], 0.0)
@@ -1989,6 +2155,7 @@ class TrapScene:
                          _fx.glow((118, 224, 132), 0.26, tm, intensity=0.55, max_px=16),
                          layer=_fx.FX_LAYER)
         for on, (fx, fz) in zip(self.flood_poles, W.FLOOD_POLES):
+            on = on and self.floods_on
             RW.put(r, self._meshes["pole_on" if on else "pole_off"], fx, 0.0, fz, 0.0)
             if on:
                 r.add_sprite((fx, W.FLOOD_H, fz - 0.16),
@@ -2050,7 +2217,7 @@ class TrapScene:
 
     def _draw_blasts(self, r, tm):
         r.light_cap = 64
-        r.wetness = 0.42
+        r.wetness = 0.06
         r.height_fog = (0.026, 0.0, 1.6, (14, 18, 26))
         now = self.t
         if getattr(r, "backend", "") == "gl":
@@ -2486,6 +2653,10 @@ class TrapScene:
 
     def handle_event(self, event):
         if not self._active or self.paused:
+            return
+        if self.memory_elapsed is not None:
+            if event.type == pygame.KEYDOWN and event.key in (pygame.K_SPACE, pygame.K_RETURN, pygame.K_e):
+                self._end_memory()
             return
         if not self.dying and self.phase not in ("climb", "catwalk") and not REV.is_locking(self):
             if event.type == pygame.KEYDOWN:

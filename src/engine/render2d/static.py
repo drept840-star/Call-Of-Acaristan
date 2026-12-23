@@ -49,6 +49,11 @@ class StaticLayer:
             w = min(self.chunk, self.world_w - ox)
             h = min(self.chunk, self.world_h - oy)
             surf = pygame.Surface((w, h))
+            if pygame.display.get_surface() is not None:
+                try:
+                    surf = surf.convert()
+                except Exception:
+                    pass
             if self.fill is not None:
                 surf.fill(self.fill)
             self.painter(surf, ox, oy, w, h)

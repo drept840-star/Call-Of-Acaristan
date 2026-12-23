@@ -11,11 +11,9 @@ Scenes never start playback themselves: they call ``bed(cue)`` and
 named one-shot methods through ``_snd``.  The films use the same beds
 (``film(scene, dt)``) and name their one-shots as timeline cues.
 
-The score is the OST (``MUSIC``, streamed through ``m7_audio.music``): Route 12
-at dawn for the meet, Not Tonight for the trap, Old Friends from the catwalk
-into the kill, then wind alone from the shot on, Fallow
-Ground on the tractor, then Head of State, Gabi Seby Darius and the title theme
-across the epilogue.
+The score streams through m7_audio.music. The new arrangements in assets/music/m8
+follow the estate and road phases. The climb is unscored. Old Friends carries
+the catwalk into the next scene. Both chases retain their original cues.
 """
 from functools import lru_cache
 import math
@@ -47,6 +45,9 @@ POOLS = {
     "m8_hull": 3,          # rounds on the tractor's steel
     "m8_pickup": 2,        # resupply crate latch and shells
     "m8_elec_arc": 3,      # high-voltage cabinet arc crackles
+    "m8_grate_drip": 3,    # blood drops falling through steel grating onto pavement
+    "m8_cough_blood": 2,   # wet choked gasp/cough on the catwalk
+    "m8_bodi_shot": 3,     # individual OS-12 shots from apron (1:1 synced to burst)
 }
 SINGLES = ("m8_shot_slow", "m8_fall_light", "m8_fall_heavy",
            "m8_horn", "m8_bell", "m8_creak", "m8_crash", "m8_rocket",
@@ -55,7 +56,9 @@ SINGLES = ("m8_shot_slow", "m8_fall_light", "m8_fall_heavy",
            "m8_missile_warn", "m8_overheat", "m8_flare", "m8_klaxon", "m8_flak",
            "m8_rotor_pass", "m8_subsys_boom",
            "m8_bolt_cycle", "m8_safety_click", "m8_exhale", "m8_heartbeat",
-           "m8_ridge_echo", "m8_dead_carrier")
+           "m8_ridge_echo", "m8_dead_carrier",
+           "m8_kill_blast", "m8_skull_crack", "m8_shell_clink",
+           "m8_body_slump", "m8_bodi_burst")
 LOOPS = ("m8_drone", "m8_road_wind", "m8_engine", "m8_train", "m8_heli", "m8_radio_hiss")
 
 # cue -> ((loop, gain), ...). Add a cue here; scenes only name it.  Any
@@ -92,10 +95,14 @@ BEDS = {
 
 # film scene -> (score cue, bed cue).
 FILM = {
-    "m8_meet_dawn": ("meet", "f_truck"),
-    "m8_meet_drive": ("meet", "f_truck"),
-    "m8_meet_gantry": ("meet", "f_dawn"),
-    "m8_meet_walk": ("meet", "f_dawn"),
+    "m8d_approach_hall": ("procession", "f_night"),
+    "m8_epi_boxcar": ("four", "f_train"),
+    "m8_meet_echo": ("twelve", "f_dawn"),
+    "m8_friends_silence": ("friends_low", "f_catwalk"),
+    "m8_meet_dawn": ("twelve", "f_truck"),
+    "m8_meet_drive": ("twelve", "f_truck"),
+    "m8_meet_gantry": ("twelve", "f_dawn"),
+    "m8_meet_walk": ("twelve", "f_dawn"),
     "m8_friends_catwalk": ("friends", "f_catwalk"),
     "m8_friends_four": ("friends", "f_catwalk"),
     "m8_friends_desk": ("friends", "f_catwalk"),
@@ -112,17 +119,17 @@ FILM = {
     "m8_epi_estate": ("state", "f_night"),
     "m8_epi_casket": ("state", "f_night"),
     "m8_epi_commander": ("state", "f_tv"),
-    "m8_epi_crossing": ("names", "f_train"),
-    "m8_epi_ucilev": ("names", "f_train"),
-    "m8_epi_names": ("names", "f_train"),
-    "m8_epi_volkov": ("names", "f_train"),
+    "m8_epi_crossing": ("four", "f_train"),
+    "m8_epi_ucilev": ("four", "f_train"),
+    "m8_epi_names": ("four", "f_train"),
+    "m8_epi_volkov": ("four", "f_train"),
     "m8_epi_title": ("title", "f_title"),
     "m8_heli_road": ("chase", "f_truck"),
     "m8_heli_retardovici": ("state", "f_tv"),
     "m8_heli_flyby": ("chase", "f_heli"),
     "m8_heli_lockon": ("chase", "chase_heli"),
-    "m8d_approach_aerial": ("approach", "f_night"),
-    "m8d_approach_gate": ("approach", "f_night"),
+    "m8d_approach_aerial": ("procession", "f_night"),
+    "m8d_approach_gate": ("procession", "f_night"),
     "m8d_liftoff_study": ("flight", "f_heli"),
     "m8d_liftoff_window": ("flight", "f_heli"),
     "m8d_liftoff_maru": ("flight", "f_heli"),
@@ -131,8 +138,9 @@ FILM = {
     "m8d_crash_fire": (None, "f_fire"),
     "m8d_crash_promise": (None, "f_fire"),
     "m8d_crash_better": (None, "f_fire"),
-    "m8d_inauguration": ("state", "f_tv"),
-    "m8d_vasile_speech": ("state", "f_dawn_crowd"),
+    "m8d_approach_raid": ("procession", "f_night"),
+    "m8d_inauguration": ("oath", "f_tv"),
+    "m8d_vasile_speech": ("oath", "f_dawn_crowd"),
     "m8d_crowd": ("names", "f_dawn_crowd"),
     "m8d_eyes": ("names", "f_dawn_crowd"),
     "m8d_biribel_vo": ("names", "f_dawn_crowd"),
@@ -147,6 +155,13 @@ OST_DIR = "assets/music/ost/"
 # Dark cello horror bed from the trailer pack: slow, low and sparse for the standoff.
 DREAD = "assets/music/newtrailer/Dark Cello Horror Trailer Music Free Music For Video Creators.mp3"
 MUSIC = {
+    "procession": ("assets/music/m8/procession.ogg", 0.38, 900),
+    "glass": ("assets/music/m8/glass.ogg", 0.42, 500),
+    "absence": ("assets/music/m8/absence.ogg", 0.29, 1300),
+    "twelve": ("assets/music/m8/twelve.ogg", 0.34, 1200),
+    "afterimage": ("assets/music/m8/afterimage.ogg", 0.39, 650),
+    "four": ("assets/music/m8/four.ogg", 0.36, 900),
+    "oath": ("assets/music/m8/oath.ogg", 0.33, 900),
     "meet": (OST_DIR + "03_quiet_on_route_12.mp3", 0.36, 2500),
     "approach": (OST_DIR + "17_cold_marble.mp3", 0.30, 2500),
     "trap": (OST_DIR + "13_wet_concrete.mp3", 0.40, 1200),
@@ -455,7 +470,7 @@ def _flak_pop():
     return np.tanh(out * 1.45)
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=128)
 def shot_pcm(name):
     if name == "m8_shot_slow":
         # the sixth round, heard at the picture's speed: same take, an octave down
@@ -489,6 +504,72 @@ def shot_pcm(name):
             k = int(0.06 * RATE)
             _place(x, _burst(k, 8820 + int(at * 100), 0.012, lo=2000.0), at, 0.16)
         return _fin(x, stereo=0.18)
+    if name == "m8_kill_blast":
+        # Point-blank 12-gauge devastation: sub chest punch, ripping crack,
+        # wet arterial burst, and a subtle decaying inner-ear tinnitus tail.
+        n = int(1.95 * RATE)
+        t = _t(n)
+        src = _shot_mono(1, 0.92, 8841)
+        x = np.zeros(n, dtype=np.float64)
+        _place(x, src, 0.0, 1.0)
+        _place(x, _tone(int(0.55 * RATE), 112.0, 28.0, 0.14), 0.0, 1.25)
+        _place(x, _burst(int(0.28 * RATE), 8842, 0.045, lo=320.0, hi=1900.0), 0.012, 0.85)
+        # Subtle high-frequency inner-ear ring receding into cold wind
+        ring_env = np.clip((t - 0.06) / 0.12, 0.0, 1.0) * np.exp(-np.maximum(0.0, t - 0.06) / 0.68)
+        x += np.sin(2 * math.pi * 3580.0 * t) * ring_env * 0.11
+        return _fin(np.tanh(x * 1.35), 0.88, 0.22)
+    if name == "m8_skull_crack":
+        # Crisp cranial bone fracture + wet hydro-shock meat burst + steel splatter.
+        n = int(0.95 * RATE)
+        x = np.zeros(n, dtype=np.float64)
+        snap = _burst(int(0.05 * RATE), 8845, 0.005, lo=2200.0) * 1.25
+        crunch = _burst(int(0.18 * RATE), 8846, 0.022, lo=900.0, hi=4200.0) * 0.95
+        wet = _burst(int(0.32 * RATE), 8847, 0.055, lo=260.0, hi=1500.0) * 1.05
+        thump = _tone(int(0.22 * RATE), 140.0, 44.0, 0.055) * 0.95
+        _place(x, snap, 0.0, 1.0)
+        _place(x, thump, 0.0, 0.95)
+        _place(x, crunch, 0.010, 0.90)
+        _place(x, wet, 0.022, 0.95)
+        rng = np.random.default_rng(8848)
+        for _ in range(12):
+            k = int(0.028 * RATE)
+            _place(x, _burst(k, int(rng.integers(1, 99999)), 0.006, lo=1100.0, hi=3600.0),
+                   float(rng.uniform(0.09, 0.58)), float(rng.uniform(0.10, 0.28)))
+        return _fin(np.tanh(x * 1.4), 0.88, 0.20)
+    if name == "m8_shell_clink":
+        # Spent 12-gauge hull bouncing twice on hollow steel catwalk grating.
+        n = int(0.75 * RATE)
+        x = np.zeros(n, dtype=np.float64)
+        for at, gain, f0 in ((0.0, 0.95, 3180.0), (0.16, 0.62, 3260.0), (0.28, 0.34, 3120.0)):
+            k = int(0.16 * RATE)
+            hit = _partials(k, f0, ((1.0, 0.65, 0.016), (1.58, 0.42, 0.011), (2.41, 0.22, 0.008)))
+            hit += _burst(k, 8850 + int(at * 100), 0.003, lo=2400.0) * 0.55
+            _place(x, hit, at, gain)
+        return _fin(x, 0.62, 0.14)
+    if name == "m8_body_slump":
+        # Dead-weight torso + head slamming onto hollow steel grating with wet splash.
+        n = int(1.35 * RATE)
+        x = np.zeros(n, dtype=np.float64)
+        k = int(0.75 * RATE)
+        tt = _t(k)
+        slam = _tone(k, 98.0, 34.0, 0.12) * 1.25 + _burst(k, 8855, 0.08, hi=520.0) * 0.95
+        for f, g in ((198.0, 0.24), (324.0, 0.17), (508.0, 0.11), (782.0, 0.06)):
+            slam += np.sin(2 * math.pi * f * tt) * np.exp(-tt / 0.34) * g
+        _place(x, slam, 0.0, 1.0)
+        # Secondary wet skull/arm slap onto steel
+        _place(x, _burst(int(0.24 * RATE), 8856, 0.042, lo=320.0, hi=2100.0), 0.05, 0.72)
+        _place(x, _tone(int(0.28 * RATE), 118.0, 52.0, 0.065), 0.14, 0.58)
+        return _fin(np.tanh(x * 1.35), 0.86, 0.18)
+    if name == "m8_bodi_burst":
+        # Tight 3-round upward OS-12 burst from the Route 12 apron below.
+        n = int(1.45 * RATE)
+        x = np.zeros(n, dtype=np.float64)
+        for idx, at in enumerate((0.0, 0.13, 0.27)):
+            shot = _rifle_mono(idx + 1, (1.0, 0.96, 1.03)[idx], 8860 + idx * 11, False)
+            _place(x, shot, at, 0.92 if idx < 2 else 1.0)
+            imp = _burst(int(0.16 * RATE), 8870 + idx, 0.025, lo=360.0, hi=2200.0) * 0.52
+            _place(x, imp, at + 0.025, 0.75)
+        return _fin(np.tanh(x * 1.25), 0.86, 0.20)
     if name == "m8_horn":
         return _fin(_horn(), 0.8, 0.3)
     if name == "m8_bell":
@@ -723,6 +804,29 @@ def shot_pcm(name):
         return _fin(x, 0.5)
     if base == "m8_elec_arc":
         return _fin(_elec_arc_mono(i, p, seed), 0.76, 0.24)
+    if base == "m8_grate_drip":
+        # Hollow wet drop hitting wet asphalt / metal below the gantry.
+        n = int(0.26 * RATE)
+        blip = _tone(int(0.045 * RATE), 740.0 * p, 1280.0 * p, 0.011) * 0.85
+        splash = _burst(n, seed, 0.018, lo=1100.0, hi=4200.0) * 0.38
+        x = splash.copy()
+        _place(x, blip, 0.0, 1.0)
+        return _fin(x, 0.44, 0.18)
+    if base == "m8_cough_blood":
+        # Low ragged wet cough/choke foley on the catwalk (non-verbal).
+        n = int(0.52 * RATE)
+        t = _t(n)
+        env = np.exp(-((t - 0.09) ** 2) / 0.004) + 0.65 * np.exp(-((t - 0.26) ** 2) / 0.008)
+        x = _highpass(_lowpass(_noise(n, seed), 1850.0 * p, 2), 190.0) * env
+        x += np.sin(2 * math.pi * (128.0 * p - 24.0 * t) * t) * env * 0.32
+        x *= 0.72 + 0.28 * np.sin(2 * math.pi * 29.0 * t)
+        return _fin(x, 0.56, 0.10)
+    if base == "m8_bodi_shot":
+        # Individual upward OS-12 crack + impact slap for 1:1 burst sync.
+        x = _rifle_mono(i, p, seed, False)
+        imp = _burst(int(0.16 * RATE), seed + 5, 0.024, lo=360.0, hi=2200.0) * 0.46
+        _place(x, imp, 0.018, 0.72)
+        return _fin(np.tanh(x * 1.20), 0.84, 0.18)
     raise ValueError("Unknown M8 sound: " + name)
 
 
@@ -835,7 +939,11 @@ class M8Audio(M7Audio):
 
     def warm(self):
         super().warm()
-        for name in WARM:
+        fs_mats = ("footstep_grate_1", "footstep_grate_2", "footstep_grate_3",
+                   "footstep_metal_1", "footstep_metal_2", "footstep_metal_3",
+                   "footstep_tile_1", "footstep_tile_2", "footstep_tile_3",
+                   "footstep_carpet_1", "footstep_carpet_2", "footstep_carpet_3")
+        for name in WARM + fs_mats:
             try:
                 self.manager.get_sound(name)
             except Exception:
@@ -936,7 +1044,9 @@ class M8Audio(M7Audio):
                 gain *= 0.35 + 0.65 * self._drive
         master = float(getattr(self.manager, "master_volume", 0.8))
         sfx = float(getattr(self.manager, "sfx_volume", 1.0))
-        vol = round(max(0.0, min(1.0, master * sfx * gain)), 3)
+        trim_fn = getattr(self.manager, "_sfx_asset_trim", None)
+        trim = trim_fn(name) if trim_fn is not None else 1.0
+        vol = round(max(0.0, min(1.0, master * sfx * trim * gain)), 3)
         if self._applied.get(name) == (ch, vol):
             return
         self._applied[name] = (ch, vol)
@@ -1082,6 +1192,38 @@ class M8Audio(M7Audio):
         """The supply crate latch and the shells going into the pocket."""
         self._pool("m8_pickup", 0.55, fallback="reload")
 
+    def kill_blast(self, head=False):
+        """Close-range 12-gauge kill blast with optional cranial shatter."""
+        self.duck(0.08, 1.6)
+        self._pool("m8_kill_blast", 0.80, fallback="shotgun_blast")
+        if head:
+            self._later(0.015, "m8_skull_crack", 0.76)
+
+    def skull_crack(self):
+        self._pool("m8_skull_crack", 0.76, fallback="m6_headshot")
+
+    def cough_blood(self):
+        self._pool("m8_cough_blood", 0.46)
+
+    def shell_clink(self):
+        self._pool("m8_shell_clink", 0.44, pan=-0.12)
+
+    def body_slump(self):
+        self._pool("m8_body_slump", 0.74, fallback="m8_fall_heavy")
+
+    def grate_drip(self, pan=0.0):
+        if self._ready("grate_drip", 0.34):
+            self._pool("m8_grate_drip", 0.28, pan)
+
+    def bodi_burst(self):
+        self.duck(0.18, 1.1)
+        self._pool("m8_bodi_burst", 0.78, pan=-0.22, fallback="m6_rifle_crack")
+
+    def bodi_shot(self, idx=0):
+        """Single upward OS-12 report synced 1:1 with visual burst frames."""
+        self.duck(0.28, 0.35)
+        self._pool("m8_bodi_shot", 0.78, pan=-0.22, fallback="m6_rifle_crack")
+
     def rifle_handle(self):
         """Mechanical catch/bolt handling tick for the OS-12 reload."""
         self._one("rifle_handle", 0.42)
@@ -1127,11 +1269,22 @@ class M8Audio(M7Audio):
         self._pool("m8_fall_heavy", 0.5)
         self._one("tinnitus", 0.22)
 
-    def step(self, i, grate=False):
-        if grate:
-            self._one("footstep_grate_%d" % (int(i) % 2 + 1), 0.16)
+    def step(self, i, grate=False, material=None, volume=None):
+        mat = material if material else ("grate" if grate else "concrete")
+        vol = volume if volume is not None else (0.22 if mat == "grate" else 0.18)
+        play_fs = getattr(self.manager, "play_footstep", None)
+        if play_fs is not None:
+            try:
+                ch = play_fs(mat, volume=vol)
+                if ch is not None:
+                    self.one_shots.append((ch, ch.get_sound()))
+                return
+            except Exception:
+                pass
+        if mat == "grate":
+            self._one("footstep_grate_%d" % (int(i) % 2 + 1), vol)
         else:
-            self._one("footstep", 0.12)
+            self._one("footstep", vol)
 
     def rung(self):
         self._pool("m8_rung", 0.30, fallback="footstep_metal_1")

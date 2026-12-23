@@ -39,6 +39,8 @@ from engine3d.ik import solve_leg as _solve_leg
 from engine3d.rig import (rifle_mesh as _rifle_mesh,
                           shotgun_mesh as _shotgun_mesh,
                           shotgun_pump_mesh as _shotgun_pump_mesh)
+from game import fpv3d as _fpv
+from game import fpv_meshes as _fpvm
 
 from . import raid_brain as B
 from . import raid_hud as HUD
@@ -50,6 +52,7 @@ EYE_H = 1.55
 BOOM = (3.1, 0.85, 0.18)               # back, right, up (hip)
 BOOM_ADS = (2.1, 0.62, 0.14)
 FOV, FOV_ADS = 62.0, 48.0
+FOV_FP, FOV_FP_ADS = 70.0, 50.0
 SENS = 0.12
 PITCH_LIM = (-38.0, 32.0)
 MAG, RESERVE0, RESERVE_CAP = 6, 24, 36
@@ -312,18 +315,45 @@ def _shotgun_hold(hum, pose, mode, key, pump_k=0.0):
     return out
 
 
+_PUMP_FACES = None
+_PUMP_PACKED = {}
+
+
 def draw_shotgun_pump(r, hand, rm, pump_k=0.0):
     """Draw the Fallow 12's sliding wooden fore-end in sync with the left hand."""
-    global _PUMP_MESH
+    global _PUMP_MESH, _PUMP_FACES
     if hand is None or rm is None:
         return
     if _PUMP_MESH is None:
         _PUMP_MESH = _shotgun_pump_mesh()
+        _PUMP_FACES = [(f[0], f[1], f[2], f[3], None, f[4]) for f in _PUMP_MESH.faces]
     pz = PUMP_REST_Z + (PUMP_BACK_Z - PUMP_REST_Z) * pump_k
-    verts = [tuple(a + b for a, b in zip(m_apply(rm, (v[0], v[1], v[2] + pz)), hand))
-             for v in _PUMP_MESH.verts]
-    faces = [(f[0], f[1], f[2], f[3], None, f[4]) for f in _PUMP_MESH.faces]
-    r.add_dynamic(verts, faces)
+    if hasattr(r, "add_packed") and hasattr(r, "pack"):
+        import numpy as np
+        rid = id(r)
+        arr = _PUMP_PACKED.get(rid)
+        if arr is None:
+            if len(_PUMP_PACKED) >= 4:
+                _PUMP_PACKED.clear()
+            arr = _PUMP_PACKED[rid] = r.pack(_PUMP_MESH.verts, _PUMP_FACES)
+        if arr is not None:
+            rot = np.asarray(rm, dtype=np.float32).reshape(3, 3)
+            out = arr.copy()
+            pts = arr[:, 0:3].copy()
+            pts[:, 2] += float(pz)
+            out[:, 0:3] = pts @ rot.T + np.asarray(hand, dtype=np.float32)
+            out[:, 6:9] = arr[:, 6:9] @ rot.T
+            r.add_packed(out)
+            return
+    m0, m1, m2, m3, m4, m5, m6, m7, m8 = rm
+    hx, hy, hz = hand
+    verts = [
+        (m0 * vx + m1 * vy + m2 * (vz + pz) + hx,
+         m3 * vx + m4 * vy + m5 * (vz + pz) + hy,
+         m6 * vx + m7 * vy + m8 * (vz + pz) + hz)
+        for vx, vy, vz in _PUMP_MESH.verts
+    ]
+    r.add_dynamic(verts, _PUMP_FACES)
 
 
 def _f_hash(seed, n):
@@ -671,6 +701,27 @@ class RaidScene:
         self._last_snd = -9.0
         self._setup(0)
 
+    def _fpv_ctl(self):
+        ctl = getattr(self, "_fpv", None)
+        if ctl is None:
+            ctl = self._fpv = _fpv.FPVController()
+        return ctl
+
+    def _fp_arms(self):
+        arms = getattr(self, "_fpv_arms", None)
+        if arms is None:
+            arms = self._fpv_arms = _fpvm.story_arms(armband=True)
+        return arms
+
+    def _fp_active(self):
+        return (_fpv.is_story_fp()
+                and not self.dying
+                and not getattr(self, "alex_lifting", False)
+                and getattr(self, "lift_cam_k", 0.0) < 0.05
+                and getattr(self, "lift_recover_t", 0.0) <= 0.0
+                and getattr(self, "turn", None) is None
+                and not REV.is_locking(self))
+
     def _anim_ctl(self):
         ctl = getattr(self, "_anim", None)
         if ctl is None or getattr(self, "_anim_t0", 0.0) > self.t + 0.05:
@@ -753,6 +804,12 @@ class RaidScene:
 
     def _grab(self, on):
         try:
+            from mobile import is_android as _is_android
+            if _is_android():
+                return
+        except Exception:
+            pass
+        try:
             pygame.event.set_grab(bool(on))
             pygame.mouse.set_visible(not on)
             pygame.mouse.get_rel()
@@ -808,6 +865,7 @@ class RaidScene:
         self.body_yaw = self.yaw
         self.vel = (0.0, 0.0)
         self.stride = 0.0
+        self._step_i = 0
         self.pmoving = False
         self.sprint = False
         self.firing = False
@@ -835,6 +893,11 @@ class RaidScene:
         self.tracers = []
         self.sparks = []
         self.impacts = []
+        from engine3d.particles import DecalPool as _DecalPool
+        self._decals = _DecalPool(capacity=384)
+        self._track_pos = None
+        self._track_dist = 0.0
+        self._track_side = 1
         self.flashes = []
         self.last_flash = -9.0
         self.flash_seed = 0
@@ -862,6 +925,7 @@ class RaidScene:
         self.tank_blown = None
         self.marker_screen = None
         self._muzzle = None
+        self._fpv_ctl().reset()
         self.phase = "intro" if cp == 0 else "gap"
         self.next_wave = (cp + 1, self.t + (6.0 if cp == 0 else 3.5))
         self.brain = B.Brain(self)
@@ -882,7 +946,8 @@ class RaidScene:
             from cutscenes.m7pig3d import FRAMES, pig_pose
             self._pig_walk = tuple(pig_pose(i) for i in range(FRAMES))
         if p is not None:
-            p.hp = getattr(p, "max_hp", 115) or 115
+            from mobile import scale_campaign_hp as _scale_hp
+            p.hp = getattr(p, "max_hp", _scale_hp(115)) or _scale_hp(115)
         if cp == 0:
             self.say("BODI", "Yard's ours until it isn't. Keep them off the house.", 3.6)
             self.say("ALEX", "I'll stay on your left.", 2.6)
@@ -977,6 +1042,8 @@ class RaidScene:
             sens = SENS * (1.0 - 0.35 * self.ads)
             self.yaw = (self.yaw + dx * sens) % 360.0
             self.pitch = clamp(self.pitch - dy * sens, *PITCH_LIM)
+            if self._fp_active():
+                self._fpv_ctl().on_mouse_rel(dx, dy)
         elif event.type == pygame.MOUSEBUTTONDOWN:
             if event.button == 1:
                 if getattr(self, "alex_lifting", False):
@@ -1004,6 +1071,9 @@ class RaidScene:
             elif event.key == pygame.K_r:
                 if not REV.is_locking(self) and not getattr(self, "alex_lifting", False):
                     self._begin_reload()
+            elif event.key == pygame.K_v:
+                if not self.dying and not REV.is_locking(self) and not getattr(self, "alex_lifting", False):
+                    _fpv.toggle_story_fp()
 
     # --- update ----------------------------------------------------------------
 
@@ -1017,6 +1087,18 @@ class RaidScene:
             if self.death_t >= 2.4:
                 self._load(self.cp)
             return
+        try:
+            from mobile import aim_assist as _mob_aa, is_mobile as _is_mob_r3d
+            if _is_mob_r3d():
+                _ey, _tg, _fv, _ = self.camera()
+                _mob_aa.apply_3d_aim_assist(
+                    self, dt,
+                    enemies=self.brain.enemies,
+                    camera=(_ey, _tg, _fv),
+                    yaw_sign=1.0, pitch_sign=1.0, pitch_clamp=PITCH_LIM,
+                )
+        except Exception:
+            pass
         k = keys if keys is not None else pygame.key.get_pressed()
         self.ads += ((1.0 if self.aiming and not self.reloading else 0.0) - self.ads) \
             * min(1.0, dt * 12.0)
@@ -1030,9 +1112,33 @@ class RaidScene:
             self.lift_recover_t = max(0.0, self.lift_recover_t - dt)
         if self.turn is None:
             self._move(k, dt)
+            step_i = int(self.stride / 0.82)
+            if step_i != getattr(self, "_step_i", 0):
+                self._step_i = step_i
+                from core.surfaces import m7_raid_material
+                self._snd("step", step_i, m7_raid_material(self.px, self.pz),
+                          0.30 if self.sprint else 0.22)
         else:
             self._turn_update(dt)   # he has the floor: no walking out of this
         self._update_wall_k(dt)
+        rg_v = _right(self.yaw)
+        strafe_v = self.vel[0] * rg_v[0] + self.vel[1] * rg_v[2]
+        rel_tot = self.reload_total()
+        self._fpv_ctl().update(
+            dt,
+            weapon="shotgun",
+            walk_speed=math.hypot(*self.vel),
+            strafe_speed=strafe_v,
+            walk_phase=self.stride * 2.4,
+            sprint=self.sprint,
+            ads=self.ads,
+            reloading=self.reloading > 0.0,
+            reload_prog=(1.0 - self.reloading / rel_tot) if self.reloading > 0.0 else 0.0,
+            reload_elapsed=(self._reload_dur - self.reloading) if self.reloading > 0.0 else None,
+            reload_n=self._reload_n if self.reloading > 0.0 else None,
+            reload_dry=self._reload_dry,
+            wall_k=self.wall_k,
+        )
         if self.reloading and not self.alex_lifting:
             self.reloading = max(0.0, self.reloading - dt)
             elapsed = self._reload_dur - self.reloading
@@ -1085,6 +1191,20 @@ class RaidScene:
         self.dmg_marks = [m for m in self.dmg_marks if now - m[0] < 0.9]
         self.flashes = [x for x in self.flashes if now - x[0] < 0.2]
         self.well_dust = [x for x in self.well_dust if now - x[0] < x[5]]
+        if hasattr(self, "_decals"):
+            self._decals.update(dt)
+            if self._track_pos is not None:
+                step = math.hypot(self.px - self._track_pos[0], self.pz - self._track_pos[1])
+                self._track_dist += step
+                if self._track_dist >= 0.85:
+                    self._track_dist = 0.0
+                    self._track_side = -self._track_side
+                    self._decals.add_bootprint(
+                        (self.px, getattr(self, "py", 0.0), self.pz),
+                        math.radians(self.body_yaw),
+                        side=self._track_side, surface="mud", life=24.0,
+                    )
+            self._track_pos = (self.px, self.pz)
 
     def _move(self, k, dt):
         def down(*codes):
@@ -1160,6 +1280,24 @@ class RaidScene:
     # --- camera and aim ----------------------------------------------------------
 
     def camera(self):
+        if self._fp_active():
+            bob_r, bob_u, nod_p, _roll, fov_d = self._fpv_ctl().camera_offsets()
+            rg = _right(self.yaw)
+            eye = (self.px + rg[0] * bob_r, EYE_H + bob_u, self.pz + rg[2] * bob_r)
+            shk_pitch = 0.0
+            wshk = getattr(self, "well_shake", 0.0)
+            if wshk > 1e-3:
+                red, smul = _motion_prefs()
+                if not red and smul > 0.0:
+                    amp = wshk * smul
+                    jx = math.sin(self.t * 47.0) * 0.045 * amp
+                    jy = math.cos(self.t * 61.0) * 0.075 * amp
+                    eye = (eye[0] + rg[0] * jx, max(0.32, eye[1] + jy), eye[2] + rg[2] * jx)
+                    shk_pitch = math.sin(self.t * 53.0) * 1.35 * amp
+            fv = _fwd(self.yaw, clamp(self.pitch + 1.6 * self.cam_kick + nod_p + shk_pitch, *PITCH_LIM))
+            tgt = (eye[0] + fv[0] * 10.0, eye[1] + fv[1] * 10.0, eye[2] + fv[2] * 10.0)
+            fov = FOV_FP + (FOV_FP_ADS - FOV_FP) * self.ads + fov_d * (1.0 - self.ads) - 1.4 * self.cam_kick
+            return eye, tgt, fov, 0.0
         back, right, up = (BOOM[i] + (BOOM_ADS[i] - BOOM[i]) * self.ads for i in range(3))
         lk = _ease(clamp(getattr(self, "lift_cam_k", 0.0), 0.0, 1.0))
         if lk > 1e-3:
@@ -1267,6 +1405,7 @@ class RaidScene:
         self.cam_kick = min(2.6, self.cam_kick + 2.0)
         self.pitch = clamp(self.pitch + 0.55, *PITCH_LIM)
         self._anim_ctl().trigger_recoil(pitch_deg=8.0, rifle_deg=13.5, cam_pitch=1.8)
+        self._fpv_ctl().on_shot("shotgun", pump_delay=PUMP_DELAY)
         self._snd("shot", True)
         if self.flags["shed"] and self.tank_blown is None:
             tank = W._ray_box(o, d, W.STATIC[3])
@@ -1340,9 +1479,17 @@ class RaidScene:
                 impact_pts.append((end, "blood"))
         self.world.pig_at = pig_block
         for end in lanes:
-            self.tracers.append((self.t, src, end, (255, 226, 160)))
+            t_src = o if (self._fp_active() and math.dist(o, end) < 1.1) else src
+            self.tracers.append((self.t, t_src, end, (255, 226, 160)))
         for end, kind in impact_pts:
             self.impacts.append((self.t, end, kind))
+            if kind in ("dust", "spark") and hasattr(self, "_decals"):
+                n_xz = (o[0] - end[0], o[2] - end[2]) if end[1] > 0.24 else None
+                self._decals.add_pock(
+                    end, normal_xz=n_xz,
+                    material="metal" if kind == "spark" else "wood",
+                    radius=0.085, life=55.0,
+                )
         ld = _fwd(self.yaw, look_pitch)
         self.sparks.append((self.t, (o[0] + ld[0] * farthest, o[1] + ld[1] * farthest,
                                      o[2] + ld[2] * farthest)))
@@ -1370,6 +1517,8 @@ class RaidScene:
         self.tank_blown = self.t
         self._pig_scare()
         cx, cy, cz = W.TANK_AT
+        if hasattr(self, "_decals"):
+            self._decals.add_scorch((cx, 0.0, cz), radius=3.4, crater=True, life=120.0)
         self._snd("report")
         for e in self.brain.enemies:
             if e["alive"] and e["live"]:
@@ -1827,13 +1976,21 @@ class RaidScene:
                 "pos": F.PORCH_LAMP,
                 "color": (255, 190, 110),
                 "intensity": 1.15,
-                "range": 13.0,
+                "range": 14.0,
+                "kind": "spot",
+                "dir": (0.0, -0.84, -0.54),
+                "cone": 0.45,
+                "shadow": True,
             },
             {
                 "pos": F.BARN_LAMP,
                 "color": (255, 180, 100),
                 "intensity": 1.05,
-                "range": 12.0,
+                "range": 13.0,
+                "kind": "spot",
+                "dir": (0.18, -0.86, -0.48),
+                "cone": 0.45,
+                "shadow": True,
             },
         ])
         return out
@@ -1867,21 +2024,42 @@ class RaidScene:
         tm = self.t * 1000.0
         eye, tgt, fov, _dist = self.camera()
         park = W.TRACTOR_BLOCK if self.flags["tractor"] else None
-        r, buf = F.stage("raid", tm, eye, tgt, fov, self._lights(tm), hh=0.0, seed=7,
+        lights = self._lights(tm)
+        r, buf = F.stage("raid", tm, eye, tgt, fov, lights, hh=0.0, seed=7,
                          size=RES, park=park, well_roof=False)
         del _w.LAST[:]
-        r.set_pools(F.raid_pools(
+        fp_on = self._fp_active()
+        vm_frame = None
+        if fp_on:
+            cam_roll = self._fpv_ctl().camera_offsets()[3]
+            if abs(cam_roll) > 1e-3:
+                r.set_camera(eye, tgt, fov, roll=cam_roll)
+            fvec, rvec, uvec = _fpv.camera_basis(eye, tgt)
+            vm_frame = self._fpv_ctl().compute_frame(
+                eye, fvec, rvec, uvec, self._fp_arms(), "shotgun", ads=self.ads,
+            )
+        _pools = F.raid_pools(
             self.fire.lights(tm, self.t)
             + self._tank_lights()
             + self._beam_pools()
-        ))
+        )
+        if getattr(r, "_mobile_fast", False):
+            _pools = _pools[:8]
+        r.set_pools(_pools)
         F.raid_fx(r, tm)
         self.wreck.draw(r)
         if self._truck is None:
             self._truck = W.truck()
             self._ledge = W.ledge()
         if self.flags["loft"]:
-            _w.add(r, self._ledge)
+            if getattr(r, "backend", "") == "gl":
+                lp = getattr(self, "_ledge_packed", None)
+                if lp is None:
+                    lf = [(f[0], f[1], f[2], f[3], None, f[4]) for f in self._ledge.faces]
+                    lp = self._ledge_packed = r.pack(self._ledge.verts, lf)
+                r.add_resident(lp)
+            else:
+                _w.add(r, self._ledge)
         for t in self.brain.trucks:
             if t["state"] != "wait":
                 W.put(r, self._truck, t["x"], 0.0, t["z"], 0.0)
@@ -1918,7 +2096,11 @@ class RaidScene:
                                   layer=1, bias=-4.0)
                 W.put(r, pig_mesh, pm["x"], 0.0, pm["z"], pm["yaw"])
         self._draw_allies(r, tm)
-        self._draw_player(r, tm)
+        if fp_on and vm_frame is not None:
+            self._muzzle = vm_frame["muzzle_world"]
+            self._flash_basis = None
+        else:
+            self._draw_player(r, tm)
         self._draw_enemies(r, tm)
         self.fire.draw(r, tm, self.t)
         self._draw_tank(r, tm)
@@ -1929,15 +2111,22 @@ class RaidScene:
             handheld_flash(r, tm, tip, fvec, rx, ry, f_age, self.flash_seed, "shotgun")
         tx, tz = self.objective_point()
         self.marker_screen = self._project(r, (tx, 1.6, tz)) if tx is not None else None
-        if getattr(r, "backend", "") == "gl":
-            r.flush_to(surface, post={
+        overlay_fn = None
+        if vm_frame is not None:
+            overlay_fn = lambda rr: _fpv.draw_overlay(
+                rr, vm_frame, tm, scene_lights=lights,
+                ambient_tint=(0.82, 0.86, 1.0),
+            )
+        _fpv.present_with_overlay(
+            r, surface, buf,
+            post={
                 "bloom": 0.28, "bloom_knee": 0.96,
                 "lut": F.raid_curve(), "dither_step": _fx.DITHER_STEP,
-            })
-        else:
-            r.flush(buf)
-            F.grade_raid(buf)
-            _fx.present_crisp(buf, surface)
+            },
+            sw_grade=F.grade_raid,
+            sw_present=_fx.present_crisp,
+            overlay_fn=overlay_fn,
+        )
         draw_vignette(surface)
         HUD.draw(surface, self)
 
@@ -2672,6 +2861,18 @@ class RaidScene:
         from engine3d.particles import PKIND_DUST, PKIND_SPARK
         r.light_cap = 64
         r.wetness = 0.25
+        r.lens_rain = 0.46
+        r.dof_strength = 0.32 * float(getattr(self, "ads", 0.0))
+        heats = []
+        if getattr(self.fire, "lit", False):
+            fa = getattr(W, "FIRE_AT", None)
+            if fa is not None:
+                heats.append((fa[0], 0.5, fa[2], 1.6, 0.78))
+        if getattr(self, "tank_blown", None) is not None:
+            ta = getattr(W, "TANK_AT", None)
+            if ta is not None:
+                heats.append((ta[0], 0.8, ta[2], 2.2, 0.85))
+        r.heat_sources = heats
         r.height_fog = (0.026, 0.0, 1.6, (16, 18, 24))
         now = self.t
         use_gpu = getattr(r, "backend", "") == "gl"
@@ -2751,6 +2952,8 @@ class RaidScene:
                                  intensity=0.44 * env),
                         layer=_fx.FX_LAYER,
                     )
+        if hasattr(self, "_decals"):
+            self._decals.submit(r)
         pool = getattr(self, "_debris_pool", None)
         if pool and pool.items:
             dm = Mesh()

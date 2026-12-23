@@ -50,6 +50,8 @@ DIAL = pygame.Rect(36, 82, WIDTH - 72, 94)
 WATERFALL = pygame.Rect(DIAL.x + 8, DIAL.y + 8, DIAL.w - 16, 50)
 BAYS = (pygame.Rect(36, 192, 452, 404), pygame.Rect(512, 192, 452, 404))
 TX_KEY = pygame.Rect(WIDTH // 2 - 90, 612, 180, 52)
+TX_KEY_MOBILE = pygame.Rect(WIDTH // 2 - 130, 610, 260, 56)
+CHOICE_GRACE_MS = 900    # mobile anti-mis-tap lockout after screen entry
 F_LO, F_HI = 141.0, 142.0
 SCALE_X0, SCALE_X1 = DIAL.x + 24, DIAL.right - 24
 PORTRAIT = 144           # 24 px sheet frame at 6x, nearest only
@@ -80,8 +82,8 @@ def _snd():
 def _mouse():
     """(canvas pos, left button down), or (None, False) without a pointer."""
     try:
-        from core.config import get_scaled_mouse
-        return get_scaled_mouse(), bool(pygame.mouse.get_pressed()[0])
+        from core.config import get_mouse_pressed, get_scaled_mouse
+        return get_scaled_mouse(), bool(get_mouse_pressed()[0])
     except Exception:
         return None, False
 
@@ -149,12 +151,25 @@ def _transmit(now):
     STATE.m8_route = OPTIONS[_S["sel"]][1]
     try:
         from core.save_system import set_slot_flags  # lazy: keep the radio free of save I/O at import
+        STATE.campaign_choices["m8_route"] = STATE.m8_route
         set_slot_flags({"m8_route": STATE.m8_route})
     except Exception:
         pass
     _S["done_at"] = now
     _snd().tx_lock()
     _snd().stop_loop("m7_choice_hum")
+
+
+def _is_mobile():
+    try:
+        from mobile import is_mobile
+        return bool(is_mobile())
+    except Exception:
+        return False
+
+
+def _tx_rect():
+    return TX_KEY_MOBILE if _is_mobile() else TX_KEY
 
 
 def _hit(pos):
@@ -164,7 +179,7 @@ def _hit(pos):
     for i, bay in enumerate(BAYS):
         if bay.collidepoint(pos):
             return i
-    return "tx" if TX_KEY.collidepoint(pos) else None
+    return "tx" if _tx_rect().collidepoint(pos) else None
 
 
 def _update_mouse(now):
@@ -173,6 +188,19 @@ def _update_mouse(now):
     click = down and not _S["mdown"]
     _S["mpos"], _S["mdown"] = pos, down
     if not (moved or click):
+        return
+    mob = _is_mobile()
+    if mob:
+        # Mobile two-step Tune -> Confirm flow: ignore lingering taps during the
+        # initial grace window, tapping a bay ONLY tunes that channel (never
+        # locks the ending), and only tapping TRANSMIT commits the tuned channel.
+        if not click or (now - _S["t0"]) < CHOICE_GRACE_MS:
+            return
+        hit = _hit(pos)
+        if isinstance(hit, int):
+            _select(hit)
+        elif hit == "tx" and _S["sel"] >= 0:
+            _transmit(now)
         return
     _S["mouse_seen"] = True
     hit = _hit(pos)
@@ -267,7 +295,7 @@ def _bay_parts(i):
     }
 
 
-def _build_chassis(u):
+def _build_chassis(u, mobile=False):
     s = pygame.Surface((WIDTH, HEIGHT))
     s.fill(GROUND)
     case = CASE_RECT
@@ -320,15 +348,22 @@ def _build_chassis(u):
     s.fill(_radio.CASE_HI, (seam_x, BAYS[0].y, u, BAYS[0].h))
 
     # key legends either side of TRANSMIT
-    cy = TX_KEY.centery
-    keys = ("A", "D", None, "1", "2")
-    total = sum(_keycap_w(lab, k, u) + 2 * u if k else 4 * u for k in keys)
-    x = TX_KEY.x - 20 - total - 2 * u - lab.size("TUNE")[0]
-    for key in keys:
-        x = _keycap(s, key, x, cy, u) + 2 * u if key else x + 4 * u
-    lab.draw(s, "TUNE", (x + 2 * u, cy - 2 * u - u // 2), LABEL)
-    x = _keycap(s, "ENTER", TX_KEY.right + 20, cy, u)
-    lab.draw(s, "TRANSMIT", (x + 4 * u, cy - 2 * u - u // 2), LABEL)
+    tx_r = TX_KEY_MOBILE if mobile else TX_KEY
+    cy = tx_r.centery
+    if mobile:
+        lt = "TAP CHANNEL TO TUNE"
+        rt = "TAP TRANSMIT TO LOCK"
+        lab.draw(s, lt, (tx_r.x - 18 - lab.size(lt)[0], cy - 2 * u - u // 2), LABEL)
+        lab.draw(s, rt, (tx_r.right + 18, cy - 2 * u - u // 2), LABEL)
+    else:
+        keys = ("A", "D", None, "1", "2")
+        total = sum(_keycap_w(lab, k, u) + 2 * u if k else 4 * u for k in keys)
+        x = tx_r.x - 20 - total - 2 * u - lab.size("TUNE")[0]
+        for key in keys:
+            x = _keycap(s, key, x, cy, u) + 2 * u if key else x + 4 * u
+        lab.draw(s, "TUNE", (x + 2 * u, cy - 2 * u - u // 2), LABEL)
+        x = _keycap(s, "ENTER", tx_r.right + 20, cy, u)
+        lab.draw(s, "TRANSMIT", (x + 4 * u, cy - 2 * u - u // 2), LABEL)
     return s
 
 
@@ -337,10 +372,11 @@ def _keycap_w(font, text, u):
 
 
 def _chassis(u):
-    key = ("chassis", u)
+    mob = _is_mobile()
+    key = ("chassis", u, mob)
     hit = _CACHE.get(key)
     if hit is None:
-        hit = _CACHE[key] = _build_chassis(u)
+        hit = _CACHE[key] = _build_chassis(u, mobile=mob)
     return hit
 
 
@@ -530,15 +566,19 @@ def _draw_plate(surface, i, plate, tuned, now, u):
 def _draw_tx(surface, now, u):
     armed = _S["sel"] >= 0
     sent = bool(_S["done_at"])
-    hover = _S["mouse_seen"] and _hit(_S["mpos"]) == "tx" and armed and not sent
-    r = TX_KEY.move(0, u) if sent else TX_KEY
+    mob = _is_mobile()
+    tx_r = _tx_rect()
+    hover = (not mob) and _S["mouse_seen"] and _hit(_S["mpos"]) == "tx" and armed and not sent
+    r = tx_r.move(0, u) if sent else tx_r
     hi = _radio.CASE_HI if not hover else _radio._mix(_radio.CASE_HI, (255, 255, 255), 0.25)
     lo = _radio.CASE_INK
     if sent:
         hi, lo = lo, _radio.CASE_HI
-    surface.fill(_radio.CASE_INK, TX_KEY.inflate(2 * u, 2 * u))
+    surface.fill(_radio.CASE_INK, tx_r.inflate(2 * u, 2 * u))
     _radio._bevel_box(surface, r, _radio.CASE if armed else _radio.CASE_LO, hi, lo, u)
-    _chamfer(surface, TX_KEY.inflate(2 * u, 2 * u), _radio.CASE, u)
+    _chamfer(surface, tx_r.inflate(2 * u, 2 * u), _radio.CASE, u)
+    if mob and armed and not sent:
+        pygame.draw.rect(surface, _radio.AMBER, r, u)
     if sent:
         lamp = _radio._mix(_radio.LED_RED, (255, 255, 255), 0.35)
     elif armed:
@@ -551,8 +591,12 @@ def _draw_tx(surface, now, u):
     if armed:
         surface.fill(_radio._mix(lamp, (255, 255, 255), 0.5), (lr.x, lr.y, 2 * u, 2 * u))
     f = pixfont.font("R7", u)
-    f.draw(surface, "TRANSMIT", (lr.right + 6 * u, r.centery - f.cap * u // 2),
-           _radio.BODY_RGB if armed else DIM)
+    if mob:
+        lbl = ("TRANSMIT CH " + CHANNELS[_S["sel"]][1]) if armed else "SELECT CHANNEL"
+    else:
+        lbl = "TRANSMIT"
+    f.draw(surface, lbl, (lr.right + 6 * u, r.centery - f.cap * u // 2),
+           _radio.AMBER if (mob and armed) else (_radio.BODY_RGB if armed else DIM))
 
 
 def _draw_header(surface, now, u):
@@ -564,7 +608,7 @@ def _draw_header(surface, now, u):
 
 
 def _draw_pointer(surface, u):
-    if not _S["mouse_seen"] or _S["mpos"] is None or _S["done_at"]:
+    if _is_mobile() or not _S["mouse_seen"] or _S["mpos"] is None or _S["done_at"]:
         return
     mx, my = _S["mpos"]
     fill = _radio.AMBER if _hit(_S["mpos"]) is not None else _radio.BODY_RGB

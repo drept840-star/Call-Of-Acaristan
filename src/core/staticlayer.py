@@ -58,6 +58,11 @@ class StaticLayer:
 
     def _bake(self, ci, cj, bake_cb):
         surf = pygame.Surface((self.chunk, self.chunk))
+        if pygame.display.get_surface() is not None:
+            try:
+                surf = surf.convert()
+            except Exception:
+                pass
         surf.fill((0, 0, 0))
         set_baking(True)
         try:

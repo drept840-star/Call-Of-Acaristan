@@ -2,7 +2,8 @@
  "schema": "ae.set3d/1",
  "id": "mission0.depot",
  "metadata": {
-  "source": "ae_new_mission scaffold"
+  "source": "ae_new_mission scaffold",
+  "canon": "Y-6 Depot 114 archive interior — forged Guard medical-freight cover-up"
  },
  "lighting": "night_interior",
  "nodes": [
@@ -16,9 +17,9 @@
    ],
    "y": 0.0,
    "color": [
-    104,
-    102,
-    98
+    56,
+    54,
+    52
    ],
    "seg": 0.4,
    "texture": "concrete",
@@ -37,9 +38,9 @@
     0
    ],
    "color": [
-    36,
-    34,
-    32
+    22,
+    20,
+    22
    ]
   },
   {
@@ -55,9 +56,9 @@
     3.1
    ],
    "color": [
-    56,
-    52,
-    48
+    38,
+    36,
+    35
    ],
    "seg": 0.8
   },
@@ -74,9 +75,9 @@
     -3.1
    ],
    "color": [
-    56,
-    52,
-    48
+    38,
+    36,
+    35
    ],
    "seg": 0.8
   },
@@ -93,9 +94,9 @@
     0
    ],
    "color": [
-    50,
-    48,
-    44
+    34,
+    33,
+    32
    ],
    "seg": 0.8
   },
@@ -112,9 +113,9 @@
     0
    ],
    "color": [
-    50,
-    48,
-    44
+    34,
+    33,
+    32
    ],
    "seg": 0.8
   },
@@ -131,9 +132,9 @@
     -1.2
    ],
    "color": [
-    146,
-    110,
-    66
+    96,
+    74,
+    50
    ],
    "texture": "wood_crate",
    "tex_scale": 0.9
@@ -151,9 +152,9 @@
     -1.2
    ],
    "color": [
-    138,
-    104,
-    62
+    88,
+    68,
+    46
    ],
    "texture": "wood_crate",
    "tex_scale": 0.9
@@ -171,9 +172,9 @@
     1.4
    ],
    "color": [
-    60,
-    66,
-    60
+    42,
+    46,
+    44
    ]
   },
   {
@@ -189,9 +190,9 @@
     3.0
    ],
    "color": [
-    255,
-    214,
-    150
+    232,
+    184,
+    120
    ],
    "emissive": true,
    "attach_light": {
@@ -201,8 +202,8 @@
      196,
      120
     ],
-    "intensity": 0.6,
-    "range": 4.5,
+    "intensity": 0.42,
+    "range": 3.8,
     "offset": [
      0,
      -0.2,
@@ -220,12 +221,12 @@
    ],
    "params": {
     "color": [
-     255,
-     196,
-     120
+     232,
+     178,
+     108
     ],
-    "radius_m": 0.8,
-    "intensity": 0.6
+    "radius_m": 0.65,
+    "intensity": 0.36
    }
   },
   {
@@ -242,12 +243,12 @@
     0
    ],
    "color": [
-    200,
-    220,
-    255
+    168,
+    190,
+    220
    ],
-   "intensity": 0.4,
-   "range": 5.0,
+   "intensity": 0.3,
+   "range": 4.4,
    "cone": 0.55,
    "cast_shadows": true
   },
@@ -260,11 +261,11 @@
     -2.4
    ],
    "color": [
-    190,
-    198,
-    208
+    152,
+    160,
+    172
    ],
-   "rate": 0.6,
+   "rate": 0.5,
    "rise": 1.3,
    "spread": 0.3,
    "seed": 5,
@@ -283,9 +284,9 @@
     0.68
    ],
    "color": [
-    146,
-    110,
-    66
+    92,
+    72,
+    48
    ],
    "texture": "wood_crate",
    "tex_scale": 0.9
@@ -303,9 +304,9 @@
     0.63
    ],
    "color": [
-    16,
-    16,
-    20
+    14,
+    14,
+    18
    ]
   },
   {
@@ -321,20 +322,20 @@
     0.585
    ],
    "color": [
-    "150+70*sin(t*13.7)",
-    "170+60*sin(t*9.3+1.0)",
-    "200+40*sin(t*23.1)"
+    "88+46*sin(t*13.7)",
+    "118+52*sin(t*9.3+1.0)",
+    "102+28*sin(t*23.1)"
    ],
    "emissive": true,
    "attach_light": {
     "kind": "point",
     "color": [
-     120,
-     150,
-     200
+     86,
+     122,
+     106
     ],
-    "intensity": "0.25+0.08*sin(t*11.0)",
-    "range": 2.4,
+    "intensity": "0.16+0.07*sin(t*11.0)",
+    "range": 2.2,
     "offset": [
      0,
      0,

@@ -2163,6 +2163,924 @@
     }
    }
   },
+  "engine.audio": {
+   "all": [
+    "AudioMixer",
+    "BUS_AMBIENCE",
+    "BUS_MASTER",
+    "BUS_MUSIC",
+    "BUS_SFX",
+    "BUS_UI",
+    "BUS_VOICE",
+    "Bus",
+    "CueSpec",
+    "Listener",
+    "MixerBackend",
+    "MusicCue",
+    "MusicPlayer",
+    "NullBackend",
+    "PygameBackend",
+    "SAMPLE_RATE",
+    "STANDARD_BUSES",
+    "SoundBank",
+    "SpatialResult",
+    "StemGroup",
+    "bandpass",
+    "envelope",
+    "fade_edges",
+    "highpass",
+    "lowpass",
+    "mix_pause",
+    "mix_pause_music",
+    "mix_resume",
+    "mix_resume_music",
+    "noise",
+    "normalize",
+    "pcm_to_wav",
+    "pitch_shift_wav_bytes",
+    "place",
+    "play_spatial",
+    "ray_occluded",
+    "solve_spatial",
+    "stereo_widen",
+    "time_axis"
+   ],
+   "names": {
+    "AudioMixer": {
+     "attrs": {},
+     "bases": [],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, backend: 'MixerBackend | None' = None) -> 'None'",
+      "active_loops": "(self) -> 'tuple[str, ...]'",
+      "add_bus": "(self, name: 'str', *, volume: 'float' = 1.0, parent: 'str | None' = 'master') -> 'Bus'",
+      "boot": "(self, freq: 'int' = 22050, size: 'int' = -16, channels: 'int' = 2, num_channels: 'int' = 32, reserved_channels: 'int' = 1) -> 'bool'",
+      "bus": "(self, name: 'str') -> 'Bus'",
+      "bus_names": "(self) -> 'tuple[str, ...]'",
+      "clear_ducks": "(self, bus_name: 'str | None' = None) -> 'None'",
+      "duck": "(self, bus_name: 'str' = 'ambience', *, factor: 'float' = 0.35, hold_s: 'float' = 1.2, attack_s: 'float' = 0.05, release_s: 'float' = 0.3) -> 'None'",
+      "effective_gain": "(self, bus_name: 'str' = 'sfx') -> 'float'",
+      "hard_stop": "(self, include_music: 'bool' = False) -> 'None'",
+      "is_ready": "(self) -> 'bool'",
+      "named_channel": "(self, name: 'str') -> 'int'",
+      "pause_all": "(self) -> 'None'",
+      "pause_music": "(self) -> 'None'",
+      "play_sound": "(self, sound: 'Any', *, bus: 'str' = 'sfx', volume: 'float' = 1.0, pan: 'float' = 0.0, loops: 'int' = 0, channel: 'str | int | None' = None, fade_ms: 'int' = 0) -> 'Any'",
+      "resume_all": "(self) -> 'None'",
+      "resume_music": "(self) -> 'None'",
+      "set_bus_muted": "(self, name: 'str', muted: 'bool') -> 'bool'",
+      "set_bus_volume": "(self, name: 'str', volume: 'float') -> 'float'",
+      "set_loop_gain": "(self, loop_id: 'str', volume: 'float', *, pan: 'float | None' = None) -> 'None'",
+      "set_music_base_volume": "(self, volume: 'float') -> 'None'",
+      "shutdown": "(self) -> 'None'",
+      "start_loop": "(self, loop_id: 'str', sound: 'Any', *, bus: 'str' = 'ambience', volume: 'float' = 1.0, pan: 'float' = 0.0, fade_ms: 'int' = 0) -> 'Any'",
+      "stop_all_loops": "(self) -> 'None'",
+      "stop_loop": "(self, loop_id: 'str') -> 'None'",
+      "update": "(self, dt: 'float') -> 'None'"
+     }
+    },
+    "BUS_AMBIENCE": {
+     "kind": "constant",
+     "type": "str"
+    },
+    "BUS_MASTER": {
+     "kind": "constant",
+     "type": "str"
+    },
+    "BUS_MUSIC": {
+     "kind": "constant",
+     "type": "str"
+    },
+    "BUS_SFX": {
+     "kind": "constant",
+     "type": "str"
+    },
+    "BUS_UI": {
+     "kind": "constant",
+     "type": "str"
+    },
+    "BUS_VOICE": {
+     "kind": "constant",
+     "type": "str"
+    },
+    "Bus": {
+     "attrs": {
+      "muted": "member_descriptor",
+      "name": "member_descriptor",
+      "parent": "member_descriptor",
+      "volume": "member_descriptor"
+     },
+     "bases": [],
+     "fields": [
+      "muted",
+      "name",
+      "parent",
+      "volume"
+     ],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, name: 'str', volume: 'float' = 1.0, muted: 'bool' = False, parent: 'str | None' = 'master', _ducks: 'list[_DuckEnvelope]' = <factory>) -> None",
+      "duck_gain": "(self) -> 'float'",
+      "step": "(self, dt: 'float') -> 'bool'"
+     }
+    },
+    "CueSpec": {
+     "attrs": {
+      "bus": "member_descriptor",
+      "cooldown_s": "member_descriptor",
+      "gain_jitter": "member_descriptor",
+      "max_dist": "member_descriptor",
+      "max_voices": "member_descriptor",
+      "pitch_jitter": "member_descriptor",
+      "variants": "member_descriptor",
+      "volume": "member_descriptor"
+     },
+     "bases": [],
+     "fields": [
+      "bus",
+      "cooldown_s",
+      "gain_jitter",
+      "max_dist",
+      "max_voices",
+      "pitch_jitter",
+      "variants",
+      "volume"
+     ],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, bus: 'str' = 'sfx', volume: 'float' = 1.0, cooldown_s: 'float' = 0.0, max_voices: 'int' = 0, pitch_jitter: 'float' = 0.0, gain_jitter: 'float' = 0.0, variants: 'int' = 1, max_dist: 'float' = 35.0) -> None"
+     }
+    },
+    "Listener": {
+     "attrs": {
+      "fwd": "member_descriptor",
+      "pos": "member_descriptor",
+      "right": "member_descriptor",
+      "up": "member_descriptor"
+     },
+     "bases": [],
+     "fields": [
+      "fwd",
+      "pos",
+      "right",
+      "up"
+     ],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, pos: 'Vec3', right: 'Vec3' = (1.0, 0.0, 0.0), up: 'Vec3' = (0.0, 1.0, 0.0), fwd: 'Vec3' = (0.0, 0.0, 1.0)) -> None",
+      "from_camera": "class (cls, pos: 'Sequence[float]', right: 'Sequence[float]', up: 'Sequence[float]', fwd: 'Sequence[float]') -> \"'Listener'\"",
+      "topdown": "class (cls, x: 'float', y: 'float', yaw_deg: 'float' = 0.0) -> \"'Listener'\""
+     }
+    },
+    "MixerBackend": {
+     "attrs": {},
+     "bases": [],
+     "kind": "class",
+     "methods": {
+      "channel_busy": "(self, ch: 'Any') -> 'bool'",
+      "channel_id": "(self, ch: 'Any') -> 'int | None'",
+      "channel_set_volume": "(self, ch: 'Any', left: 'float', right: 'float | None' = None) -> 'None'",
+      "channel_sound": "(self, ch: 'Any') -> 'Any'",
+      "channel_stop": "(self, ch: 'Any') -> 'None'",
+      "init": "(self, freq: 'int' = 22050, size: 'int' = -16, channels: 'int' = 2, num_channels: 'int' = 32, reserved_channels: 'int' = 1) -> 'bool'",
+      "is_ready": "(self) -> 'bool'",
+      "load_sound": "(self, src: 'Any') -> 'Any'",
+      "mixer_format": "(self) -> 'tuple[int, int, int] | None'",
+      "music_busy": "(self) -> 'bool'",
+      "music_fadeout": "(self, ms: 'int') -> 'None'",
+      "music_load": "(self, src: 'Any') -> 'None'",
+      "music_pause": "(self) -> 'None'",
+      "music_play": "(self, loops: 'int' = -1, fade_ms: 'int' = 0) -> 'None'",
+      "music_resume": "(self) -> 'None'",
+      "music_set_volume": "(self, vol: 'float') -> 'None'",
+      "music_stop": "(self) -> 'None'",
+      "pause_channel": "(self, channel_idx: 'int' = -1) -> 'None'",
+      "play_sound": "(self, sound: 'Any', *, loops: 'int' = 0, channel_idx: 'int | None' = None, fade_ms: 'int' = 0) -> 'Any'",
+      "quit": "(self) -> 'None'",
+      "resume_channel": "(self, channel_idx: 'int' = -1) -> 'None'",
+      "sound_raw_pcm": "(self, sound: 'Any') -> 'bytes | None'",
+      "stop_all_sfx": "(self) -> 'None'"
+     }
+    },
+    "MusicCue": {
+     "attrs": {
+      "fade_in_ms": "member_descriptor",
+      "loops": "member_descriptor",
+      "path": "member_descriptor",
+      "volume": "member_descriptor"
+     },
+     "bases": [],
+     "fields": [
+      "fade_in_ms",
+      "loops",
+      "path",
+      "volume"
+     ],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, path: 'str', volume: 'float' = 0.5, fade_in_ms: 'int' = 1500, loops: 'int' = -1) -> None"
+     }
+    },
+    "MusicPlayer": {
+     "attrs": {},
+     "bases": [],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, mixer: 'AudioMixer', *, fade_out_ms: 'int' = 1500) -> 'None'",
+      "busy": "property",
+      "current_cue": "property",
+      "current_path": "property",
+      "fade_out": "(self, ms: 'int | None' = None) -> 'None'",
+      "play": "(self, path: 'str', *, volume: 'float' = 0.5, fade_in_ms: 'int' = 0, loops: 'int' = -1, cue_name: 'str | None' = None) -> 'bool'",
+      "set_cue": "(self, cue_name: 'str | None', table: 'Mapping[str, MusicCue] | None' = None, *, cue: 'MusicCue | None' = None) -> 'None'",
+      "stop": "(self) -> 'None'",
+      "update": "(self, dt: 'float' = 0.0) -> 'None'"
+     }
+    },
+    "NullBackend": {
+     "attrs": {},
+     "bases": [
+      "MixerBackend"
+     ],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self) -> 'None'",
+      "channel_busy": "(self, ch: 'Any') -> 'bool'",
+      "channel_id": "(self, ch: 'Any') -> 'int | None'",
+      "channel_set_volume": "(self, ch: 'Any', left: 'float', right: 'float | None' = None) -> 'None'",
+      "channel_sound": "(self, ch: 'Any') -> 'Any'",
+      "channel_stop": "(self, ch: 'Any') -> 'None'",
+      "init": "(self, freq: 'int' = 22050, size: 'int' = -16, channels: 'int' = 2, num_channels: 'int' = 32, reserved_channels: 'int' = 1) -> 'bool'",
+      "is_ready": "(self) -> 'bool'",
+      "load_sound": "(self, src: 'Any') -> 'Any'",
+      "mixer_format": "(self) -> 'tuple[int, int, int] | None'",
+      "music_busy": "(self) -> 'bool'",
+      "music_fadeout": "(self, ms: 'int') -> 'None'",
+      "music_load": "(self, src: 'Any') -> 'None'",
+      "music_pause": "(self) -> 'None'",
+      "music_play": "(self, loops: 'int' = -1, fade_ms: 'int' = 0) -> 'None'",
+      "music_resume": "(self) -> 'None'",
+      "music_set_volume": "(self, vol: 'float') -> 'None'",
+      "music_stop": "(self) -> 'None'",
+      "pause_channel": "(self, channel_idx: 'int' = -1) -> 'None'",
+      "play_sound": "(self, sound: 'Any', *, loops: 'int' = 0, channel_idx: 'int | None' = None, fade_ms: 'int' = 0) -> 'Any'",
+      "quit": "(self) -> 'None'",
+      "resume_channel": "(self, channel_idx: 'int' = -1) -> 'None'",
+      "sound_raw_pcm": "(self, sound: 'Any') -> 'bytes | None'",
+      "stop_all_sfx": "(self) -> 'None'"
+     }
+    },
+    "PygameBackend": {
+     "attrs": {},
+     "bases": [
+      "MixerBackend"
+     ],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, *, adopt_existing: 'bool' = True) -> 'None'",
+      "channel_busy": "(self, ch: 'Any') -> 'bool'",
+      "channel_id": "(self, ch: 'Any') -> 'int | None'",
+      "channel_set_volume": "(self, ch: 'Any', left: 'float', right: 'float | None' = None) -> 'None'",
+      "channel_sound": "(self, ch: 'Any') -> 'Any'",
+      "channel_stop": "(self, ch: 'Any') -> 'None'",
+      "init": "(self, freq: 'int' = 22050, size: 'int' = -16, channels: 'int' = 2, num_channels: 'int' = 32, reserved_channels: 'int' = 1) -> 'bool'",
+      "is_ready": "(self) -> 'bool'",
+      "load_sound": "(self, src: 'Any') -> 'Any'",
+      "mixer_format": "(self) -> 'tuple[int, int, int] | None'",
+      "music_busy": "(self) -> 'bool'",
+      "music_fadeout": "(self, ms: 'int') -> 'None'",
+      "music_load": "(self, src: 'Any') -> 'None'",
+      "music_pause": "(self) -> 'None'",
+      "music_play": "(self, loops: 'int' = -1, fade_ms: 'int' = 0) -> 'None'",
+      "music_resume": "(self) -> 'None'",
+      "music_set_volume": "(self, vol: 'float') -> 'None'",
+      "music_stop": "(self) -> 'None'",
+      "pause_channel": "(self, channel_idx: 'int' = -1) -> 'None'",
+      "play_sound": "(self, sound: 'Any', *, loops: 'int' = 0, channel_idx: 'int | None' = None, fade_ms: 'int' = 0) -> 'Any'",
+      "quit": "(self) -> 'None'",
+      "resume_channel": "(self, channel_idx: 'int' = -1) -> 'None'",
+      "sound_raw_pcm": "(self, sound: 'Any') -> 'bytes | None'",
+      "stop_all_sfx": "(self) -> 'None'"
+     }
+    },
+    "SAMPLE_RATE": {
+     "kind": "constant",
+     "type": "int"
+    },
+    "STANDARD_BUSES": {
+     "kind": "constant",
+     "type": "tuple"
+    },
+    "SoundBank": {
+     "attrs": {},
+     "bases": [],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, mixer: 'AudioMixer', *, seed: 'int' = 4109) -> 'None'",
+      "clear": "(self) -> 'None'",
+      "get": "(self, name: 'str') -> 'Any'",
+      "has": "(self, name: 'str') -> 'bool'",
+      "play": "(self, name: 'str', *, volume: 'float' = 1.0, pan: 'float' = 0.0, bus: 'str | None' = None, loops: 'int' = 0, channel: 'str | int | None' = None, fade_ms: 'int' = 0, now_s: 'float | None' = None) -> 'Any'",
+      "register": "(self, name: 'str', source: 'Any', spec: 'CueSpec | None' = None, *, lazy: 'bool' = True) -> 'None'",
+      "register_many": "(self, items: 'dict[str, Any] | list[tuple[str, Any]]', *, spec: 'CueSpec | None' = None, lazy: 'bool' = True) -> 'None'",
+      "spec": "(self, name: 'str') -> 'CueSpec'",
+      "start_loop": "(self, loop_id: 'str', name: 'str', *, volume: 'float' = 1.0, pan: 'float' = 0.0, bus: 'str | None' = None, fade_ms: 'int' = 0) -> 'Any'",
+      "stop_all_loops": "(self) -> 'None'",
+      "stop_loop": "(self, loop_id: 'str') -> 'None'",
+      "warm": "(self, names: 'tuple[str, ...] | list[str] | None' = None) -> 'int'"
+     }
+    },
+    "SpatialResult": {
+     "attrs": {
+      "audible": "member_descriptor",
+      "dist": "member_descriptor",
+      "gain": "member_descriptor",
+      "left": "member_descriptor",
+      "occluded": "member_descriptor",
+      "pan": "member_descriptor",
+      "right": "member_descriptor"
+     },
+     "bases": [],
+     "fields": [
+      "audible",
+      "dist",
+      "gain",
+      "left",
+      "occluded",
+      "pan",
+      "right"
+     ],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, audible: 'bool', gain: 'float', pan: 'float', left: 'float', right: 'float', dist: 'float', occluded: 'float') -> None"
+     }
+    },
+    "StemGroup": {
+     "attrs": {},
+     "bases": [],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, bank: 'SoundBank', *, bus: 'str' = 'music', group_id: 'str' = 'stems') -> 'None'",
+      "add": "(self, stem_name: 'str', cue_name: 'str | None' = None, *, weight: 'float' = 0.0) -> 'None'",
+      "levels": "(self) -> 'dict[str, float]'",
+      "set_targets": "(self, targets: 'Mapping[str, float]', *, fade_s: 'float' = 1.5) -> 'None'",
+      "start": "(self) -> 'bool'",
+      "stop": "(self) -> 'None'",
+      "update": "(self, dt: 'float') -> 'None'"
+     }
+    },
+    "bandpass": {
+     "kind": "function",
+     "signature": "(x: 'np.ndarray', lo_hz: 'float', hi_hz: 'float', poles: 'int' = 2, rate: 'int' = 22050) -> 'np.ndarray'"
+    },
+    "envelope": {
+     "kind": "function",
+     "signature": "(n: 'int', attack_s: 'float' = 0.02, release_s: 'float' = 0.2, peak: 'float' = 1.0, rate: 'int' = 22050) -> 'np.ndarray'"
+    },
+    "fade_edges": {
+     "kind": "function",
+     "signature": "(x: 'np.ndarray', edge_s: 'float' = 0.006, rate: 'int' = 22050) -> 'np.ndarray'"
+    },
+    "highpass": {
+     "kind": "function",
+     "signature": "(x: 'np.ndarray', cutoff_hz: 'float', rate: 'int' = 22050) -> 'np.ndarray'"
+    },
+    "lowpass": {
+     "kind": "function",
+     "signature": "(x: 'np.ndarray', cutoff_hz: 'float', poles: 'int' = 2, rate: 'int' = 22050) -> 'np.ndarray'"
+    },
+    "mix_pause": {
+     "kind": "function",
+     "signature": "(channel: 'int' = -1) -> 'None'"
+    },
+    "mix_pause_music": {
+     "kind": "function",
+     "signature": "() -> 'None'"
+    },
+    "mix_resume": {
+     "kind": "function",
+     "signature": "(channel: 'int' = -1) -> 'None'"
+    },
+    "mix_resume_music": {
+     "kind": "function",
+     "signature": "() -> 'None'"
+    },
+    "noise": {
+     "kind": "function",
+     "signature": "(n: 'int', seed: 'int' = 0) -> 'np.ndarray'"
+    },
+    "normalize": {
+     "kind": "function",
+     "signature": "(x: 'np.ndarray', peak: 'float' = 0.85) -> 'np.ndarray'"
+    },
+    "pcm_to_wav": {
+     "kind": "function",
+     "signature": "(pcm: 'np.ndarray', rate: 'int' = 22050, channels: 'int | None' = None) -> 'bytes'"
+    },
+    "pitch_shift_wav_bytes": {
+     "kind": "function",
+     "signature": "(raw_pcm: 'bytes', channels: 'int' = 2, rate: 'int' = 22050, ratio: 'float' = 1.0) -> 'bytes'"
+    },
+    "place": {
+     "kind": "function",
+     "signature": "(buf: 'np.ndarray', seg: 'Sequence[float] | np.ndarray', at_s: 'float', gain: 'float' = 1.0, rate: 'int' = 22050) -> 'None'"
+    },
+    "play_spatial": {
+     "kind": "function",
+     "signature": "(bank: 'SoundBank', name: 'str', source_pos: 'Sequence[float]', listener: 'Listener', *, volume: 'float' = 1.0, max_dist: 'float | None' = None, ref_dist: 'float' = 3.0, rolloff: 'str' = 'linear', bus: 'str | None' = None, box_world: 'Any' = None, boxes: 'Sequence[Sequence[float]]' = (), occluder_fn: 'Callable[[Vec3, Vec3], float | bool] | None' = None, occlude_attenuation: 'float' = 0.45, now_s: 'float | None' = None) -> 'Any'"
+    },
+    "ray_occluded": {
+     "kind": "function",
+     "signature": "(src: 'Sequence[float]', dst: 'Sequence[float]', *, box_world: 'Any' = None, boxes: 'Sequence[Sequence[float]]' = (), occluder_fn: 'Callable[[Vec3, Vec3], float | bool] | None' = None, slack: 'float' = 0.2) -> 'float'"
+    },
+    "solve_spatial": {
+     "kind": "function",
+     "signature": "(source_pos: 'Sequence[float]', listener: 'Listener', *, max_dist: 'float' = 35.0, ref_dist: 'float' = 3.0, rolloff: 'str' = 'linear', min_gain: 'float' = 0.0, occlusion: 'float' = 0.0, occlude_attenuation: 'float' = 0.45) -> 'SpatialResult'"
+    },
+    "stereo_widen": {
+     "kind": "function",
+     "signature": "(x: 'np.ndarray', width: 'float' = 0.12, delay_s: 'float' = 0.011, rate: 'int' = 22050) -> 'np.ndarray'"
+    },
+    "time_axis": {
+     "kind": "function",
+     "signature": "(dur_s: 'float', rate: 'int' = 22050) -> 'np.ndarray'"
+    }
+   }
+  },
+  "engine.audio.backend": {
+   "all": [
+    "MixerBackend",
+    "PygameBackend",
+    "NullBackend",
+    "mix_pause",
+    "mix_resume",
+    "mix_pause_music",
+    "mix_resume_music"
+   ],
+   "names": {
+    "MixerBackend": {
+     "attrs": {},
+     "bases": [],
+     "kind": "class",
+     "methods": {
+      "channel_busy": "(self, ch: 'Any') -> 'bool'",
+      "channel_id": "(self, ch: 'Any') -> 'int | None'",
+      "channel_set_volume": "(self, ch: 'Any', left: 'float', right: 'float | None' = None) -> 'None'",
+      "channel_sound": "(self, ch: 'Any') -> 'Any'",
+      "channel_stop": "(self, ch: 'Any') -> 'None'",
+      "init": "(self, freq: 'int' = 22050, size: 'int' = -16, channels: 'int' = 2, num_channels: 'int' = 32, reserved_channels: 'int' = 1) -> 'bool'",
+      "is_ready": "(self) -> 'bool'",
+      "load_sound": "(self, src: 'Any') -> 'Any'",
+      "mixer_format": "(self) -> 'tuple[int, int, int] | None'",
+      "music_busy": "(self) -> 'bool'",
+      "music_fadeout": "(self, ms: 'int') -> 'None'",
+      "music_load": "(self, src: 'Any') -> 'None'",
+      "music_pause": "(self) -> 'None'",
+      "music_play": "(self, loops: 'int' = -1, fade_ms: 'int' = 0) -> 'None'",
+      "music_resume": "(self) -> 'None'",
+      "music_set_volume": "(self, vol: 'float') -> 'None'",
+      "music_stop": "(self) -> 'None'",
+      "pause_channel": "(self, channel_idx: 'int' = -1) -> 'None'",
+      "play_sound": "(self, sound: 'Any', *, loops: 'int' = 0, channel_idx: 'int | None' = None, fade_ms: 'int' = 0) -> 'Any'",
+      "quit": "(self) -> 'None'",
+      "resume_channel": "(self, channel_idx: 'int' = -1) -> 'None'",
+      "sound_raw_pcm": "(self, sound: 'Any') -> 'bytes | None'",
+      "stop_all_sfx": "(self) -> 'None'"
+     }
+    },
+    "NullBackend": {
+     "attrs": {},
+     "bases": [
+      "MixerBackend"
+     ],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self) -> 'None'",
+      "channel_busy": "(self, ch: 'Any') -> 'bool'",
+      "channel_id": "(self, ch: 'Any') -> 'int | None'",
+      "channel_set_volume": "(self, ch: 'Any', left: 'float', right: 'float | None' = None) -> 'None'",
+      "channel_sound": "(self, ch: 'Any') -> 'Any'",
+      "channel_stop": "(self, ch: 'Any') -> 'None'",
+      "init": "(self, freq: 'int' = 22050, size: 'int' = -16, channels: 'int' = 2, num_channels: 'int' = 32, reserved_channels: 'int' = 1) -> 'bool'",
+      "is_ready": "(self) -> 'bool'",
+      "load_sound": "(self, src: 'Any') -> 'Any'",
+      "mixer_format": "(self) -> 'tuple[int, int, int] | None'",
+      "music_busy": "(self) -> 'bool'",
+      "music_fadeout": "(self, ms: 'int') -> 'None'",
+      "music_load": "(self, src: 'Any') -> 'None'",
+      "music_pause": "(self) -> 'None'",
+      "music_play": "(self, loops: 'int' = -1, fade_ms: 'int' = 0) -> 'None'",
+      "music_resume": "(self) -> 'None'",
+      "music_set_volume": "(self, vol: 'float') -> 'None'",
+      "music_stop": "(self) -> 'None'",
+      "pause_channel": "(self, channel_idx: 'int' = -1) -> 'None'",
+      "play_sound": "(self, sound: 'Any', *, loops: 'int' = 0, channel_idx: 'int | None' = None, fade_ms: 'int' = 0) -> 'Any'",
+      "quit": "(self) -> 'None'",
+      "resume_channel": "(self, channel_idx: 'int' = -1) -> 'None'",
+      "sound_raw_pcm": "(self, sound: 'Any') -> 'bytes | None'",
+      "stop_all_sfx": "(self) -> 'None'"
+     }
+    },
+    "PygameBackend": {
+     "attrs": {},
+     "bases": [
+      "MixerBackend"
+     ],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, *, adopt_existing: 'bool' = True) -> 'None'",
+      "channel_busy": "(self, ch: 'Any') -> 'bool'",
+      "channel_id": "(self, ch: 'Any') -> 'int | None'",
+      "channel_set_volume": "(self, ch: 'Any', left: 'float', right: 'float | None' = None) -> 'None'",
+      "channel_sound": "(self, ch: 'Any') -> 'Any'",
+      "channel_stop": "(self, ch: 'Any') -> 'None'",
+      "init": "(self, freq: 'int' = 22050, size: 'int' = -16, channels: 'int' = 2, num_channels: 'int' = 32, reserved_channels: 'int' = 1) -> 'bool'",
+      "is_ready": "(self) -> 'bool'",
+      "load_sound": "(self, src: 'Any') -> 'Any'",
+      "mixer_format": "(self) -> 'tuple[int, int, int] | None'",
+      "music_busy": "(self) -> 'bool'",
+      "music_fadeout": "(self, ms: 'int') -> 'None'",
+      "music_load": "(self, src: 'Any') -> 'None'",
+      "music_pause": "(self) -> 'None'",
+      "music_play": "(self, loops: 'int' = -1, fade_ms: 'int' = 0) -> 'None'",
+      "music_resume": "(self) -> 'None'",
+      "music_set_volume": "(self, vol: 'float') -> 'None'",
+      "music_stop": "(self) -> 'None'",
+      "pause_channel": "(self, channel_idx: 'int' = -1) -> 'None'",
+      "play_sound": "(self, sound: 'Any', *, loops: 'int' = 0, channel_idx: 'int | None' = None, fade_ms: 'int' = 0) -> 'Any'",
+      "quit": "(self) -> 'None'",
+      "resume_channel": "(self, channel_idx: 'int' = -1) -> 'None'",
+      "sound_raw_pcm": "(self, sound: 'Any') -> 'bytes | None'",
+      "stop_all_sfx": "(self) -> 'None'"
+     }
+    },
+    "mix_pause": {
+     "kind": "function",
+     "signature": "(channel: 'int' = -1) -> 'None'"
+    },
+    "mix_pause_music": {
+     "kind": "function",
+     "signature": "() -> 'None'"
+    },
+    "mix_resume": {
+     "kind": "function",
+     "signature": "(channel: 'int' = -1) -> 'None'"
+    },
+    "mix_resume_music": {
+     "kind": "function",
+     "signature": "() -> 'None'"
+    }
+   }
+  },
+  "engine.audio.bank": {
+   "all": [
+    "CueSpec",
+    "SoundBank"
+   ],
+   "names": {
+    "CueSpec": {
+     "attrs": {
+      "bus": "member_descriptor",
+      "cooldown_s": "member_descriptor",
+      "gain_jitter": "member_descriptor",
+      "max_dist": "member_descriptor",
+      "max_voices": "member_descriptor",
+      "pitch_jitter": "member_descriptor",
+      "variants": "member_descriptor",
+      "volume": "member_descriptor"
+     },
+     "bases": [],
+     "fields": [
+      "bus",
+      "cooldown_s",
+      "gain_jitter",
+      "max_dist",
+      "max_voices",
+      "pitch_jitter",
+      "variants",
+      "volume"
+     ],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, bus: 'str' = 'sfx', volume: 'float' = 1.0, cooldown_s: 'float' = 0.0, max_voices: 'int' = 0, pitch_jitter: 'float' = 0.0, gain_jitter: 'float' = 0.0, variants: 'int' = 1, max_dist: 'float' = 35.0) -> None"
+     }
+    },
+    "SoundBank": {
+     "attrs": {},
+     "bases": [],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, mixer: 'AudioMixer', *, seed: 'int' = 4109) -> 'None'",
+      "clear": "(self) -> 'None'",
+      "get": "(self, name: 'str') -> 'Any'",
+      "has": "(self, name: 'str') -> 'bool'",
+      "play": "(self, name: 'str', *, volume: 'float' = 1.0, pan: 'float' = 0.0, bus: 'str | None' = None, loops: 'int' = 0, channel: 'str | int | None' = None, fade_ms: 'int' = 0, now_s: 'float | None' = None) -> 'Any'",
+      "register": "(self, name: 'str', source: 'Any', spec: 'CueSpec | None' = None, *, lazy: 'bool' = True) -> 'None'",
+      "register_many": "(self, items: 'dict[str, Any] | list[tuple[str, Any]]', *, spec: 'CueSpec | None' = None, lazy: 'bool' = True) -> 'None'",
+      "spec": "(self, name: 'str') -> 'CueSpec'",
+      "start_loop": "(self, loop_id: 'str', name: 'str', *, volume: 'float' = 1.0, pan: 'float' = 0.0, bus: 'str | None' = None, fade_ms: 'int' = 0) -> 'Any'",
+      "stop_all_loops": "(self) -> 'None'",
+      "stop_loop": "(self, loop_id: 'str') -> 'None'",
+      "warm": "(self, names: 'tuple[str, ...] | list[str] | None' = None) -> 'int'"
+     }
+    }
+   }
+  },
+  "engine.audio.mixer": {
+   "all": [
+    "BUS_MASTER",
+    "BUS_SFX",
+    "BUS_AMBIENCE",
+    "BUS_MUSIC",
+    "BUS_VOICE",
+    "BUS_UI",
+    "STANDARD_BUSES",
+    "Bus",
+    "AudioMixer"
+   ],
+   "names": {
+    "AudioMixer": {
+     "attrs": {},
+     "bases": [],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, backend: 'MixerBackend | None' = None) -> 'None'",
+      "active_loops": "(self) -> 'tuple[str, ...]'",
+      "add_bus": "(self, name: 'str', *, volume: 'float' = 1.0, parent: 'str | None' = 'master') -> 'Bus'",
+      "boot": "(self, freq: 'int' = 22050, size: 'int' = -16, channels: 'int' = 2, num_channels: 'int' = 32, reserved_channels: 'int' = 1) -> 'bool'",
+      "bus": "(self, name: 'str') -> 'Bus'",
+      "bus_names": "(self) -> 'tuple[str, ...]'",
+      "clear_ducks": "(self, bus_name: 'str | None' = None) -> 'None'",
+      "duck": "(self, bus_name: 'str' = 'ambience', *, factor: 'float' = 0.35, hold_s: 'float' = 1.2, attack_s: 'float' = 0.05, release_s: 'float' = 0.3) -> 'None'",
+      "effective_gain": "(self, bus_name: 'str' = 'sfx') -> 'float'",
+      "hard_stop": "(self, include_music: 'bool' = False) -> 'None'",
+      "is_ready": "(self) -> 'bool'",
+      "named_channel": "(self, name: 'str') -> 'int'",
+      "pause_all": "(self) -> 'None'",
+      "pause_music": "(self) -> 'None'",
+      "play_sound": "(self, sound: 'Any', *, bus: 'str' = 'sfx', volume: 'float' = 1.0, pan: 'float' = 0.0, loops: 'int' = 0, channel: 'str | int | None' = None, fade_ms: 'int' = 0) -> 'Any'",
+      "resume_all": "(self) -> 'None'",
+      "resume_music": "(self) -> 'None'",
+      "set_bus_muted": "(self, name: 'str', muted: 'bool') -> 'bool'",
+      "set_bus_volume": "(self, name: 'str', volume: 'float') -> 'float'",
+      "set_loop_gain": "(self, loop_id: 'str', volume: 'float', *, pan: 'float | None' = None) -> 'None'",
+      "set_music_base_volume": "(self, volume: 'float') -> 'None'",
+      "shutdown": "(self) -> 'None'",
+      "start_loop": "(self, loop_id: 'str', sound: 'Any', *, bus: 'str' = 'ambience', volume: 'float' = 1.0, pan: 'float' = 0.0, fade_ms: 'int' = 0) -> 'Any'",
+      "stop_all_loops": "(self) -> 'None'",
+      "stop_loop": "(self, loop_id: 'str') -> 'None'",
+      "update": "(self, dt: 'float') -> 'None'"
+     }
+    },
+    "BUS_AMBIENCE": {
+     "kind": "constant",
+     "type": "str"
+    },
+    "BUS_MASTER": {
+     "kind": "constant",
+     "type": "str"
+    },
+    "BUS_MUSIC": {
+     "kind": "constant",
+     "type": "str"
+    },
+    "BUS_SFX": {
+     "kind": "constant",
+     "type": "str"
+    },
+    "BUS_UI": {
+     "kind": "constant",
+     "type": "str"
+    },
+    "BUS_VOICE": {
+     "kind": "constant",
+     "type": "str"
+    },
+    "Bus": {
+     "attrs": {
+      "muted": "member_descriptor",
+      "name": "member_descriptor",
+      "parent": "member_descriptor",
+      "volume": "member_descriptor"
+     },
+     "bases": [],
+     "fields": [
+      "muted",
+      "name",
+      "parent",
+      "volume"
+     ],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, name: 'str', volume: 'float' = 1.0, muted: 'bool' = False, parent: 'str | None' = 'master', _ducks: 'list[_DuckEnvelope]' = <factory>) -> None",
+      "duck_gain": "(self) -> 'float'",
+      "step": "(self, dt: 'float') -> 'bool'"
+     }
+    },
+    "STANDARD_BUSES": {
+     "kind": "constant",
+     "type": "tuple"
+    }
+   }
+  },
+  "engine.audio.music": {
+   "all": [
+    "MusicCue",
+    "MusicPlayer",
+    "StemGroup"
+   ],
+   "names": {
+    "MusicCue": {
+     "attrs": {
+      "fade_in_ms": "member_descriptor",
+      "loops": "member_descriptor",
+      "path": "member_descriptor",
+      "volume": "member_descriptor"
+     },
+     "bases": [],
+     "fields": [
+      "fade_in_ms",
+      "loops",
+      "path",
+      "volume"
+     ],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, path: 'str', volume: 'float' = 0.5, fade_in_ms: 'int' = 1500, loops: 'int' = -1) -> None"
+     }
+    },
+    "MusicPlayer": {
+     "attrs": {},
+     "bases": [],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, mixer: 'AudioMixer', *, fade_out_ms: 'int' = 1500) -> 'None'",
+      "busy": "property",
+      "current_cue": "property",
+      "current_path": "property",
+      "fade_out": "(self, ms: 'int | None' = None) -> 'None'",
+      "play": "(self, path: 'str', *, volume: 'float' = 0.5, fade_in_ms: 'int' = 0, loops: 'int' = -1, cue_name: 'str | None' = None) -> 'bool'",
+      "set_cue": "(self, cue_name: 'str | None', table: 'Mapping[str, MusicCue] | None' = None, *, cue: 'MusicCue | None' = None) -> 'None'",
+      "stop": "(self) -> 'None'",
+      "update": "(self, dt: 'float' = 0.0) -> 'None'"
+     }
+    },
+    "StemGroup": {
+     "attrs": {},
+     "bases": [],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, bank: 'SoundBank', *, bus: 'str' = 'music', group_id: 'str' = 'stems') -> 'None'",
+      "add": "(self, stem_name: 'str', cue_name: 'str | None' = None, *, weight: 'float' = 0.0) -> 'None'",
+      "levels": "(self) -> 'dict[str, float]'",
+      "set_targets": "(self, targets: 'Mapping[str, float]', *, fade_s: 'float' = 1.5) -> 'None'",
+      "start": "(self) -> 'bool'",
+      "stop": "(self) -> 'None'",
+      "update": "(self, dt: 'float') -> 'None'"
+     }
+    }
+   }
+  },
+  "engine.audio.spatial": {
+   "all": [
+    "Listener",
+    "SpatialResult",
+    "ray_occluded",
+    "solve_spatial",
+    "play_spatial"
+   ],
+   "names": {
+    "Listener": {
+     "attrs": {
+      "fwd": "member_descriptor",
+      "pos": "member_descriptor",
+      "right": "member_descriptor",
+      "up": "member_descriptor"
+     },
+     "bases": [],
+     "fields": [
+      "fwd",
+      "pos",
+      "right",
+      "up"
+     ],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, pos: 'Vec3', right: 'Vec3' = (1.0, 0.0, 0.0), up: 'Vec3' = (0.0, 1.0, 0.0), fwd: 'Vec3' = (0.0, 0.0, 1.0)) -> None",
+      "from_camera": "class (cls, pos: 'Sequence[float]', right: 'Sequence[float]', up: 'Sequence[float]', fwd: 'Sequence[float]') -> \"'Listener'\"",
+      "topdown": "class (cls, x: 'float', y: 'float', yaw_deg: 'float' = 0.0) -> \"'Listener'\""
+     }
+    },
+    "SpatialResult": {
+     "attrs": {
+      "audible": "member_descriptor",
+      "dist": "member_descriptor",
+      "gain": "member_descriptor",
+      "left": "member_descriptor",
+      "occluded": "member_descriptor",
+      "pan": "member_descriptor",
+      "right": "member_descriptor"
+     },
+     "bases": [],
+     "fields": [
+      "audible",
+      "dist",
+      "gain",
+      "left",
+      "occluded",
+      "pan",
+      "right"
+     ],
+     "kind": "class",
+     "methods": {
+      "__init__": "(self, audible: 'bool', gain: 'float', pan: 'float', left: 'float', right: 'float', dist: 'float', occluded: 'float') -> None"
+     }
+    },
+    "play_spatial": {
+     "kind": "function",
+     "signature": "(bank: 'SoundBank', name: 'str', source_pos: 'Sequence[float]', listener: 'Listener', *, volume: 'float' = 1.0, max_dist: 'float | None' = None, ref_dist: 'float' = 3.0, rolloff: 'str' = 'linear', bus: 'str | None' = None, box_world: 'Any' = None, boxes: 'Sequence[Sequence[float]]' = (), occluder_fn: 'Callable[[Vec3, Vec3], float | bool] | None' = None, occlude_attenuation: 'float' = 0.45, now_s: 'float | None' = None) -> 'Any'"
+    },
+    "ray_occluded": {
+     "kind": "function",
+     "signature": "(src: 'Sequence[float]', dst: 'Sequence[float]', *, box_world: 'Any' = None, boxes: 'Sequence[Sequence[float]]' = (), occluder_fn: 'Callable[[Vec3, Vec3], float | bool] | None' = None, slack: 'float' = 0.2) -> 'float'"
+    },
+    "solve_spatial": {
+     "kind": "function",
+     "signature": "(source_pos: 'Sequence[float]', listener: 'Listener', *, max_dist: 'float' = 35.0, ref_dist: 'float' = 3.0, rolloff: 'str' = 'linear', min_gain: 'float' = 0.0, occlusion: 'float' = 0.0, occlude_attenuation: 'float' = 0.45) -> 'SpatialResult'"
+    }
+   }
+  },
+  "engine.audio.synth": {
+   "all": [
+    "SAMPLE_RATE",
+    "time_axis",
+    "noise",
+    "lowpass",
+    "highpass",
+    "bandpass",
+    "envelope",
+    "fade_edges",
+    "stereo_widen",
+    "place",
+    "normalize",
+    "pcm_to_wav",
+    "pitch_shift_wav_bytes"
+   ],
+   "names": {
+    "SAMPLE_RATE": {
+     "kind": "constant",
+     "type": "int"
+    },
+    "bandpass": {
+     "kind": "function",
+     "signature": "(x: 'np.ndarray', lo_hz: 'float', hi_hz: 'float', poles: 'int' = 2, rate: 'int' = 22050) -> 'np.ndarray'"
+    },
+    "envelope": {
+     "kind": "function",
+     "signature": "(n: 'int', attack_s: 'float' = 0.02, release_s: 'float' = 0.2, peak: 'float' = 1.0, rate: 'int' = 22050) -> 'np.ndarray'"
+    },
+    "fade_edges": {
+     "kind": "function",
+     "signature": "(x: 'np.ndarray', edge_s: 'float' = 0.006, rate: 'int' = 22050) -> 'np.ndarray'"
+    },
+    "highpass": {
+     "kind": "function",
+     "signature": "(x: 'np.ndarray', cutoff_hz: 'float', rate: 'int' = 22050) -> 'np.ndarray'"
+    },
+    "lowpass": {
+     "kind": "function",
+     "signature": "(x: 'np.ndarray', cutoff_hz: 'float', poles: 'int' = 2, rate: 'int' = 22050) -> 'np.ndarray'"
+    },
+    "noise": {
+     "kind": "function",
+     "signature": "(n: 'int', seed: 'int' = 0) -> 'np.ndarray'"
+    },
+    "normalize": {
+     "kind": "function",
+     "signature": "(x: 'np.ndarray', peak: 'float' = 0.85) -> 'np.ndarray'"
+    },
+    "pcm_to_wav": {
+     "kind": "function",
+     "signature": "(pcm: 'np.ndarray', rate: 'int' = 22050, channels: 'int | None' = None) -> 'bytes'"
+    },
+    "pitch_shift_wav_bytes": {
+     "kind": "function",
+     "signature": "(raw_pcm: 'bytes', channels: 'int' = 2, rate: 'int' = 22050, ratio: 'float' = 1.0) -> 'bytes'"
+    },
+    "place": {
+     "kind": "function",
+     "signature": "(buf: 'np.ndarray', seg: 'Sequence[float] | np.ndarray', at_s: 'float', gain: 'float' = 1.0, rate: 'int' = 22050) -> 'None'"
+    },
+    "stereo_widen": {
+     "kind": "function",
+     "signature": "(x: 'np.ndarray', width: 'float' = 0.12, delay_s: 'float' = 0.011, rate: 'int' = 22050) -> 'np.ndarray'"
+    },
+    "time_axis": {
+     "kind": "function",
+     "signature": "(dur_s: 'float', rate: 'int' = 22050) -> 'np.ndarray'"
+    }
+   }
+  },
   "engine.collision": {
    "all": [
     "BoxWorld",
@@ -5046,7 +5964,11 @@
     "get_vehicle_profile",
     "PartBody",
     "VehicleDestruction",
-    "VehicleDestructionManager"
+    "VehicleDestructionManager",
+    "fireball_sprite",
+    "flash_sprite",
+    "ground_flash_sprite",
+    "prewarm"
    ],
    "names": {
     "CookoffSpec": {
@@ -5259,6 +6181,14 @@
      "kind": "function",
      "signature": "(data: 'Any', params: 'Mapping | None' = None, library: 'Mapping | None' = None, presets: 'Mapping | None' = None) -> 'list[dict]'"
     },
+    "fireball_sprite": {
+     "kind": "function",
+     "signature": "(rad_m: 'float', phase_u: 'float', variant: 'int', alpha_k: 'float' = 1.0, max_px: 'int' = 360)"
+    },
+    "flash_sprite": {
+     "kind": "function",
+     "signature": "(rad_m: 'float', k: 'float', max_px: 'int' = 260)"
+    },
     "from_dict": {
      "kind": "function",
      "signature": "(data: 'dict', source: 'str' = '') -> 'Scene3D'"
@@ -5266,6 +6196,10 @@
     "get_vehicle_profile": {
      "kind": "function",
      "signature": "(kind: 'str') -> 'VehicleDestructionProfile'"
+    },
+    "ground_flash_sprite": {
+     "kind": "function",
+     "signature": "(rad_m: 'float', k: 'float', max_px: 'int' = 280)"
     },
     "load_preset_library": {
      "kind": "function",
@@ -5278,6 +6212,10 @@
     "loads_set3d": {
      "kind": "function",
      "signature": "(text: 'str', source: 'str' = '<string>') -> 'Scene3D'"
+    },
+    "prewarm": {
+     "kind": "function",
+     "signature": "() -> 'None'"
     },
     "resolve_lighting": {
      "kind": "function",

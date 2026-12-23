@@ -25,7 +25,7 @@ from core.config import TILE_SIZE, WIDTH, HEIGHT
 
 K = 1.6 / TILE_SIZE              # metres per sim pixel: a tile is 1.6 m
 
-_STATE = {"ok": None}
+_STATE = {"ok": None, "perf_2d": False}
 
 
 class Cam(object):
@@ -59,16 +59,64 @@ RETRY_MS = 3000                  # 2D cover after a renderer error before 3D ret
 MAX_FAILS = 5                    # this many errors and 3D stays off for the run
 
 
+def _perf_mode_enabled() -> bool:
+    env = os.environ.get("ACA_MOBILE_PERF_MODE", "").strip().lower()
+    if env in ("1", "true", "on"):
+        return True
+    if env in ("0", "false", "off"):
+        return False
+    try:
+        from core.user_settings import SETTINGS
+        return bool(getattr(SETTINGS, "mobile_perf_mode", False))
+    except Exception:
+        return False
+
+
+def fallback_to_2d_for_perf():
+    """Drop 2.5D top-down view to Native 2D when opt-in Performance Mode is ON.
+
+    When Performance Mode is OFF (default), this is a no-op returning False so
+    2.5D stays active and mobile DRS handles resolution/light scaling.
+    """
+    if not _perf_mode_enabled():
+        _STATE["perf_2d"] = False
+        return False
+    _STATE["perf_2d"] = True
+    return True
+
+
+def reset_perf_fallback():
+    """Clear opt-in perf-2D fallback flag (e.g. when Performance Mode is toggled off)."""
+    _STATE["perf_2d"] = False
+
+
+def is_perf_2d_fallback():
+    """True when opt-in Performance Mode has dropped top-down scenes to Native 2D."""
+    if _STATE.get("perf_2d", False) and not _perf_mode_enabled():
+        _STATE["perf_2d"] = False
+    return bool(_STATE.get("perf_2d", False))
+
+
 def enabled():
-    """2.5D top-down on? ``ACA_TD_2D=1`` or 3D Quality LOW forces the 2D view
-    (about half the frame cost: the low-end PC path)."""
+    """2.5D top-down on? ``ACA_TD_2D=1``, 3D Quality LOW, or opt-in Performance Mode
+    fallback forces the crisp Native 2D view. On Android without GPU OpenGL, keep
+    M1-M6 on the fast crisp native 2D renderer unless ``ACA_TD_3D=1``."""
     from game.render3d_bridge import quality_3d  # lazy: settings bridge
     if os.environ.get("ACA_TD_2D", "") == "1" or quality_3d() <= 0:
+        return False
+    if is_perf_2d_fallback():
         return False
     if _STATE["ok"] is None:
         try:
             import engine3d  # noqa: F401
-            _STATE["ok"] = True
+            _android_sw = False
+            try:
+                from mobile import is_android as _is_android
+                if _is_android() and os.environ.get("ACA_TD_3D", "").strip() != "1":
+                    _android_sw = not bool(engine3d.gl_available())
+            except Exception:
+                pass
+            _STATE["ok"] = not _android_sw
         except Exception:
             _STATE["ok"] = False
     from engine.core import now_ms as _now_ms
@@ -105,7 +153,34 @@ def buffer_res(cam):
     from game.render3d_bridge import render_scale_3d  # lazy: settings bridge
     s = render_scale_3d()
     w, h = cam.res
-    return max(160, int(w * s) // 2 * 2), max(112, int(h * s) // 2 * 2)
+    bw = max(160, int(w * s) // 2 * 2)
+    bh = max(112, int(h * s) // 2 * 2)
+    if (
+        bw > 416
+        and os.environ.get("ACA_FREEZE", "") != "1"
+        and not os.environ.get("ACA_M6_RES", "").strip()
+    ):
+        try:
+            from game import perf_governor as _pg  # lazy: mobile cap check
+            if _pg.mobile_active():
+                cap_w = 480
+                try:
+                    from mobile import mobile_cap_width as _mob_cap_w
+                    cap_w = int(_mob_cap_w())
+                except Exception:
+                    try:
+                        from mobile import is_low_ram as _is_lr
+                        if _is_lr():
+                            cap_w = 416
+                    except Exception:
+                        pass
+                if bw > cap_w:
+                    k = float(cap_w) / float(bw)
+                    bw = cap_w
+                    bh = max(112, (int(round(bh * k)) // 2) * 2)
+        except Exception:
+            pass
+    return bw, bh
 
 
 def to3(x, y, h=0.0):
@@ -299,6 +374,13 @@ def put(r, mesh, pos, yaw=0.0, roll=0.0, scale=1.0, cache=None, pitch=0.0, stati
         return
     import numpy as np
     key = (id(mesh), scale)
+    rads = cache.get("_rads")
+    if rads is None:
+        rads = cache["_rads"] = {}
+    rad = rads.get(key)
+    vis_fn = getattr(r, "visible_sphere", None)
+    if rad is not None and vis_fn is not None and not vis_fn(pos, rad):
+        return
     # walls and roof clutter sit still: reuse last frame's placed rows
     # (add_packed only reads them) instead of re-transforming ~100 a frame
     placed = pkey = None
@@ -312,7 +394,16 @@ def put(r, mesh, pos, yaw=0.0, roll=0.0, scale=1.0, cache=None, pitch=0.0, stati
             placed.move_to_end(pkey)
             r.add_packed(out)
             return
-        if len(placed) >= 4096:
+        max_placed = 4096
+        if getattr(r, "_mobile_fast", False):
+            max_placed = 512
+            try:
+                from mobile import is_low_ram as _is_lr_p
+                if _is_lr_p():
+                    max_placed = 384
+            except Exception:
+                pass
+        if len(placed) >= max_placed:
             placed.popitem(last=False)
     arr = cache.get(key)
     if arr is None:
@@ -321,6 +412,11 @@ def put(r, mesh, pos, yaw=0.0, roll=0.0, scale=1.0, cache=None, pitch=0.0, stati
         if arr is None:
             return
         cache[key] = arr
+    if rad is None and len(arr):
+        rad = float(np.sqrt((arr[:, 0:3] ** 2).sum(axis=1)).max()) + 0.25
+        rads[key] = rad
+        if vis_fn is not None and not vis_fn(pos, rad):
+            return
     rot = np.asarray(m, dtype=np.float32).reshape(3, 3)
     out = arr.copy()
     out[:, 0:3] = arr[:, 0:3] @ rot.T + np.asarray(pos, dtype=np.float32)
@@ -343,12 +439,17 @@ def mix(a, b, t):
 
 def dot(col, size):
     """Sprite callback: a hard square dot (particles, casings)."""
+    rad_m = 0.03 + size * 0.01
     def draw(s, sx, sy, scale, z):
         rad = max(1, int(size * 0.5 + scale * 0.02))
         pygame.draw.rect(s, col, (int(sx) - rad // 2, int(sy) - rad // 2, rad + 1, rad + 1))
     # the GL composite depth-tests only this box; without it every dot
     # masks the generic 3.5 m reach (a molotov burst is 200+ dots)
-    draw.bounds_m = (0.03 + size * 0.01, 0.03 + size * 0.01)
+    draw.bounds_m = (rad_m, rad_m)
+    draw._gl_spec = {
+        "kind": 0, "rx": rad_m, "ry": rad_m, "col": col, "alpha": 0.96,
+        "add": False, "max_px": max(2, int(size) + 2), "min_px": 1,
+    }
     return draw
 
 
@@ -391,10 +492,23 @@ _SOFT = OrderedDict()
 SQUASH = 0.86                      # a floor circle seen from the top-down cameras
 
 
+def trim_caches():
+    """Drop cached soft-shadow / ring surfaces to reclaim RAM between missions."""
+    _SOFT.clear()
+    _CAST.clear()
+
+
 def _soft_surf(key, w, h, build):
     s = _SOFT.get(key)
     if s is None:
-        if len(_SOFT) >= 256:
+        max_soft = 256
+        try:
+            from mobile import is_android as _is_and_s
+            if _is_and_s():
+                max_soft = 48
+        except Exception:
+            pass
+        if len(_SOFT) >= max_soft:
             _SOFT.popitem(last=False)
         import numpy as np
         y, x = np.mgrid[0:h, 0:w].astype(np.float32)
@@ -443,7 +557,7 @@ SHADOW_DIR = (0.55, -0.16)
 SHADOW_COL = (4, 6, 16)
 SUN_HALF = 22.0                  # GL sun map covers 44 m round the view's focus
 CHAR_POP = 1.5                   # GL: top light + rim on rigs so they read off dark floors
-TEX_SCALE = 1 / 3.0              # GL: 3x bigger texels, so walls and floors read as chunky pixels like the 3D missions
+TEX_SCALE = 0.62                 # GL: crisp pixel-art texel scale without busy micro-tiling
 
 
 def _hull(pts):

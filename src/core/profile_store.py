@@ -24,6 +24,9 @@ Nothing in here raises. A wallet that can throw takes a match down with it, and
 the failure mode the whole module is built against is a hand-edited or
 half-written JSON file.
 """
+import hashlib
+import hmac
+import json
 import os
 from pathlib import Path
 
@@ -33,9 +36,13 @@ from core import json_store
 # Mirrors settings_store.SAVE_FILE / save_system.SAVE_FILE so the duo launcher
 # and the smoke test can sandbox the wallet per process.
 _SAVE_SUFFIX = os.environ.get("ACA_SAVE_SUFFIX", "")
-PROFILE_FILE = str(
-    Path(__file__).resolve().parents[2] / ("profile%s.json" % _SAVE_SUFFIX)
-)
+_BASE_DIR = Path(__file__).resolve().parents[2]
+try:
+    from mobile import data_dir as _mobile_data_dir
+    _BASE_DIR = _mobile_data_dir(_BASE_DIR)
+except Exception:
+    pass
+PROFILE_FILE = str(_BASE_DIR / ("profile%s.json" % _SAVE_SUFFIX))
 
 VERSION = 1
 BALANCE_MAX = 1000000
@@ -51,6 +58,11 @@ CREDITED_MAX = 16
 CREDIT_KEY_MAX = 64
 
 _DEFAULT_OWNED = _appearance.FREE_ITEM_IDS
+_SEAL_KEY = (
+    b"aca-krapnet-profile-v1:"
+    b"9f3c7a2e41d8b605c4e2190a7b3d58f2"
+)
+
 
 
 def _fresh():
@@ -96,34 +108,71 @@ def _restrict_to_owned(app, owned):
     return _appearance.normalize(out)
 
 
+def _normalize(raw):
+    """Coerce a raw dict into the canonical unsigned profile shape."""
+    if not isinstance(raw, dict):
+        return _fresh()
+    out = _fresh()
+    out["version"] = _int(raw.get("version"), 1, VERSION)
+    out["acaribucks"] = _int(raw.get("acaribucks"), 0, BALANCE_MAX)
+    out["lifetime_earned"] = _int(raw.get("lifetime_earned"), 0, BALANCE_MAX)
+    out["rounds_scored"] = _int(raw.get("rounds_scored"), 0, 10 ** 9)
+
+    owned = set(_DEFAULT_OWNED)
+    listed = raw.get("owned")
+    if isinstance(listed, list):
+        for item in listed[:OWNED_MAX]:
+            # Membership in the catalog, not a shape check: an id we do
+            # not sell is not owned, whatever the file claims.
+            if isinstance(item, str) and _appearance.is_known(item):
+                owned.add(item)
+    out["owned"] = sorted(owned)
+
+    out["equipped"] = _restrict_to_owned(raw.get("equipped"), owned)
+
+    credited = raw.get("credited")
+    if isinstance(credited, list):
+        out["credited"] = [str(k)[:CREDIT_KEY_MAX] for k in credited
+                           if isinstance(k, (str, int))][-CREDITED_MAX:]
+    return out
+
+
+def _canonical_bytes(data):
+    """Deterministic UTF-8 JSON bytes of the signed profile fields."""
+    payload = {
+        "version": data["version"],
+        "acaribucks": data["acaribucks"],
+        "lifetime_earned": data["lifetime_earned"],
+        "rounds_scored": data["rounds_scored"],
+        "owned": data["owned"],
+        "equipped": data["equipped"],
+        "credited": data["credited"],
+    }
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=True).encode("utf-8")
+
+
+def _sign(data):
+    """Compute the HMAC-SHA256 seal for a normalized profile dict."""
+    return hmac.new(_SEAL_KEY, _canonical_bytes(data),
+                    hashlib.sha256).hexdigest()
+
+
 def load():
-    """Read the profile from disk, fully normalized. Never raises."""
+    """Read the profile from disk, seal-verified and normalized. Never raises."""
     try:
+        if (not os.path.exists(PROFILE_FILE)
+                and not os.path.exists(PROFILE_FILE + ".bak")):
+            return _fresh()
         raw = json_store.load_with_backup(PROFILE_FILE, _fresh)
         if not isinstance(raw, dict):
             return _fresh()
-        out = _fresh()
-        out["version"] = _int(raw.get("version"), 1, VERSION)
-        out["acaribucks"] = _int(raw.get("acaribucks"), 0, BALANCE_MAX)
-        out["lifetime_earned"] = _int(raw.get("lifetime_earned"), 0, BALANCE_MAX)
-        out["rounds_scored"] = _int(raw.get("rounds_scored"), 0, 10 ** 9)
-
-        owned = set(_DEFAULT_OWNED)
-        listed = raw.get("owned")
-        if isinstance(listed, list):
-            for item in listed[:OWNED_MAX]:
-                # Membership in the catalog, not a shape check: an id we do
-                # not sell is not owned, whatever the file claims.
-                if isinstance(item, str) and _appearance.is_known(item):
-                    owned.add(item)
-        out["owned"] = sorted(owned)
-
-        out["equipped"] = _restrict_to_owned(raw.get("equipped"), owned)
-
-        credited = raw.get("credited")
-        if isinstance(credited, list):
-            out["credited"] = [str(k)[:CREDIT_KEY_MAX] for k in credited
-                               if isinstance(k, (str, int))][-CREDITED_MAX:]
+        sig = raw.get("sig")
+        if not isinstance(sig, str):
+            return _fresh()
+        out = _normalize(raw)
+        if not hmac.compare_digest(sig, _sign(out)):
+            return _fresh()
         return out
     except Exception as exc:
         print(f"Profile load failed, starting clean: {exc}")
@@ -139,7 +188,7 @@ def save(patch):
     try:
         merged = load()
         merged.update(patch)
-        _write(merged)
+        _write(_normalize(merged))
         return True
     except Exception as exc:
         print(f"Profile save failed: {exc}")
@@ -147,7 +196,8 @@ def save(patch):
 
 
 def _write(data):
-    json_store.atomic_write(PROFILE_FILE, data)
+    clean = _normalize(data)
+    json_store.atomic_write(PROFILE_FILE, dict(clean, sig=_sign(clean)))
 
 
 # ── Ownership and equipping ─────────────────────────────────────────────

@@ -1,15 +1,13 @@
 {
  "custom": {
-  "m1": 1,
+  "m1": 0,
   "m2": 1,
   "m3": 1,
   "m4": 1,
   "m5": 0
  },
  "custom_names": {
-  "m1": [
-   "m1.game_draw"
-  ],
+  "m1": [],
   "m2": [
    "m2.game_draw"
   ],
@@ -24,23 +22,23 @@
  "schema": "ae.d6/1",
  "static": {
   "m1": {
-   "draw_sites": 306,
+   "draw_sites": 313,
    "painter_sites": 0
   },
   "m2": {
-   "draw_sites": 1227,
+   "draw_sites": 1226,
    "painter_sites": 0
   },
   "m3": {
-   "draw_sites": 1912,
+   "draw_sites": 1923,
    "painter_sites": 0
   },
   "m4": {
-   "draw_sites": 399,
+   "draw_sites": 439,
    "painter_sites": 0
   },
   "m5": {
-   "draw_sites": 275,
+   "draw_sites": 267,
    "painter_sites": 352
   }
  }

@@ -368,7 +368,8 @@ def draw_typewriter_title(surface, lines, char_idx_total):
     the screen: wrapping only re-splits on spaces, so the typewriter
     reveal count stays aligned with the original text.
     """
-    title_font = pygame.font.SysFont("Impact", 56)
+    from ui import kit as _kit
+    title_font = _kit.font(60, "display")
     max_w = WIDTH - 160
     wrapped = []
     for para in lines:

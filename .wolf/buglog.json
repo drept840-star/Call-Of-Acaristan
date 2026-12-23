@@ -2,6 +2,61 @@
   "version": 1,
   "bugs": [
     {
+      "id": "bug-m8-duty-mansion-heli-retardovici-clip-20261222",
+      "error_message": "In M8 Duty in-game helipad assault (mansion3d.py), Sebastian Retardovici is stuck clipping through the closed helicopter wall, roof, and belly.",
+      "file": "src/missions/m8/duty/mansion3d.py",
+      "root_cause": "MansionScene._draw_heli() drew the closed VIP hull via CS.put_helicopter() and stood Retardovici's 2.276 m rig upright (POSES['stand']) at info['gunner_seat']=(-0.85, 0.55, 0.80) inside the solid port wall, pushing his head to y=2.84 m through the roof and his boots through the lower hull bevel. Cutscene liftoff_window had already switched to an open doorway + seated pose, but in-game mansion3d._draw_heli() was never updated.",
+      "fix": "Removed the clipped standing _w.actor('retardovici', ...) draw from MansionScene._draw_heli() in src/missions/m8/duty/mansion3d.py so the terrace VIP helicopter stays cleanly closed, and passed (pitch, roll) to its tail beacons during liftoff. Regression test added in tests/unit/test_m8_duty_mansion.py.",
+      "status": "fixed",
+      "last_seen": "2026-12-22",
+      "occurrences": 1,
+      "tags": ["m8", "duty", "mansion3d", "helicopter", "retardovici", "clipping"]
+    },
+    {
+      "id": "mp-host-left-fast-20261221",
+      "error_message": "host_left_ends_session failed with a silent host left the client sitting in a dead match.",
+      "file": "tools/smoke_test.py",
+      "root_cause": "Unknown. Part 8 passed this case. Parts 9 and 10 failed it. No game files changed for those edits.",
+      "fix": "Pending investigation in the multiplayer workflow. See outputs/devlog_01/work/part9_smoke.log and part10_smoke.log.",
+      "status": "open",
+      "last_seen": "2026-12-21",
+      "occurrences": 2,
+      "tags": ["multiplayer", "smoke"]
+    },
+    {
+      "id": "devlog-mp4-subtitle-default-20261221",
+      "error_message": "ffprobe showed disposition.default=1 for the sole mov_text track despite -disposition:s:0 0.",
+      "file": "outputs/devlog_01/work/eight_finish.py",
+      "root_cause": "The local MP4 muxer enabled the only subtitle track automatically.",
+      "fix": "After muxing, verify the tx3g track and clear only its tkhd enabled bit. Check with ffprobe and fully decode the resulting files.",
+      "status": "fixed",
+      "last_seen": "2026-12-21",
+      "occurrences": 1,
+      "tags": ["devlog", "ffmpeg", "captions"]
+    },
+    {
+      "id": "bug-mp-upnp-false-ready-and-relay-20261212",
+      "error_message": "Multiplayer joiner fails with 'could not connect to 86.120.159.12:27017 (timed out)' while host lobby falsely displays green 'Internet ready' / 'UDP LISTENING' on UDP ONLINE mode.",
+      "file": "src/ui/match_screen.py, src/net/portmap.py, src/net/tcp_tunnel.py, src/net/udp_punch.py, src/ui/multiplayer_style.py",
+      "root_cause": "Four coupled issues: (1) _begin_forwarding blindly trusted portmap.open_port().ok even when UPnP returned an empty or private WAN IP (Double NAT/ONT/CGNAT) and never verified external TCP reachability, skipping relay fallback and claiming green 'Internet ready'; (2) bore.pub:7835 timed out with no zero-account secondary relay; (3) StunPuncher.refresh() never cleared _replies so late-join STUN re-probes did nothing; (4) address field capped at 60 chars truncated @TOKEN on long relay/playit codes and _draw_connection_card showed green 'UDP LISTENING' even when LAN-only.",
+      "fix": "Added portmap.verify_tcp_reachable() (ifconfig.co IPv4-matched + portchecker.io fallback), rejected private router WAN IPs and verified-blocked UPnP rules so hosting falls through to start_tunnel(), added anonymous Pinggy raw-TCP SSH/443 fallback (bore -> pinggy -> ngrok) in tcp_tunnel.py, fixed StunPuncher.refresh() + newest-first public candidates + 10 s punch window, raised ADDR_MAX_CHARS to 128 with responsive lobby/pause code sizing, and made _forward_status()/_draw_connection_card() honest.",
+      "status": "fixed",
+      "last_seen": "2026-12-12",
+      "occurrences": 1,
+      "tags": ["mp", "upnp", "double-nat", "portmap", "tcp-tunnel", "pinggy", "udp-punch", "stun"]
+    },
+    {
+      "id": "bug-mp-remote-shot-cosmetic-trace-20261129",
+      "error_message": "Split-screen MP: MARU-309 fires into a crate/wall and the local player feels shot at: remote cosmetic shots used pitch-0 wall-only hitscan, tagged hit_player=True and spawned phantom blood mist 1.32 m in front of the local camera; every remote shot also played unpanned, full-volume concrete/flesh impacts via ArenaView._advance_bolts.",
+      "file": "src/ui/match_screen.py, src/ui/arena_view3d.py, src/missions/arena.py, src/net/protocol.py",
+      "root_cause": "Two coupled causes: (1) _update_client re-traced remote shots locally with walls only, ignoring cover/props/pitch/weapon range, so a downward or into-cover shot missed the real blocker and read as a player hit; (2) ArenaView3D.on_remote_shot called super().on_remote_shot, appending a 2D bolt whose _advance_bolts played unpanned impacts for every shot anywhere on the map.",
+      "fix": "Additive EV_SHOT=9 carries the authoritative 3D endpoint, pitch, weapon and hit truth (emitted only for 3D shots). MatchScreen stamps a 0.5 s dedup and uses the event instead of the local guess on clients; ArenaView3D plays one spatial, weapon-matched, occlusion/distance-attenuated gunshot via audio.play_3d and takes remote pose pitch from set_remote_pitch; 2D clients/tests unchanged. Verified: compileall, ae_normalize, check_boundaries, smoke --only arena,mp, smoke --fast, sync_arch_map --check.",
+      "status": "fixed",
+      "last_seen": "2026-11-29",
+      "occurrences": 1,
+      "tags": ["mp", "arena", "3d", "remote-shot", "audio", "cover", "protocol"]
+    },
+    {
       "id": "bug-m8-duty-rocket-difficulty-night-void-20261121",
       "error_message": "M8 Duty: rockets were trivial to swat from 245 m (2.8 m hit sphere, free -0.14 heat cooling per kill, HUD lock diamond at any range, huge glow sprites), and Curfew Boulevard read as a black void off-axis (flight altitude 38 m above 14-22.5 m blocks, cine-curve crushed dark albedos, fog 85/420, lamps clustered behind the heli, empty cross-streets and outer sides).",
       "file": "src/missions/m8/duty/flight3d.py",
@@ -7581,6 +7636,26 @@
       "status": "fixed",
       "last_seen": "2026-11-20",
       "occurrences": 1
+    },
+{
+      "id": "bug-m0-flashlight-penumbra-clamp-20261219",
+      "error_message": "M0 depot flashlight invisible (ON-OFF centre diff ~0): tight 17.5 deg spot cone produced no visible beam even though uploaded pos/range/intensity/dir/cone were all correct.",
+      "file": "src/missions/m0/depot3d.py",
+      "root_cause": "engine3d spot penumbra is hard-coded in cosine space: fall *= min(1, (ca - cone) / 0.12) (gl.py:685, mirrored in core.py:759/1035 software). Any cone tighter than acos(0.88) = 28.4 deg clamps even the beam centre: 17.5 deg gives (1 - cos17.5) / 0.12 = 0.38. Compounded by quadratic range falloff (range 17.5 m shorter than the 19.4 m opening corridor), intensity 1.12, grazing floor nd and dark albedos -> ~2 RGB levels. Spot-shadow selection was exonerated (identical metrics with _select_spot_shadows patched to [] and at forced quality 2).",
+      "fix": "Cone 29 deg (cos 0.875, centre factor 1.0) clears the 0.12 band; range 28 m; intensity 17.0 (22.0 in blackout twist) - first-pass 3.4 measured centre-rect ON-OFF diff only 1.57 vs gate 6.0, while 17.0 measures 8.03 GL / 12.29 software with on_p95 74/114, far under the 235 non-blowout gate. Light placed ahead of muzzle at min(0.98, wall_d - 0.22) with a wall-proximity direction guard, insert(0) + shadow flag; light_gain 1.34, bloom knee 0.92, volumetrics stays 0.0 (no milk fog).",
+      "tags": [
+        "m0",
+        "depot3d",
+        "flashlight",
+        "engine3d",
+        "gl",
+        "spot",
+        "penumbra",
+        "lighting"
+      ],
+      "status": "fixed",
+      "last_seen": "2026-12-19",
+      "occurrences": 1
     }
   ],
   "applied_observations": {
@@ -7961,5 +8036,5 @@
     "d25d2d38-5b98-4846-8e2b-a7448deb6564": true,
     "2b5860ee-b8fc-4b01-baaa-49986fb93661": true
   },
-  "next_id": 386
+  "next_id": 387
 }

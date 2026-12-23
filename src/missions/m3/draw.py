@@ -6397,16 +6397,19 @@ def _draw_dialogue_panel():
     dim.fill((0, 0, 0, dim_alpha))
     screen.blit(dim, (0, 0))
 
+    from core import subtitles_i18n as _i18n
     if btype == "action":
-        caption, cap_color = _ACTION_CAPTIONS.get(beat.get("action"), ("[...]", C_SYSTEM))
-        visible = caption[:_m3_flow._dialogue_char_idx]
+        orig_cap, cap_color = _ACTION_CAPTIONS.get(beat.get("action"), ("[...]", C_SYSTEM))
+        caption = _i18n.tr_line(orig_cap)
+        c_shown, _ = _i18n.tr_shown(orig_cap, caption, _m3_flow._dialogue_char_idx)
+        visible = caption[:c_shown]
         lines = _wrap(visible, font_terminal, WIDTH - 160)
         total_h = max(1, len(lines[:2])) * 30
         y = HEIGHT // 2 - total_h // 2
         _draw_interrogation_text_scrim(y - 28, total_h + 56, alpha=58)
         for i, ln in enumerate(lines[:2]):
             surf = font_terminal.render(ln, True, cap_color)
-            surf.set_alpha(min(230, max(80, _m3_flow._dialogue_char_idx * 7 - i * 35)))
+            surf.set_alpha(min(230, max(80, c_shown * 7 - i * 35)))
             x = WIDTH // 2 - surf.get_width() // 2
             _draw_text_shadowed(screen, font_terminal, ln, (x, y + i * 30), cap_color, alpha=surf.get_alpha())
         if not _line_fully_typed(beat) and cursor_visible:
@@ -6415,11 +6418,13 @@ def _draw_dialogue_panel():
         return
 
     if btype == "line":
-        full_text = beat.get("text", "")
-        visible = full_text[:_m3_flow._dialogue_char_idx]
+        orig_text = beat.get("text", "")
+        full_text = _i18n.tr_line(orig_text)
+        c_shown, _ = _i18n.tr_shown(orig_text, full_text, _m3_flow._dialogue_char_idx)
+        visible = full_text[:c_shown]
         inner_w = WIDTH - 180
         lines = _wrap(visible, font_dialogue, inner_w)
-        speaker_label = speaker.upper() if speaker else ""
+        speaker_label = _i18n.tr_speaker(speaker).upper() if speaker else ""
 
         block_h = 26 + max(1, len(lines[:3])) * 28
         y = HEIGHT - block_h - 52 + slide_offset
@@ -6433,7 +6438,7 @@ def _draw_dialogue_panel():
             pygame.draw.line(screen, (*accent, 125), (x, y + 20), (x + 94, y + 20), 1)
         ty = y + 30
         for i, ln in enumerate(lines[:3]):
-            la = min(238, max(0, _m3_flow._dialogue_char_idx * 8 - i * 40))
+            la = min(238, max(0, c_shown * 8 - i * 40))
             _draw_text_shadowed(screen, font_dialogue, ln, (x, ty + i * 28),
                                 (228, 230, 230), alpha=la)
         if not _line_fully_typed(beat) and lines and cursor_visible:
@@ -6445,8 +6450,10 @@ def _draw_dialogue_panel():
         return
 
     if btype == "choice":
-        prompt = beat.get("prompt", "Choose:")
-        visible_prompt = prompt[:_m3_flow._dialogue_char_idx]
+        orig_prompt = beat.get("prompt", "Choose:")
+        prompt = _i18n.tr_choice(orig_prompt)
+        c_shown, _ = _i18n.tr_shown(orig_prompt, prompt, _m3_flow._dialogue_char_idx)
+        visible_prompt = prompt[:c_shown]
         inner_w = WIDTH - 200
         prompt_lines = _wrap(visible_prompt, font_dialogue, inner_w)
 
@@ -6454,7 +6461,7 @@ def _draw_dialogue_panel():
         y = HEIGHT - 232
         _draw_interrogation_text_scrim(y - 22, 190, alpha=82)
         for i, ln in enumerate(prompt_lines[:2]):
-            la = min(220, max(0, _m3_flow._dialogue_char_idx * 8 - i * 40))
+            la = min(220, max(0, c_shown * 8 - i * 40))
             _draw_text_shadowed(screen, font_dialogue, ln, (x, y + i * 28),
                                 C_PROMPT, alpha=la)
 
@@ -6467,19 +6474,22 @@ def _draw_dialogue_panel():
 
         options = beat.get("options", [])
         opt_y = y + 66
+        _choice_rects = []
         for i, (label, _line) in enumerate(options):
             selected = (i == _m3_flow._dialogue_choice)
             prefix = ">" if selected else " "
             col = (245, 216, 132) if selected else (150, 154, 154)
             alpha = 235 if selected else 150
-            line = f"{prefix} {label}"
+            line = f"{prefix} {_i18n.tr_choice(label)}"
             _draw_text_shadowed(screen, font_dialogue, line, (x + 24, opt_y + i * 30),
                                 col, alpha=alpha)
+            _choice_rects.append(pygame.Rect(x + 16, opt_y + i * 30 - 2, 520, 28))
             if selected:
                 pulse = int(80 + 50 * (0.5 + 0.5 * math.sin(ticks * 0.006)))
                 pygame.draw.line(screen, (*C_PROMPT, pulse),
                                  (x + 24, opt_y + i * 30 + 25),
                                  (x + 235, opt_y + i * 30 + 25), 1)
+        _m3_flow._dialogue_choice_rects = _choice_rects
         _draw_continue_hint(0, accent, beat, "UP/DOWN choose  ENTER")
         return
 

@@ -141,6 +141,10 @@ FILM_TIMELINES = {
 }
 
 M8_SCENES = {
+    "m8d_approach_hall": ("m8dutyfilms", "approach_hall"),
+    "m8_epi_boxcar": ("m8films", "epi_boxcar"),
+    "m8_meet_echo": ("m8films", "meet_echo"),
+    "m8_friends_silence": ("m8films", "friends_silence"),
     "m8_meet_dawn": ("m8films", "meet_dawn"),
     "m8_meet_drive": ("m8films", "meet_drive"),
     "m8_meet_gantry": ("m8films", "meet_gantry"),
@@ -171,6 +175,7 @@ M8_SCENES = {
     "m8_heli_flyby": ("m8films", "heli_flyby"),
     "m8_heli_lockon": ("m8films", "heli_lockon"),
     "m8d_approach_aerial": ("m8dutyfilms", "approach_aerial"),
+    "m8d_approach_raid": ("m8dutyfilms", "approach_raid"),
     "m8d_approach_gate": ("m8dutyfilms", "approach_gate"),
     "m8d_liftoff_study": ("m8dutyfilms", "liftoff_study"),
     "m8d_liftoff_window": ("m8dutyfilms", "liftoff_window"),
@@ -212,6 +217,7 @@ HELI_SHOTS = (
         "speaker": "BODI",
         "text": "Static on the band... Wait. Do you hear that?",
         "min_ms": 3400,
+        "self_graded": True,
         "cues": [[150, "radio_static", 0.25]],
     },
     {
@@ -219,6 +225,7 @@ HELI_SHOTS = (
         "speaker": "RETARDOVICI",
         "text": "Put the bird on Route 12. Bring in the big guns - nothing crosses Kim Kim.",
         "min_ms": 4800,
+        "self_graded": True,
         "cues": [[120, "squelch_head", 0.22]],
     },
     {
@@ -226,6 +233,7 @@ HELI_SHOTS = (
         "speaker": "BIRIBEL",
         "text": "Bodi - heads down!",
         "min_ms": 3800,
+        "self_graded": True,
         "auto_advance": True,
         "cues": [[2100, "wind_gust", 0.40]],
     },

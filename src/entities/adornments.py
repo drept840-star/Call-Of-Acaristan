@@ -102,6 +102,9 @@ def draw_peaked_cap(pen, c, rk):
     # circle. Anything subtler disappears at 32px.
     _facing(pen, c, r, [(0.25, -1.0), (1.8, -0.55), (1.8, 0.55), (0.25, 1.0)],
             _shade(rk["helmet"], 8))
+    # Brass officer crest pip on front crown
+    pen.circle((218, 178, 62),
+               (int(c["head_x"] + c["d_x"] * 5), int(c["head_y"] + c["d_y"] * 5)), 1)
     _face(pen, c, rk)
 
 
@@ -123,6 +126,9 @@ def draw_beret(pen, c, rk):
         (c["head_x"] + p_x(c, r * 0.95) + c["d_x"] * 2.5,
          c["head_y"] + p_y(c, r * 0.95) + c["d_y"] * 2.5), 2,
     )
+    pen.circle((208, 184, 92),
+               (int(c["head_x"] + c["d_x"] * 4 - p_x(c, 3)),
+                int(c["head_y"] + c["d_y"] * 4 - p_y(c, 3))), 1)
     _face(pen, c, rk)
 
 
@@ -171,6 +177,7 @@ def draw_goggles(pen, c, rk):
         pen.circle( lens, (int(ex), int(ey)), 3 + c["blinking"])
         pen.circle( _shade(lens, 55), (int(ex), int(ey)),
                            3 + c["blinking"], 1)
+        pen.circle((206, 240, 255), (int(ex - 1), int(ey - 1)), 1)
 
 
 def draw_heavy_helmet(pen, c, rk):
@@ -187,6 +194,10 @@ def draw_heavy_helmet(pen, c, rk):
             rk["kevlar"])
     _facing(pen, c, r, [(0.85, -0.5), (1.4, -0.5), (1.4, 0.5), (0.85, 0.5)],
             _shade(rk["kevlar"], 24), 1)
+    for lat in (-0.28, 0.28):
+        gx = c["head_x"] + c["d_x"] * (r * 1.38) + p_x(c, r * lat)
+        gy = c["head_y"] + c["d_y"] * (r * 1.38) + p_y(c, r * lat)
+        pen.circle((72, 238, 134), (int(gx), int(gy)), 1)
     _face(pen, c, rk)
 
 

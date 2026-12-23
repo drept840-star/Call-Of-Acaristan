@@ -17,6 +17,7 @@ Bodi and Alex, through five areas, each a checkpoint:
 Weapons: OS-12 (1), Fallow 12 (2), Q/wheel swaps.
 """
 import math
+from .. import arcade, director
 import random
 import traceback
 
@@ -34,6 +35,7 @@ from engine3d.core import m_apply, m_mul, rot_x, rot_y, rot_z, v_add
 from engine.anim import gait_cycle_m, locomotion_pose, mask_pose
 from engine.render3d import VehicleDestructionManager
 from engine3d.hold import POLES, hold_cached as _hold_cached, solve_arm_safe as _solve_arm_safe
+from game import fpv3d as _fpv
 from game.vehicle_fx import default_vehicle_fx
 from missions.m7 import raid3d as R
 from missions.m7 import raid_world as RW
@@ -267,6 +269,20 @@ def _smoke_puff_fn(radius_m, alpha, warmth, variant):
             return
         img = W7._smoke_img(rad, a, warmth, variant)
         s.blit(img, (int(sx - rad), int(sy - rad)))
+
+    def _gl_surf(sx, sy, scale, z):
+        if scale < 0.35:
+            return ()
+        rad = max(2, min(64, int(radius_m * scale)))
+        rad = max(2, (rad // 2) * 2)
+        a = max(4, min(220, (int(alpha) // 16) * 16))
+        if a < 16:
+            return ()
+        img = W7._smoke_img(rad, a, warmth, variant)
+        iw, ih = img.get_size()
+        return ((("m8_smoke", rad, a, warmth, variant), img, int(sx - iw * 0.5), int(sy - ih * 0.5), iw, ih, False),)
+
+    draw._gl_surf = _gl_surf
     draw.bounds_m = (radius_m * 1.25, radius_m * 1.25)
     draw.bounds_cap_px = (130, 130)
     return draw
@@ -303,6 +319,13 @@ class MansionScene:
     _anim_ctl = R.RaidScene._anim_ctl
     _wall_probe_dist = R.RaidScene._wall_probe_dist
     _update_wall_k = R.RaidScene._update_wall_k
+    _fpv_ctl = R.RaidScene._fpv_ctl
+    _fp_arms = R.RaidScene._fp_arms
+
+    def _fp_active(self):
+        return (_fpv.is_story_fp()
+                and not self.dying
+                and not REV.is_locking(self))
 
     def __init__(self):
         self._active = False
@@ -324,6 +347,8 @@ class MansionScene:
         self._active = True
         self.paused = False
         STATE.m8_mansion_active = True
+        self.burned_at_checkpoint = ()
+        self.fallen_at_checkpoint = ()
         try:
             from .. import m8_audio as _m8_audio
             self.audio = _m8_audio.instance(audio)
@@ -338,6 +363,10 @@ class MansionScene:
             traceback.print_exc()
 
     def _warm(self):
+        MS.portrait()
+        director.fragments(self.detail)
+        from cutscenes import m8stage  # lazy: paper prop shared with liftoff
+        m8stage.paper()
         self._pistol_mesh = MS.pistol_mesh()
         self._money_mesh = MS.money_bundle(2)
         self._money_mesh_1 = MS.money_bundle(1)
@@ -375,7 +404,7 @@ class MansionScene:
         MP.study_door_leaf(1)
         MS._crate_parts()
         _w.hum("retardovici")
-        MS.renderer()
+        director.prepare(MS.renderer()[0], MS.portrait)
         self.world.nav()
         REV.warm()
 
@@ -413,8 +442,12 @@ class MansionScene:
         self.cams_alive = cp < 2
         self.cars = [dict(x=x, z=z, yaw=yaw, paint=paint, hp=CAR_HP, burned=False, boom_t=-9.0)
                      for x, z, yaw, paint in MS.CARS]
+        if cp:
+            for i in getattr(self, "burned_at_checkpoint", ()):
+                self.cars[i].update(burned=True, hp=0.0)
         self.world.cars = [W.car_box(c["x"], c["z"], c["yaw"]) for c in self.cars]
         self.chand = [dict(x=x, y=y, z=z, state="up", vy=0.0, t0=-9.0) for x, y, z in MS.CHANDELIERS]
+        director.reset_house(self, cp)
         self.weapon = "rifle"
         self.wpns = {k: [sp["mag"], sp["reserve0"]] for k, sp in WPN_SPECS.items()}
         self._sync_weapon_attrs()
@@ -474,6 +507,8 @@ class MansionScene:
         self._notes_settled_mesh = None
         if getattr(self, "_fx_pool", None) is not None:
             self._fx_pool.clear()
+        from engine3d.particles import DecalPool as _DecalPool
+        self._decals = _DecalPool(capacity=384)
         self.crates_taken = set()
         self.crate_anims = {}
         self.crate_pops = set()
@@ -493,6 +528,7 @@ class MansionScene:
         self._e_prev = False
         self.marker_screen = None
         self._muzzle = None
+        self._fpv_ctl().reset()
         self.turn = None
         self.doors_at = None
         self.heli_t0 = None
@@ -502,7 +538,8 @@ class MansionScene:
         self.brain = B.Brain(self, cp)
         p = STATE.player
         if p is not None:
-            p.hp = getattr(p, "max_hp", 115) or 115
+            from mobile import scale_campaign_hp as _scale_hp
+            p.hp = getattr(p, "max_hp", _scale_hp(115)) or _scale_hp(115)
         if cp == 0:
             self.phase = "drive"
             self.brain.start_wave(1)
@@ -829,6 +866,7 @@ class MansionScene:
         if self.t < self.slowmo_until:
             dt *= 0.35
         self.t += dt
+        director.house_tick(self)
         if self.heli_t0 is not None:
             spin = 1.0 if self.lift_t0 is not None else clamp((self.t - self.heli_t0) / HELI_SPIN, 0.15, 1.0)
             self.rotor = (self.rotor + dt * (90.0 + 1500.0 * spin)) % 360.0
@@ -842,6 +880,18 @@ class MansionScene:
             if self.death_t >= 2.4:
                 self._setup(self.cp)
             return
+        try:
+            from mobile import aim_assist as _mob_aa, is_mobile as _is_mob_mn
+            if _is_mob_mn():
+                _ey, _tg, _fv, _ = self.camera()
+                _mob_aa.apply_3d_aim_assist(
+                    self, dt,
+                    enemies=self.brain.enemies,
+                    camera=(_ey, _tg, _fv),
+                    yaw_sign=1.0, pitch_sign=1.0, pitch_clamp=R.PITCH_LIM,
+                )
+        except Exception:
+            pass
         k = keys if keys is not None else pygame.key.get_pressed()
         self._step_study_kick(dt)
         kick_lock = self._kick_locking()
@@ -887,10 +937,36 @@ class MansionScene:
         self.py = self.world.surface_y(self.px, self.pz, self.py)
         self.world.cur_y = self.py
         self._update_wall_k(dt)
+        rg_v = R._right(self.yaw)
+        strafe_v = self.vel[0] * rg_v[0] + self.vel[1] * rg_v[2]
+        swapping = self.swapping > 0.0
+        swap_u = clamp((self._swap_dur - self.swapping) / max(0.01, self._swap_dur), 0.0, 1.0) if swapping else 1.0
+        draw_wpn = self._swap_from if (swapping and swap_u < 0.5) else self.weapon
+        rel_tot = self.reload_total()
+        self._fpv_ctl().update(
+            dt,
+            weapon="shotgun" if draw_wpn == "shotgun" else "os12",
+            walk_speed=math.hypot(*self.vel),
+            strafe_speed=strafe_v,
+            walk_phase=self.stride * 2.4,
+            sprint=self.sprint,
+            ads=self.ads,
+            reloading=self.reloading > 0.0,
+            reload_prog=(1.0 - self.reloading / rel_tot) if self.reloading > 0.0 else 0.0,
+            reload_elapsed=(self._reload_dur - self.reloading) if (self.reloading > 0.0 and self.weapon == "shotgun") else None,
+            reload_n=self._reload_n if (self.reloading > 0.0 and self.weapon == "shotgun") else None,
+            reload_dry=self._reload_dry,
+            swapping=swapping,
+            swap_u=swap_u,
+            wall_k=self.wall_k,
+            py=self.py,
+        )
         step = int(self.stride / STEP_M)
         if step != self._step_i:
             self._step_i = step
-            self._snd("step", step, False)
+            from core.surfaces import m8_mansion_material
+            mat = m8_mansion_material(self.px, self.py, self.pz)
+            self._snd("step", step, False, mat, 0.28 if self.sprint else 0.20)
         if self.reloading:
             self.reloading = max(0.0, self.reloading - dt)
             elapsed = self._reload_dur - self.reloading
@@ -946,6 +1022,8 @@ class MansionScene:
             self.flashes = [x for x in self.flashes if now - x[0] < 0.2]
         if self.booms:
             self.booms = [x for x in self.booms if now - x[0] < 1.8]
+        if hasattr(self, "_decals"):
+            self._decals.update(dt)
         if self.debris:
             kept = []
             for d in self.debris:
@@ -1238,6 +1316,9 @@ class MansionScene:
         elif self.phase == "andrei" and b.andrei["state"] == "done":
             self._start_gallery()
         elif self.phase == "gallery" and not b.pending(4):
+            self.phase = "blackout"
+            self.area_card = (self.t, "GALLERY OF STATE", "Emergency power  -  either balcony")
+        elif self.phase == "blackout" and self.power_restored:
             self._checkpoint(3)
             self.phase = "study_door"
             self.say("VASILE", "Landing's clear. His study's straight ahead.", 2.8)
@@ -1271,6 +1352,8 @@ class MansionScene:
                 self.finish("win")
 
     def _checkpoint(self, cp):
+        self.burned_at_checkpoint = tuple(i for i, car in enumerate(self.cars) if car["burned"])
+        self.fallen_at_checkpoint = tuple(i for i, ch in enumerate(self.chand) if ch["state"] != "up")
         self.cp = cp
         STATE.m8_mansion_cp = cp
         self.cp_toast = self.t
@@ -1292,6 +1375,9 @@ class MansionScene:
     def _hold_action(self):
         if self.brain.near_revive() is not None:
             return "revive"
+        if (self.phase == "blackout" and self.py >= FF - 0.5
+                and math.hypot(abs(self.px)-arcade.PANEL_X, self.pz-arcade.PANEL_Z) < 2):
+            return "power"
         if self.phase == "study_door" and self.study_kick_t is None and self.py >= FF - 0.5:
             sx, _, sz = MS.STUDY_DOOR_AT
             if math.hypot(self.px - sx, self.pz - sz) < 2.4:
@@ -1310,6 +1396,12 @@ class MansionScene:
         self._e_prev = held
         action = self._hold_action()
         REV.step(self, dt, self.brain.near_revive() if action == "revive" else None, held, 1.6, self.brain.help_done)
+        if action == "power":
+            if just:
+                self.power_restored = True
+                self._snd("breaker_pop")
+                self.toast = (self.t, "STUDY ACCESS RESTORED")
+            return
         if isinstance(action, tuple) and action[0] == "crate":
             self.hold = 0.0
             if just:
@@ -1317,6 +1409,8 @@ class MansionScene:
                 self.crate_anims[action[1]] = self.t
                 cx, cy, cz, cyaw = MS.CRATE_SPOTS[action[1]]
                 self.crate_act = (self.t, action[1], cx, cy, cz, cyaw)
+                if self._fp_active():
+                    self._fpv_ctl().on_crate_grab(0.85)
                 p = STATE.player
                 if p is not None:
                     p.hp = min(self.hp_max(), p.hp + 40.0)
@@ -1338,6 +1432,8 @@ class MansionScene:
                 self.firing = False
                 self.aiming = False
                 self._snd("step", 0, False)
+                if self._fp_active():
+                    self._fpv_ctl().on_door_kick(KICK_DUR)
             return
         if action == "revive":
             if not held:
@@ -1348,6 +1444,20 @@ class MansionScene:
             return
 
     def camera(self):
+        if self._fp_active():
+            bob_r, bob_u, nod_p, _roll, fov_d = self._fpv_ctl().camera_offsets()
+            rg = R._right(self.yaw)
+            kick_fov = 0.0
+            if self.study_kick_t is not None:
+                kage = clamp(self.t - self.study_kick_t, 0.0, KICK_DUR)
+                kick_fov = 4.2 * max(0.0, 1.0 - abs(kage - KICK_HIT_S) / 0.24)
+            eye = (self.px + rg[0] * bob_r, self.py + R.EYE_H + bob_u, self.pz + rg[2] * bob_r)
+            fv = R._fwd(self.yaw, clamp(self.pitch + 1.6 * self.cam_kick + nod_p, *R.PITCH_LIM))
+            tgt = (eye[0] + fv[0] * 10.0, eye[1] + fv[1] * 10.0, eye[2] + fv[2] * 10.0)
+            fov_ads = 50.0 if self.weapon == "shotgun" else 48.0
+            fov = (R.FOV_FP + (fov_ads - R.FOV_FP) * self.ads
+                   + fov_d * (1.0 - self.ads) - 1.4 * self.cam_kick - kick_fov)
+            return eye, tgt, fov, 0.0
         back, right, up = (R.BOOM[i] + (R.BOOM_ADS[i] - R.BOOM[i]) * self.ads for i in range(3))
         kick_fov = 0.0
         if self.study_kick_t is not None:
@@ -1404,6 +1514,7 @@ class MansionScene:
             self.recoil = min(3.0, self.recoil + 1.4)
             self.cam_kick = min(2.6, self.cam_kick + 2.0)
             self.pitch = clamp(self.pitch + 0.55, *R.PITCH_LIM)
+            self._fpv_ctl().on_shot("shotgun", pump_delay=R.PUMP_DELAY)
             self._snd("shot", True)
             cone = 0.65 if self.ads > 0.5 else 1.0
             rays = [R._fwd(self.yaw + dy * cone, look_pitch + dp * cone) for dy, dp in R.PELLET_FAN]
@@ -1416,6 +1527,7 @@ class MansionScene:
             self.recoil = min(2.4, self.recoil + 0.45)
             self.cam_kick = min(1.5, self.cam_kick + 0.45)
             self.pitch = clamp(self.pitch + (0.14 if self.ads > 0.5 else 0.28), *R.PITCH_LIM)
+            self._fpv_ctl().on_shot("os12")
             self._snd("rifle_shot")
             rays = [R._fwd(self.yaw + math.cos(ang) * rad, look_pitch + math.sin(ang) * rad)]
             body_dmg, head_dmg = 26.0, 56.0
@@ -1491,9 +1603,15 @@ class MansionScene:
                 impact_pts.append((end, "dust"))
 
         for end in lanes:
-            self.tracers.append((self.t, src, end, (255, 226, 160)))
+            t_src = o if (self._fp_active() and math.dist(o, end) < 1.1) else src
+            self.tracers.append((self.t, t_src, end, (255, 226, 160)))
         for end, kind in impact_pts:
             self.impacts.append((self.t, end, kind))
+            if kind == "dust" and hasattr(self, "_decals"):
+                n_xz = (o[0] - end[0], o[2] - end[2]) if end[1] > 0.24 else None
+                self._decals.add_pock(
+                    end, normal_xz=n_xz, material="stone", radius=0.085, life=60.0,
+                )
         if hit_andrei:
             self.brain.trigger_andrei_death(
                 cause="player",
@@ -1547,6 +1665,13 @@ class MansionScene:
             return -6.0, MS.BACK_Z
         if self.phase == "gallery" and self.py < 3.0:
             return 0.0, MS.STAIR_Z0
+        if self.phase == "blackout":
+            if self.py < FF - 0.5:
+                return 0.0, MS.STAIR_Z0 if self.py <= GF+0.2 else MS.STAIR_Z1
+            side = -1 if self.px < 0 else 1
+            if abs(self.px) < 8.5:
+                return side*10.0, 27.1
+            return side*arcade.PANEL_X, arcade.PANEL_Z
         if self.phase == "study_door":
             return MS.STUDY_DOOR_AT[0], MS.STUDY_DOOR_AT[2]
         if self.phase == "to_terrace":
@@ -1559,6 +1684,8 @@ class MansionScene:
         left = self._stragglers()
         if left:
             return left[0]["y"] + 1.5
+        if self.phase == "blackout":
+            return GF + 1.5 if self.py < GF+0.2 else FF + 1.5
         if self.phase in ("study_door", "to_terrace", "helipad", "liftoff"):
             return FF + 1.5
         if self.phase == "gallery" and self.py < 3.0:
@@ -1575,6 +1702,7 @@ class MansionScene:
             "hall": ("Take the grand hall", None),
             "andrei": ("Shut down Andrei M. in the security room", dist),
             "gallery": ("Climb the stairs and clear the galleries", dist if self.py < 3.0 else None),
+            "blackout": ("Restore power on either balcony", dist),
             "study_door": ("Kick in Retardovici's study", dist),
             "study": ("Kill his personal guard", None),
             "to_terrace": ("Get to the helipad terrace", dist),
@@ -1590,6 +1718,8 @@ class MansionScene:
         act = self._hold_action()
         if act == "revive":
             return "Help ally up", "E", (self.hold / 1.6) if self.hold > 0.0 else None
+        if act == "power":
+            return "Restore study access", "E", None
         if act == "study_door":
             return "Kick the study door", "E", None
         if isinstance(act, tuple) and act[0] == "crate":
@@ -1661,11 +1791,25 @@ class MansionScene:
             return
         tm = self.t * 1000.0
         eye, tgt, fov, _ = self.camera()
-        up = tuple(ch["state"] == "up" for ch in self.chand)
+        up = tuple(ch["state"] == "up" and self.power_at is None for ch in self.chand)
         rack_state, mon_surge, sec_light = self._andrei_scene_fx(tm)
-        r = MS.frame(eye, tgt, fov, lights=self._fire_lights(), t=int(tm),
-                     chandeliers_up=up, sec_light=sec_light)
+        fp_on = self._fp_active()
+        cam_roll = self._fpv_ctl().camera_offsets()[3] if fp_on else 0.0
+        fire_lights = director.estate_lights(self) + self._fire_lights()
+        r = MS.frame(eye, tgt, fov, lights=fire_lights, t=int(tm),
+                     chandeliers_up=up, sec_light=sec_light, roll=cam_roll,
+                     size=director.BUFFERS[self.detail])
         del _w.LAST[:]
+        vm_frame = None
+        if fp_on:
+            swapping = self.swapping > 0.0
+            swap_u = clamp((self._swap_dur - self.swapping) / max(0.01, self._swap_dur), 0.0, 1.0) if swapping else 1.0
+            draw_wpn = self._swap_from if (swapping and swap_u < 0.5) else self.weapon
+            rig = "shotgun" if draw_wpn == "shotgun" else "os12"
+            fvec, rvec, uvec = _fpv.camera_basis(eye, tgt)
+            vm_frame = self._fpv_ctl().compute_frame(
+                eye, fvec, rvec, uvec, self._fp_arms(), rig, ads=self.ads,
+            )
         chs = [(ch["x"], ch["y"], ch["z"]) if ch["state"] != "down" else None for ch in self.chand]
         crates = []
         for idx in range(len(MS.CRATE_SPOTS)):
@@ -1688,11 +1832,12 @@ class MansionScene:
                 car_rows.append((c["x"], c["z"], c["yaw"], c["paint"], c["burned"]))
         MS.draw_dynamic_props(r, tm, cams_alive=self.cams_alive, front_open=self.world.front_open,
                               study_open=self.world.study_open, terrace_open=self.world.terrace_open,
-                              chandeliers=chs,
+                              chandeliers=chs, powered=self.power_at is None,
                               cars=car_rows,
                               crates=crates, rack_state=rack_state, monitor_surge=mon_surge,
                               study_open_u=(clamp((self.t - self.study_kick_t - KICK_HIT_S) / 0.44, 0.0, 1.0)
                                             if self.study_kick_t is not None else None))
+        director.estate(r, self)
         self._draw_wrecks(r, tm)
         if self.cash_bricks:
             if self._money_mesh is None:
@@ -1721,7 +1866,11 @@ class MansionScene:
                 _w.add(r, notes_m)
         self._draw_heli(r, tm)
         self._draw_allies(r, tm)
-        self._draw_player(r, tm)
+        if fp_on and vm_frame is not None:
+            self._muzzle = vm_frame["muzzle_world"]
+            self._flash_basis = None
+        else:
+            self._draw_player(r, tm)
         self._draw_andrei(r, tm)
         self._draw_enemies(r, tm)
         self._draw_fx(r, tm)
@@ -1732,7 +1881,16 @@ class MansionScene:
             R.handheld_flash(r, tm, tip, fvec, rx, ry, f_age, self.flash_seed, self.weapon)
         tx, tz = self.objective_point()
         self.marker_screen = self._project(r, (tx, self._objective_y(), tz)) if tx is not None else None
-        MS.present(r, surface)
+        overlay_fn = None
+        if vm_frame is not None:
+            all_lights = fire_lights + MS.house_lights(up, sec_light=sec_light, near=tgt)
+            amb_tint = getattr(r.light, "tint", (0.88, 0.90, 1.0))
+            overlay_fn = lambda rr: _fpv.draw_overlay(
+                rr, vm_frame, tm, scene_lights=all_lights,
+                ambient_tint=amb_tint,
+            )
+        MS.present(r, surface, overlay_fn=overlay_fn)
+        director.grade_house(surface, self)
         draw_vignette(surface)
         HUD.draw(surface, self)
 
@@ -1742,9 +1900,18 @@ class MansionScene:
         in_sec = (self.px < -3.5 and self.pz > 25.5 and self.py < 3.0)
         r.marble_refl = 0.34 if (in_house and not in_sec and self.py < MS.FF - 0.5) else 0.0
         r.wetness = 0.28 if self.cp in (0, 4) else 0.0
+        r.lens_rain = 0.42 if not in_house else 0.0
+        r.dof_strength = 0.32 * float(getattr(self, "ads", 0.0))
+        r.heat_sources = [
+            (c["x"], 0.75, c["z"], 1.8, 0.82)
+            for c in getattr(self, "cars", ())
+            if c.get("blown") or c.get("burning")
+        ][:4]
         r.height_fog = (0.0, 0.0, 1.0, (12, 16, 24)) if self.cp in (1, 2, 3) else (0.018, 0.0, 1.4, (12, 16, 24))
         cam = getattr(r, "cam", None)
         use_gpu = getattr(r, "backend", "") == "gl"
+        if hasattr(self, "_decals"):
+            self._decals.submit(r)
         if self.scorches:
             if use_gpu:
                 import numpy as np
@@ -1907,14 +2074,11 @@ class MansionScene:
         pos = self.heli_pos()
         u = 0.0 if self.lift_t0 is None else clamp((self.t - self.lift_t0) / LIFT_S, 0.0, 1.0)
         yaw = MS.HELI_YAW + 25.0 * u
-        CS.put_helicopter(r, pos, yaw, -8.0 * u, 5.0 * u, self.rotor, (self.rotor * 2.0) % 360.0)
-        _b, _m, _t, info = CS.helicopter_parts()
-        seat = CS._xf(info["gunner_seat"], pos, yaw, -8.0 * u, 5.0 * u)
-        pose = dict(POSES["stand"], rsh_p=40, rel=30, lsh_p=70, lsh_r=30, spine=-6)
-        _w.actor(r, "retardovici", pose, seat, yaw - 90.0, int(tm), seed=12, amp=0.0,
-                 expression="angry")
+        pitch = -8.0 * u
+        roll = 5.0 * u
+        CS.put_helicopter(r, pos, yaw, pitch, roll, self.rotor, (self.rotor * 2.0) % 360.0)
         for k in range(2):
-            r.add_sprite(CS._xf((0.0, 0.2, -2.0 - k), pos, yaw, 0.0, 0.0),
+            r.add_sprite(CS._xf((0.0, 0.2, -2.0 - k), pos, yaw, pitch, roll),
                          _fx.beacon((255, 70, 50), 0.28, int(tm), period_ms=900.0, phase=k * 450.0),
                          layer=_fx.FX_LAYER)
 

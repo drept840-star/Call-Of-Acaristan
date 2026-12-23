@@ -1247,6 +1247,14 @@ class GoatRescue:
             down(keys, pygame.K_LSHIFT)
             or down(keys, pygame.K_RSHIFT)
         )
+        try:
+            from mobile import is_mobile as _is_mob_gr, overlay as _mob_ov_gr
+            if _is_mob_gr():
+                _mx, _my, _mmag = _mob_ov_gr().move_stick_vector()
+                if _mmag > 0.05:
+                    careful = _mmag < 0.72
+        except Exception:
+            pass
         speed = CAREFUL_SPEED if careful else WALK_SPEED
 
         S = self.farm._S
@@ -2238,13 +2246,20 @@ class GoatRescue:
         self.farm._S["now"] = self.time
 
         down = self.farm._down
+        STATE.m7_farm_dialogue_active = bool(self.lines)
+        tap_adv = False
+        if getattr(STATE, "_m7_tap_advance", False):
+            STATE._m7_tap_advance = False
+            tap_adv = True
         advance = (
             down(keys, pygame.K_SPACE)
             or down(keys, pygame.K_RETURN)
+            or (bool(self.lines) and down(keys, pygame.K_e))
         )
 
-        if advance and not self.prev_adv:
+        if (advance and not self.prev_adv) or tap_adv:
             self.advance_dialogue()
+            STATE.m7_farm_dialogue_active = bool(self.lines)
 
         self.prev_adv = advance
 

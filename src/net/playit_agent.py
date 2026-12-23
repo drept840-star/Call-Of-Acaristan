@@ -62,6 +62,8 @@ def find_playitd():
 
 def download_playitd(dest, timeout=60.0):
     """Fetch the pinned playitd into *dest*. Returns "" or a short reason."""
+    if tcp_tunnel.is_android_runtime():
+        return "playitd.exe download is desktop-only"
     try:
         with urllib.request.urlopen(PLAYITD_URL, timeout=timeout) as response:
             data = response.read()
@@ -101,6 +103,9 @@ def api(path, body, secret=""):
 
 def claim(status, cancelled):
     """Approve a new agent in the browser; save and return its secret, or ""."""
+    if tcp_tunnel.is_android_runtime():
+        status("playit.gg daemon is desktop-only; paste an external TCP+UDP address or use LAN/UPnP")
+        return ""
     code = secrets.token_hex(5)
     url = "https://playit.gg/claim/" + code
     try:
@@ -135,6 +140,8 @@ def start_agent(secret):
     """Run playitd for *secret* unless this game already runs it. Returns ""
     or a short reason. The process stops with the game (tcp_tunnel atexit)."""
     global _agent
+    if tcp_tunnel.is_android_runtime():
+        return "playitd.exe is desktop-only; use LAN or direct IP on Android"
     if _agent is not None and _agent.poll() is None:
         return ""
     exe = find_playitd()
@@ -181,6 +188,9 @@ def _create_tunnel(secret, agent_id, local_port, tunnel_type, port_type):
 
 def setup(local_port, status, cancelled):
     """Claim (first time), start the agent and return "TCP+UDP" or ""."""
+    if tcp_tunnel.is_android_runtime():
+        status("playit.gg daemon is desktop-only; paste an external TCP+UDP address or use LAN/UPnP")
+        return ""
     secret = load_secret()
     if not secret:
         secret = claim(status, cancelled)

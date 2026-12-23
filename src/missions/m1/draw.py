@@ -835,6 +835,26 @@ _M1_STREET_KEYS = ("sl_d", "sl_e")
 _M1_STREET_DARK = (150, 156, 172)      # flat multiply over street rows 0-9
 _M1_BAY_COL = (200, 220, 255)
 _M1_POOLS = {}
+_EXFIL_RINGS = {}
+_SPLASH_RINGS = {}
+
+
+def _opt_opaque(s):
+    if pygame.display.get_surface() is not None:
+        try:
+            return s.convert()
+        except Exception:
+            pass
+    return s
+
+
+def _opt_alpha(s):
+    if pygame.display.get_surface() is not None:
+        try:
+            return s.convert_alpha()
+        except Exception:
+            pass
+    return s
 
 
 def _m1_lamp_level(key, t):
@@ -875,7 +895,7 @@ def _m1_lamp_pool(key, wx, wy, radius, col, level, lo, hi):
     ck = (key, radius, level, _m1_light_sig())
     s = _M1_POOLS.get(ck)
     if s is None:
-        s = pygame.Surface((radius * 2, radius * 2))
+        s = _opt_opaque(pygame.Surface((radius * 2, radius * 2)))
         s.fill((0, 0, 0))
         pygame.draw.circle(s, tuple(int(v * lo * level) for v in col), (radius, radius), radius)
         pygame.draw.circle(s, tuple(int(v * hi * level) for v in col), (radius, radius), radius * 11 // 20)
@@ -891,7 +911,7 @@ def _m1_flood_cone(col):
     ck = ("fl_cone", col)
     s = _M1_POOLS.get(ck)
     if s is None:
-        s = pygame.Surface((3 * TILE_SIZE + 64, 150))
+        s = _opt_opaque(pygame.Surface((3 * TILE_SIZE + 64, 150)))
         s.fill((0, 0, 0))
         _m1_flood_pool(s, s.get_width() // 2, s.get_height(), col)
         _M1_POOLS[ck] = s
@@ -1020,7 +1040,7 @@ def _m1_hard_halo(target, sx, sy, radius, col):
     ck = (radius, col)
     s = _M1_HALOS.get(ck)
     if s is None:
-        s = pygame.Surface((radius * 2, radius * 2))
+        s = _opt_opaque(pygame.Surface((radius * 2, radius * 2)))
         s.fill((0, 0, 0))
         pygame.draw.circle(s, tuple(int(v * 0.16) for v in col), (radius, radius), radius)
         pygame.draw.circle(s, tuple(int(v * 0.30) for v in col), (radius, radius), radius // 2)
@@ -2068,9 +2088,12 @@ def _submit_post_actors(q, cam_x, cam_y):
                      _L.FX_WORLD, sort_key=(4, 0))
         # ──── Exfil pulsing ring and label (above truck) ────
         pulse = int(80 + math.sin(_now_s() * 3) * 40)
-        circle_surf = pygame.Surface((100, 100), pygame.SRCALPHA)
-        pygame.draw.circle(circle_surf, (50, 200, 100, pulse), (50, 50), 40, 3)
-        pygame.draw.circle(circle_surf, (50, 200, 100, pulse // 2), (50, 50), 30, 2)
+        circle_surf = _EXFIL_RINGS.get(pulse)
+        if circle_surf is None:
+            cs = pygame.Surface((100, 100), pygame.SRCALPHA)
+            pygame.draw.circle(cs, (50, 200, 100, pulse), (50, 50), 40, 3)
+            pygame.draw.circle(cs, (50, 200, 100, pulse // 2), (50, 50), 30, 2)
+            circle_surf = _EXFIL_RINGS[pulse] = _opt_alpha(cs)
         q.submit(_SurfaceDraw(circle_surf, (int(ex - 50), int(ey - 50)), space=_SCREEN),
                  _L.FX_WORLD, sort_key=(4, 0))
         ext = font_prompt.render(_T("m1.exfil"), True, (50, 200, 100))
@@ -2166,10 +2189,13 @@ def _draw_m1_hud(surface, cam_x, cam_y):
                 obj_text = "Recover the notebook"
         elif STATE.mission_phase == "escape":
             obj_text = "Reach exfil zone"
-        _hud_objective.draw(surface, obj_text, TACTICAL_THEME, x=m, y=m + 26 + 8)
-        ammo_x, ammo_y = m + 6, (hp_y - 18) - PANEL_GAP - 92
+        from core import subtitles_i18n as _i18n
+        _hud_objective.draw(surface, _i18n.tr_objective(obj_text), TACTICAL_THEME,
+                            x=m, y=m + 26 + 8, label=_i18n.tr_objective_label())
         bg_w, bg_h = 246, 92
-        surface.blit(tactical_panel_bg(bg_w, bg_h), (m, ammo_y))
+        wpn_x = WIDTH - m - bg_w
+        ammo_x, ammo_y = wpn_x + 6, HEIGHT - m - bg_h
+        surface.blit(tactical_panel_bg(bg_w, bg_h), (wpn_x, ammo_y))
         for i in range(4):
             mx = ammo_x + 8 + i * 36
             my = ammo_y + 8
@@ -2268,13 +2294,20 @@ def _draw_m1_hud(surface, cam_x, cam_y):
                 (ammo_x + 154, ammo_y + 44),
             )
         # ── Bottle HUD ──
-        # Bottle HUD - shared engine.ui.std strip (M1's 140-alpha panel).
+        # Bottle HUD - shared engine.ui.std strip (bottom-right, above weapon).
         _hud_bottle_hud.draw(surface, TACTICAL_THEME, STATE.player_bottles,
-                             panel_bg=_m1_panel_140, icon=_draw_molotov_icon,
-                             x=m, y=ammo_y - PANEL_GAP - 36, width=246, cap=4)
+                             panel_bg=tactical_panel_bg, icon=_draw_molotov_icon,
+                             x=wpn_x, y=ammo_y - PANEL_GAP - 36, width=246, cap=4)
         if getattr(STATE, "_m1_bricks", 0) > 0:
+            _brk_tag = "[Q]"
+            try:
+                from mobile import is_mobile as _is_mob_brk
+                if _is_mob_brk():
+                    _brk_tag = "[BRK]"
+            except Exception:
+                pass
             surface.blit(
-                font_terminal_small.render(f"BRICKS {STATE._m1_bricks}/{_m1_stealth.BRICK_CAP}  [Q]",
+                font_terminal_small.render(f"BRICKS {STATE._m1_bricks}/{_m1_stealth.BRICK_CAP}  {_brk_tag}",
                                            True, (200, 150, 120)),
                 (ammo_x, ammo_y - 62),
             )
@@ -2350,7 +2383,7 @@ def _rain_streak(tier, length):
         for j in range(length + 1):
             t = j / float(length)            # tail faint, head full
             st.set_at((int(dx * (1.0 - t)), j), col + (int(alpha * (0.25 + 0.75 * t)),))
-        _rain_streaks[key] = st
+        _rain_streaks[key] = st = _opt_alpha(st)
     return st
 
 
@@ -2361,10 +2394,13 @@ def _paint_splashes(s):
     col = (175, 188, 208)
     for sp in _splashes:
         x, y, age = sp
-        a = SPLASH_ALPHA - age * 24
         rw, rh = 1 + age * 3, 1 + age
-        ring = pygame.Surface((rw * 2 + 1, rh * 2 + 1), pygame.SRCALPHA)
-        pygame.draw.ellipse(ring, col + (a,), ring.get_rect(), 0 if age == 0 else 1)
+        ring = _SPLASH_RINGS.get(age)
+        if ring is None:
+            a = SPLASH_ALPHA - age * 24
+            rs = pygame.Surface((rw * 2 + 1, rh * 2 + 1), pygame.SRCALPHA)
+            pygame.draw.ellipse(rs, col + (a,), rs.get_rect(), 0 if age == 0 else 1)
+            ring = _SPLASH_RINGS[age] = _opt_alpha(rs)
         s.blit(ring, (x - rw, y - rh))
         sp[2] += 1
     _splashes[:] = [sp for sp in _splashes if sp[2] < 3]

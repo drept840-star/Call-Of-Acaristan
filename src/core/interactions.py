@@ -395,7 +395,8 @@ def _break_off(follow_up=False):
     if len(said) < 3:
         _cut_live_line(squelch=not follow_up)
         return True
-    live = dict(live, body=said + "-", cut=True, valid=None, cut_to=None,
+    live = dict(live, body=said + "-", orig_body=body,
+                cut_frac=n / float(max(1, len(body))), cut=True, valid=None, cut_to=None,
                 vo_ms=0, end=_radio_clock + RADIO_BREAK_HOLD_MS)
     _radio_live = live
     _radio_live_until = _radio_clock + (RADIO_BREAK_BEAT_MS if follow_up

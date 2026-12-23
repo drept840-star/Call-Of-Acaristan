@@ -1,26 +1,61 @@
 {
- "objective": "Reach the east exit",
- "hud_plate": "Mission 0 - Depot",
+ "objective": "Locate Manifest 114 in the Cold Vault",
+ "hud_plate": "FILE 00 // DEPOT 114",
  "spawn_protection_s": 1,
  "enemy_types": {
   "sentinel": {
-   "hp": 200,
-   "speed": 2.0,
-   "sight_mul": 1.0,
+   "hp": 55,
+   "speed": 2.55,
+   "sight_mul": 1.1,
+   "dmg": 18,
    "color": [
-    150,
-    60,
-    50
+    136,
+    56,
+    48
    ]
   },
   "charger": {
-   "hp": 90,
-   "speed": 3.4,
-   "sight_mul": 1.35,
+   "hp": 45,
+   "speed": 3.65,
+   "sight_mul": 1.2,
+   "dmg": 20,
    "color": [
-    200,
-    130,
-    50
+    182,
+    112,
+    48
+   ]
+  },
+  "officer": {
+   "hp": 75,
+   "speed": 2.8,
+   "sight_mul": 1.35,
+   "dmg": 22,
+   "color": [
+    168,
+    82,
+    52
+   ]
+  },
+  "heavy": {
+   "hp": 110,
+   "speed": 1.95,
+   "sight_mul": 1.1,
+   "dmg": 24,
+   "color": [
+    108,
+    48,
+    48
+   ]
+  },
+  "witness": {
+   "hp": 145,
+   "speed": 4.15,
+   "sight_mul": 1.65,
+   "dmg": 44,
+   "color": [
+    204,
+    198,
+    190
    ]
   }
  }

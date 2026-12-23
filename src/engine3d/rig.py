@@ -464,7 +464,7 @@ class Humanoid:
                    m=rot_z(-exp["brow_tilt"] if bx < 0 else exp["brow_tilt"]),
                    t=(bx, brow_y, 0.122))
             face.append(bm)
-        masked = s.get("mask")
+        masked = s.get("mask") or s.get("balaclava")
         if not masked:
             mc = mix(skin, (60, 20, 20), .35)
             curve, mw = exp["mouth_curve"], 0.07 * exp["mouth_w"]
@@ -640,6 +640,23 @@ class Humanoid:
             pc = mix(vest, (0, 0, 0), .3)
             for px_ in (-0.09, 0.0, 0.09):
                 torso.append(box(0.075, 0.1, 0.04, pc, center=(px_ * nw, 0.24, 0.165)))
+        if s.get("harness") and not suit:
+            strap_c, bkl_c = s["harness"]
+            for sx_ in (-1, 1):
+                torso.append(box(0.054, 0.36, 0.312, strap_c, center=(sx_ * 0.115 * nw, 0.35, 0.0)))
+            torso.append(box(0.27 * nw, 0.036, 0.314, strap_c, center=(0, 0.37, 0.0)))
+            torso.append(box(0.048, 0.046, 0.016, bkl_c, center=(0, 0.37, 0.160)))
+        if s.get("camo"):
+            c1, c2 = s["camo"]
+            for px_, py_, pw_, ph_, pz_ in (
+                (-0.12 * nw, 0.44, 0.11, 0.12, 0.122),
+                (0.11 * nw, 0.20, 0.13, 0.11, 0.122),
+                (-0.08 * nw, 0.32, 0.12, 0.10, -0.122),
+                (0.10 * nw, 0.45, 0.10, 0.09, -0.122),
+            ):
+                torso.append(box(pw_, ph_, 0.006, c1, center=(px_, py_, pz_)))
+            torso.append(box(0.10, 0.10, 0.006, c2, center=(0.08 * nw, 0.18, 0.123)))
+            torso.append(box(0.11, 0.09, 0.006, c2, center=(-0.09 * nw, 0.42, -0.123)))
         if s.get("epaulets"):
             for sx_ in (-1, 1):
                 torso.append(box(0.085, 0.018, 0.1, s["epaulets"],
@@ -785,19 +802,47 @@ class Humanoid:
         face, face2, masked = self._face_parts()
         P["face"], P["face2"] = face, face2
         hw = s.get("head_w", 1.0)
-        head = [box(0.20 * hw, 0.24, 0.22, skin, center=(0, 0.13, 0.01)),
-                box(0.035, 0.06, 0.035, mix(skin, (0, 0, 0), .12), center=(0, 0.11, 0.13))]
-        if s.get("ears"):
+        head = [box(0.20 * hw, 0.24, 0.22, skin, center=(0, 0.13, 0.01))]
+        if not s.get("balaclava"):
+            head.append(box(0.035, 0.06, 0.035, mix(skin, (0, 0, 0), .12), center=(0, 0.11, 0.13)))
+        if s.get("ears") and not s.get("balaclava"):
             for sx_ in (-1, 1):
                 head.append(box(0.024, 0.055, 0.045, mix(skin, (40, 10, 10), .12),
                                 center=(sx_ * (0.1 * hw + 0.01), 0.135, 0.0)))
-        if masked:
+        if s.get("balaclava"):
+            bc = s["balaclava"]
+            bc_dk = mix(bc, (0, 0, 0), .26)
+            bc_rib = mix(bc, (255, 255, 255), .08)
+            head += [
+                box(0.140, 0.075, 0.145, bc_dk, center=(0, -0.015, 0.005)),
+                box(0.214 * hw, 0.122, 0.236, bc, center=(0, 0.068, 0.011)),
+                box(0.095 * hw, 0.056, 0.018, bc_rib, center=(0, 0.082, 0.126)),
+                box(0.216 * hw, 0.185, 0.186, bc, center=(0, 0.145, -0.016)),
+                box(0.218 * hw, 0.086, 0.242, bc, center=(0, 0.228, 0.006)),
+                box(0.018, 0.012, 0.246, bc_dk, center=(0, 0.272, 0.004)),
+            ]
+            for sx_ in (-1, 1):
+                head.append(box(0.046 * hw, 0.054, 0.052, bc_dk, center=(sx_ * 0.086 * hw, 0.155, 0.106)))
+        elif masked:
             head.append(box(0.208 * hw, 0.095, 0.228, masked, center=(0, 0.055, 0.012)))
         style = s.get("hair_style")
         H_ = []
         if s.get("beret"):
-            H_.append(box(0.235 * hw, 0.06, 0.25, s["beret"], center=(0.01, 0.272, -0.005)))
-            H_.append(box(0.1, 0.05, 0.2, s["beret"], center=(0.075 * hw, 0.25, -0.01)))
+            bc_b = s["beret"]
+            if s.get("beret_band") or s.get("beret_badge"):
+                band_c = s.get("beret_band") or mix(bc_b, (0, 0, 0), .45)
+                bm_ = Mesh()
+                bm_.add(box(0.246 * hw, 0.062, 0.260, bc_b), m=rot_z(-10), t=(0.022 * hw, 0.276, -0.005))
+                bm_.add(box(0.11 * hw, 0.050, 0.21, mix(bc_b, (0, 0, 0), .12)),
+                        m=rot_z(-14), t=(0.084 * hw, 0.250, -0.008))
+                H_.append(bm_)
+                H_.append(box(0.220 * hw, 0.026, 0.242, band_c, center=(0, 0.238, 0.0)))
+                if s.get("beret_badge"):
+                    H_.append(box(0.032, 0.038, 0.014, s["beret_badge"],
+                                  center=(-0.048 * hw, 0.268, 0.126)))
+            else:
+                H_.append(box(0.235 * hw, 0.06, 0.25, bc_b, center=(0.01, 0.272, -0.005)))
+                H_.append(box(0.1, 0.05, 0.2, bc_b, center=(0.075 * hw, 0.25, -0.01)))
             H_.append(box(0.21 * hw, 0.13, 0.05, hair, center=(0, 0.16, -0.105)))
         elif s.get("bandana"):
             # cloth tied over the crown: forehead band, knot + two tails at the back
@@ -827,14 +872,46 @@ class Humanoid:
                 H_.append(box(0.025, 0.12, 0.16, hair, center=(side * 0.112 * hw, 0.2, -0.02)))
         elif s.get("helmet"):
             H_.append(box(0.25, 0.11, 0.27, s["helmet"], center=(0, 0.26, 0)))
+            if s.get("helmet_band"):
+                H_.append(box(0.258, 0.026, 0.278, s["helmet_band"], center=(0, 0.224, -0.002)))
+            if s.get("heavy_nvg"):
+                hc = s["helmet"]
+                shroud_c, arm_c, tube_c, nvg_lens = s["heavy_nvg"]
+                H_ += [
+                    box(0.268, 0.116, 0.286, hc, center=(0, 0.266, -0.004)),
+                    box(0.272, 0.030, 0.072, mix(hc, (0, 0, 0), .26), center=(0, 0.214, 0.124)),
+                    box(0.062, 0.054, 0.024, shroud_c, center=(0, 0.256, 0.146)),
+                    box(0.096, 0.022, 0.056, arm_c, center=(0, 0.260, 0.174)),
+                    box(0.092, 0.056, 0.034, shroud_c, center=(0, 0.248, -0.148)),
+                ]
+                for sx_ in (-1, 1):
+                    H_ += [
+                        box(0.030, 0.125, 0.148, mix(hc, (0, 0, 0), .18),
+                            center=(sx_ * 0.128, 0.162, -0.015)),
+                        box(0.034, 0.034, 0.074, tube_c, center=(sx_ * 0.034, 0.246, 0.188)),
+                        box(0.022, 0.022, 0.006, nvg_lens, center=(sx_ * 0.034, 0.246, 0.226),
+                            emissive=True),
+                    ]
         elif s.get("beanie"):
             H_.append(box(0.225, 0.11, 0.245, s["beanie"], center=(0, 0.255, -0.005)))
         elif s.get("cap"):
             cc = s["cap"]
-            H_ += [box(0.235 * hw, 0.075, 0.26, cc, center=(0, 0.282, 0.0)),
-                   box(0.218 * hw, 0.03, 0.236, mix(cc, (0, 0, 0), .35), center=(0, 0.24, 0.0)),
-                   box(0.19 * hw, 0.014, 0.08, mix(cc, (0, 0, 0), .5), center=(0, 0.232, 0.15)),
-                   box(0.21 * hw, 0.13, 0.05, hair, center=(0, 0.16, -0.105))]
+            if s.get("cap_band") or s.get("cap_badge"):
+                band_c = s.get("cap_band") or mix(cc, (0, 0, 0), .42)
+                visor = Mesh()
+                visor.add(box(0.205 * hw, 0.016, 0.095, mix(cc, (0, 0, 0), .62)),
+                          m=rot_x(10), t=(0, 0.226, 0.158))
+                H_ += [box(0.248 * hw, 0.078, 0.268, cc, center=(0, 0.288, 0.0)),
+                       box(0.222 * hw, 0.034, 0.242, band_c, center=(0, 0.242, 0.0)),
+                       visor,
+                       box(0.21 * hw, 0.13, 0.05, hair, center=(0, 0.16, -0.105))]
+                if s.get("cap_badge"):
+                    H_.append(box(0.036, 0.042, 0.014, s["cap_badge"], center=(0, 0.282, 0.136)))
+            else:
+                H_ += [box(0.235 * hw, 0.075, 0.26, cc, center=(0, 0.282, 0.0)),
+                       box(0.218 * hw, 0.03, 0.236, mix(cc, (0, 0, 0), .35), center=(0, 0.24, 0.0)),
+                       box(0.19 * hw, 0.014, 0.08, mix(cc, (0, 0, 0), .5), center=(0, 0.232, 0.15)),
+                       box(0.21 * hw, 0.13, 0.05, hair, center=(0, 0.16, -0.105))]
         elif s.get("hat"):
             hc = s["hat"]
             H_ += [box(0.34 * hw, 0.016, 0.36, mix(hc, (0, 0, 0), .2), center=(0, 0.25, 0.0)),
@@ -935,6 +1012,20 @@ class Humanoid:
             for sx_ in (-1, 1):
                 head.append(box(0.004, 0.006, 0.120, gc,
                                 center=(sx_ * (0.1005 * hw), 0.158, 0.060)))
+        if s.get("goggle_lenses"):
+            gf, gs, gl, gg = s["goggle_lenses"]
+            head += [
+                box(0.260, 0.032, 0.278, gs, center=(0, 0.226, -0.002)),
+                box(0.188 * hw, 0.058, 0.022, gf, center=(0, 0.150, 0.128)),
+                box(0.024, 0.026, 0.026, mix(gf, (0, 0, 0), .35), center=(0, 0.134, 0.132)),
+            ]
+            for sx_ in (-1, 1):
+                head += [
+                    box(0.020, 0.080, 0.044, gs, center=(sx_ * 0.114 * hw, 0.188, 0.095)),
+                    box(0.068 * hw, 0.040, 0.010, gl, center=(sx_ * 0.048 * hw, 0.150, 0.138)),
+                    box(0.022 * hw, 0.022, 0.006, gg,
+                        center=(sx_ * 0.048 * hw - 0.016 * hw, 0.156, 0.142)),
+                ]
         P["head"] = head
         short = s.get("sleeves") == "short"
         if short:
@@ -942,6 +1033,8 @@ class Humanoid:
                          box(0.086, 0.17, 0.090, skin, center=(0, -0.22, 0))]
         else:
             P["uarm"] = [lb(0.115, 0.31, 0.125, jac, center=(0, -0.15, 0), bv=0.03)]
+            if s.get("camo"):
+                P["uarm"].append(box(0.119, 0.085, 0.129, s["camo"][0], center=(0, -0.17, 0)))
         if s.get("armband"):
             # cloth band hugging the sleeve (3 mm proud). The old 1.12x box stood
             # ~1 cm off every side and read as a floating red brick (M5 N10).
@@ -996,6 +1089,9 @@ class Humanoid:
                           lb(0.132, 0.19, 0.140, skin, center=(0, -0.355, 0), bv=0.025)]
         else:
             P["thigh"] = [lb(0.16, 0.45, 0.17, pants, center=(0, -0.225, 0), bv=0.035)]
+            if s.get("camo"):
+                P["thigh"].append(box(0.164, 0.11, 0.174, s["camo"][0], center=(0, -0.14, 0)))
+                P["thigh"].append(box(0.164, 0.09, 0.174, s["camo"][1], center=(0, -0.32, 0)))
         if s.get("groin_wound"):
             P["thigh"].append(box(0.11, 0.18, 0.010, (76, 8, 12), center=(0.0, -0.10, 0.088)))
         if coat:
@@ -1021,6 +1117,11 @@ class Humanoid:
                                      center=(0, -0.172, 0)))
         else:
             P["shin"] = [lb(0.135, 0.45, 0.145, pants, center=(0, -0.225, 0), bv=0.03)]
+            if s.get("kneepads"):
+                kp_c = s["kneepads"]
+                P["shin"].append(box(0.116, 0.115, 0.026, kp_c, center=(0, -0.04, 0.072)))
+                P["shin"].append(box(0.142, 0.028, 0.150, mix(kp_c, (0, 0, 0), .35),
+                                     center=(0, -0.04, 0.0)))
         if s.get("boots_h"):          # rubber boots: shaft up the shin
             bh = 0.45 * float(s["boots_h"])
             P["shin"] += [box(0.15, bh, 0.16, boots, center=(0, -0.45 + bh / 2, 0)),
@@ -1067,59 +1168,144 @@ class Humanoid:
         sc = self._scale
         if sc != 1.0:
             B = tuple(x * sc for x in B)
-        S = m_mul(B, m_mul(rot_y(p["twist"]), m_mul(rot_x(p["spine"]), rot_z(p["spine_r"]))))
-        H = m_mul(S, m_mul(rot_y(p["head_y"]), rot_x(p["head_p"])))
-        neck = m_apply(S, (p["head_x"], 0.62, 0))
+        sin, cos, rad = math.sin, math.cos, math.pi / 180.0
+        # Fast inline Euler matrices + products (avoid repeated rot_x/y/z + m_mul overhead)
+        ry = p["twist"] * rad
+        cy, sy = cos(ry), sin(ry)
+        rx = p["spine"] * rad
+        cx, sx_ = cos(rx), sin(rx)
+        rz = p["spine_r"] * rad
+        cz, sz = cos(rz), sin(rz)
+        sxx, sxy, sxz = cx, sx_ * sz, sx_ * cz
+        S = m_mul(B, (
+            cy * cz + sy * sx_ * sz, -cy * sz + sy * sx_ * cz, sy * cx,
+            cx * sz, cx * cz, -sx_,
+            -sy * cz + cy * sx_ * sz, sy * sz + cy * sx_ * cz, cy * cx,
+        ))
+        hy = p["head_y"] * rad
+        chy, shy = cos(hy), sin(hy)
+        hp = p["head_p"] * rad
+        chp, shp = cos(hp), sin(hp)
+        H = m_mul(S, (
+            chy, shy * shp, shy * chp,
+            0.0, chp, -shp,
+            -shy, chy * shp, chy * chp,
+        ))
+        hx = p["head_x"]
+        neck = (S[0] * hx + S[1] * 0.62, S[3] * hx + S[4] * 0.62, S[6] * hx + S[7] * 0.62)
         places = []
         joints = {}
         o = (0.0, 0.0, 0.0)
         places.append((0, "pelvis", B, o, True, 0.0))
         places.append((1, "torso", S, o, True, 0.0))
         places.append((2, "head", H, neck, True, 0.0))
+        parts = self._parts
         if not self.spec.get("hood"):
             places.append((3, "face", H, neck, False, PART_FB["face"]))
-            if self._parts["face2"][1]:
+            if parts["face2"][1]:
                 places.append((18, "face2", H, neck, False, PART_FB["face2"]))
         for slot, key in ((17, "chest"), (19, "chest2"), (20, "chest3")):
-            if self._parts[key][1]:
+            if parts[key][1]:
                 places.append((slot, key, S, o, False, PART_FB[key]))
-        joints["head"] = v_add(neck, m_apply(H, (0, 0.14, 0.02)))
-        joints["chest"] = m_apply(S, (0, 0.36, 0.08))
+        joints["head"] = (
+            neck[0] + H[1] * 0.14 + H[2] * 0.02,
+            neck[1] + H[4] * 0.14 + H[5] * 0.02,
+            neck[2] + H[7] * 0.14 + H[8] * 0.02,
+        )
+        joints["chest"] = (S[1] * 0.36 + S[2] * 0.08, S[4] * 0.36 + S[5] * 0.08, S[7] * 0.36 + S[8] * 0.08)
         joints["pelvis"] = o
+        sh_w = self._sh
         for side, sx, base in (("l", -1, 4), ("r", 1, 10)):
-            sh = m_apply(S, (self._sh * sx, 0.5, 0))
-            U = m_mul(
-                S,
-                m_mul(
-                    rot_z(p[side + "sh_r"] * sx),
-                    m_mul(
-                        rot_x(-p[side + "sh_p"]),
-                        rot_y(p.get(side + "sh_y", 0.0)),
-                    ),
-                ),
-            )
+            sxw = sh_w * sx
+            sh = (S[0] * sxw + S[1] * 0.5, S[3] * sxw + S[4] * 0.5, S[6] * sxw + S[7] * 0.5)
+            ar = (p[side + "sh_r"] * sx) * rad
+            ap = (-p[side + "sh_p"]) * rad
+            ay = p.get(side + "sh_y", 0.0) * rad
+            car, sar = cos(ar), sin(ar)
+            cap, sap = cos(ap), sin(ap)
+            cay, say = cos(ay), sin(ay)
+            # rot_z(ar) * (rot_x(ap) * rot_y(ay))
+            m00 = car * cay - sar * sap * say
+            m01 = -sar * cap
+            m02 = car * say + sar * sap * cay
+            m10 = sar * cay + car * sap * say
+            m11 = car * cap
+            m12 = sar * say - car * sap * cay
+            m20 = -cap * say
+            m21 = sap
+            m22 = cap * cay
+            U = m_mul(S, (m00, m01, m02, m10, m11, m12, m20, m21, m22))
             places.append((base, "uarm", U, sh, True, 0.0))
             if side == "l":
                 places.append((base + 1, "uarm_acc", U, sh, True, PART_FB["uarm_acc"]))
-            el = v_add(sh, m_apply(U, (0, -0.30, 0)))
-            F = m_mul(U, rot_x(-p[side + "el"]))
+            el = (sh[0] - U[1] * 0.30, sh[1] - U[4] * 0.30, sh[2] - U[7] * 0.30)
+            er = -p[side + "el"] * rad
+            ce, se = cos(er), sin(er)
+            F = (
+                U[0], U[1] * ce + U[2] * se, -U[1] * se + U[2] * ce,
+                U[3], U[4] * ce + U[5] * se, -U[4] * se + U[5] * ce,
+                U[6], U[7] * ce + U[8] * se, -U[7] * se + U[8] * ce,
+            )
             places.append((base + 2, "farm", F, el, True, 0.0))
-            joints[side + "hand"] = v_add(el, m_apply(F, (0, -0.31, 0)))
-            hip = m_apply(B, (0.1 * sx, -0.04, 0))
-            T = m_mul(B, m_mul(rot_z(p[side + "hip_r"] * sx), rot_x(-p[side + "hip_p"])))
+            joints[side + "hand"] = (el[0] - F[1] * 0.31, el[1] - F[4] * 0.31, el[2] - F[7] * 0.31)
+            hx_ = 0.1 * sx
+            hip = (B[0] * hx_ - B[1] * 0.04, B[3] * hx_ - B[4] * 0.04, B[6] * hx_ - B[7] * 0.04)
+            hr = (p[side + "hip_r"] * sx) * rad
+            hp_ = (-p[side + "hip_p"]) * rad
+            chr_, shr = cos(hr), sin(hr)
+            chp_, shp_ = cos(hp_), sin(hp_)
+            T = m_mul(B, (
+                chr_, -shr * chp_, shr * shp_,
+                shr, chr_ * chp_, -chr_ * shp_,
+                0.0, shp_, chp_,
+            ))
             places.append((base + 3, "thigh", T, hip, True, 0.0))
-            kn = v_add(hip, m_apply(T, (0, -0.45, 0)))
-            K = m_mul(T, rot_x(p[side + "kn"]))
+            kn = (hip[0] - T[1] * 0.45, hip[1] - T[4] * 0.45, hip[2] - T[7] * 0.45)
+            kr = p[side + "kn"] * rad
+            ck, sk = cos(kr), sin(kr)
+            K = (
+                T[0], T[1] * ck + T[2] * sk, -T[1] * sk + T[2] * ck,
+                T[3], T[4] * ck + T[5] * sk, -T[4] * sk + T[5] * ck,
+                T[6], T[7] * ck + T[8] * sk, -T[7] * sk + T[8] * ck,
+            )
             places.append((base + 4, "shin", K, kn, True, 0.0))
-            an = v_add(kn, m_apply(K, (0, -0.45, 0)))
-            Fo = m_mul(K, rot_x(p[side + "hip_p"] - p[side + "kn"] + p[side + "ank"]))
+            an = (kn[0] - K[1] * 0.45, kn[1] - K[4] * 0.45, kn[2] - K[7] * 0.45)
+            ar_ = (p[side + "hip_p"] - p[side + "kn"] + p[side + "ank"]) * rad
+            ca, sa = cos(ar_), sin(ar_)
+            Fo = (
+                K[0], K[1] * ca + K[2] * sa, -K[1] * sa + K[2] * ca,
+                K[3], K[4] * ca + K[5] * sa, -K[4] * sa + K[5] * ca,
+                K[6], K[7] * ca + K[8] * sa, -K[7] * sa + K[8] * ca,
+            )
             places.append((base + 5, "foot", Fo, an, True, 0.0))
         rifle_m = None
         if self._rifle is not None and rifle_on:
-            R = m_mul(B0, m_mul(rot_y(p["rifle_y"]), rot_x(p["rifle_p"])))
+            ry_ = p["rifle_y"] * rad
+            rp_ = p["rifle_p"] * rad
+            cry, sry = cos(ry_), sin(ry_)
+            crp, srp = cos(rp_), sin(rp_)
+            R = m_mul(B0, (
+                cry, sry * srp, sry * crp,
+                0.0, crp, -srp,
+                -sry, cry * srp, cry * crp,
+            ))
             hand = joints["rhand"]
             places.append((16, "rifle", R, hand, False, 0.0))
-            joints["muzzle"] = v_add(hand, m_apply(R, (0, 0.015, self._muzzle_z)))
+            muzzle = getattr(self, "_muzzle", None)
+            if muzzle is not None:
+                mx, my, mz = muzzle
+                joints["muzzle"] = (
+                    hand[0] + R[0] * mx + R[1] * my + R[2] * mz,
+                    hand[1] + R[3] * mx + R[4] * my + R[5] * mz,
+                    hand[2] + R[6] * mx + R[7] * my + R[8] * mz,
+                )
+            else:
+                mz = self._muzzle_z
+                joints["muzzle"] = (
+                    hand[0] + R[1] * 0.015 + R[2] * mz,
+                    hand[1] + R[4] * 0.015 + R[5] * mz,
+                    hand[2] + R[7] * 0.015 + R[8] * mz,
+                )
             rifle_m = R
         return places, joints, rifle_m, p["lift"]
 

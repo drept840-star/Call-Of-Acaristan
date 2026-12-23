@@ -41,7 +41,10 @@ class Pack:
 
     # -- plumbing ---------------------------------------------------------------
     def manifest_path(self):
-        return os.path.join(root(), "src", "game", "content", self.name, "manifest.json")
+        p = os.path.join(root(), "src", "game", "content", self.name, "manifest.json")
+        if os.path.exists(p):
+            return p
+        return os.path.join(root(), "game", "content", self.name, "manifest.json")
 
     def registry(self):
         reg = shared_registry()

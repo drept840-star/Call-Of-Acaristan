@@ -99,12 +99,25 @@ def film_music(key):
             pass
         _m7_audio.music(_audio_manager, cue)
         return
-    _m7_audio.music(_audio_manager, "outro" if key == "outro" else STAGE_MUSIC.get(key))
+    if key == "outro":
+        route = getattr(STATE, "m8_route", None)
+        cue = "outro_duty" if route == "duty" else "outro_revenge"
+        _m7_audio.music(_audio_manager, cue)
+        return
+    _m7_audio.music(_audio_manager, STAGE_MUSIC.get(key))
 
 
 def on_raid_done(result):
     """The raid ended (win, or a scene fault that must not lock the mission): move on."""
     if getattr(STATE, "mission7_stage", "") == STAGE_RAID:
+        try:
+            from core.save_system import record_campaign_choice
+            record_campaign_choice("m7_pig_dead", bool(getattr(STATE, "m7_pig_dead", False)))
+            preps = list(getattr(STATE, "m7_preps", None) or [])
+            if preps:
+                record_campaign_choice("m7_preps", preps)
+        except Exception:
+            pass
         STATE.m7_raid_cp = 0
         advance_stage()
     return True
@@ -175,9 +188,11 @@ def start_m7_dev_raid(preps=(), cp=0):
     return player
 
 
-def start_m7_dev_outro():
-    """Dev jump: skip the radio and play the outro film (the route defaults to duty)."""
+def start_m7_dev_outro(route=None):
+    """Dev jump: skip the radio and play the ending-choice flashback animation."""
     player = start_m7(STAGE_CHOICE)
-    STATE.m8_route = STATE.m8_route or "duty"
+    _m7_audio.instance(_audio_manager).stop_loops()
+    chosen = route if route in ("duty", "revenge") else (STATE.m8_route or "duty")
+    STATE.m8_route = chosen
     STATE.m7_outro = True
     return player

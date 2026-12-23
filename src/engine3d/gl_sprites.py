@@ -27,9 +27,12 @@ void main() {
 _SKY_FRAG = """#version 330
 uniform vec2 u_res;
 uniform float u_hy, u_yaw, u_px_deg, u_t;
-uniform vec3 u_top, u_bot;
+uniform vec3 u_top, u_bot, u_fog;
+uniform vec3 u_right, u_up, u_fwd;
+uniform float u_tan_h, u_tan_v;
 uniform vec4 u_sodium, u_mist, u_moon;
 uniform int u_clouds;
+uniform bool u_upgrade;
 layout(location = 0) out vec4 f_color;
 layout(location = 1) out vec4 f_aux;
 layout(location = 2) out float f_pdepth;
@@ -40,6 +43,151 @@ float ellipse_k(vec2 p, vec2 c, vec2 rad) {
     if (r >= 1.0) return 0.0;
     float f = 1.0 - r;
     return pow(f, 2.0) + 0.04 * f;
+}
+
+float _shash(vec2 p) {
+    vec3 p3 = fract(p.xyx * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float _snoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = _shash(i);
+    float b = _shash(i + vec2(1.0, 0.0));
+    float c = _shash(i + vec2(0.0, 1.0));
+    float d = _shash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float _sfbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.54;
+    for (int i = 0; i < 4; i++) {
+        v += a * _snoise(p);
+        p = mat2(1.62, 1.18, -1.18, 1.62) * p + vec2(13.7, 7.1);
+        a *= 0.48;
+    }
+    return v;
+}
+
+void main() {
+    float y_py = u_res.y - gl_FragCoord.y;
+    float hy = clamp(u_hy, -u_res.y, u_res.y * 2.0);
+    float y_area = clamp(floor(u_res.y * 1.8) - hy, 0.0, 2.0 * u_res.y);
+    float f = clamp((y_area + y_py - u_res.y * 0.2) / max(1.0, u_res.y * 1.6), 0.0, 1.0);
+    vec3 col = mix(u_top, u_bot, pow(f, 0.8));
+    vec2 p = vec2(gl_FragCoord.x, y_py);
+
+    vec2 ndc = (gl_FragCoord.xy / max(u_res, vec2(1.0))) * 2.0 - 1.0;
+    vec3 ray = normalize(u_fwd + u_right * (ndc.x * u_tan_h) + u_up * (ndc.y * u_tan_v));
+
+    float moon_align = 0.0;
+    if (u_moon.z > 0.5 && hy > 10.0) {
+        float daz = mod(u_moon.x - u_yaw + 180.0, 360.0) - 180.0;
+        vec2 mp = vec2(u_res.x * 0.5 + daz * u_px_deg, hy - u_moon.y * u_px_deg);
+        float hrad = max(12.0, u_px_deg * 4.0);
+        float mr = length(p - mp);
+        moon_align = clamp(1.0 - mr / max(40.0, u_px_deg * 16.0), 0.0, 1.0);
+        if (u_upgrade) {
+            col += vec3(0.18, 0.22, 0.30) * exp(-mr / max(10.0, u_px_deg * 3.8)) * 0.65;
+            col += vec3(0.32, 0.36, 0.44) * ellipse_k(p, mp, vec2(hrad * 0.65));
+        } else {
+            col += vec3(0.235, 0.259, 0.314) * ellipse_k(p, mp, vec2(hrad));
+        }
+        float r_disc = max(2.0, u_px_deg * 0.55);
+        if (mr <= r_disc) {
+            if (u_upgrade) {
+                vec2 muv = (p - mp) / max(1.0, r_disc);
+                float crat = 0.88 + 0.12 * _snoise(muv * 3.8 + vec2(4.1, 2.3));
+                float limb = smoothstep(1.0, 0.65, mr / max(1.0, r_disc));
+                col = mix(col, vec3(0.88, 0.91, 0.95) * crat, limb);
+            } else {
+                col = vec3(0.839, 0.863, 0.886);
+            }
+        }
+    }
+
+    if (u_upgrade && u_clouds > 0 && ray.y > -0.02) {
+        // Perspective-projected 2-layer procedural fBM storm clouds
+        float elev = max(0.055, ray.y);
+        vec2 cuv = ray.xz / (elev + 0.16);
+        float ts = u_t * 0.000018;
+        float d1 = _sfbm(cuv * 0.58 + vec2(ts * 1.4, ts * 0.7));
+        float d2 = _sfbm(cuv * 1.25 - vec2(ts * 2.1, -ts * 0.9) + vec2(d1 * 0.6, -d1 * 0.4));
+        float cov = clamp(0.30 + float(u_clouds) * 0.085, 0.35, 0.82);
+        float dens = smoothstep(1.0 - cov, 1.0 - cov + 0.42, d1 * 0.62 + d2 * 0.38);
+        float hor_fade = smoothstep(-0.01, 0.22, ray.y);
+        dens *= hor_fade;
+        vec3 c_dark = mix(u_top * 0.45, vec3(0.022, 0.028, 0.044), 0.72);
+        vec3 c_lit = mix(u_bot * 0.78, vec3(0.14, 0.17, 0.24), 0.45);
+        float rim = smoothstep(0.15, 0.65, d2) * (1.0 - dens * 0.55);
+        vec3 cloud_c = mix(c_dark, c_lit, rim * 0.65);
+        // Silver-lining forward scatter around moon
+        if (u_moon.z > 0.5) {
+            cloud_c += vec3(0.32, 0.38, 0.50) * pow(moon_align, 2.2) * (0.25 + 0.75 * rim);
+        }
+        // Sodium city glow warming cloud undersides near the horizon
+        if (u_sodium.w > 0.5) {
+            float low_w = pow(clamp(1.0 - ray.y * 2.8, 0.0, 1.0), 1.8);
+            cloud_c += u_sodium.rgb * (0.48 * low_w * (0.35 + 0.65 * (1.0 - d1)));
+        }
+        col = mix(col, cloud_c, dens * 0.84);
+    } else {
+        for (int i = 0; i < 8; i++) {
+            if (i >= u_clouds) break;
+            float fi = float(i);
+            float cw = u_res.x * (0.45 + 0.12 * fi);
+            float ch = max(6.0, u_res.y * (0.05 + 0.02 * fi));
+            float drift = u_t * 0.004 * (1.0 + 0.4 * fi);
+            float span = u_res.x + cw;
+            float x = mod(fi * u_res.x * 0.37 + drift - u_yaw * u_px_deg * (0.9 + 0.05 * fi), span) - cw;
+            float y = hy - u_res.y * (0.12 + 0.11 * fi);
+            vec2 c = vec2(x + cw * 0.5, y + ch * 0.5);
+            vec2 d = (p - c) / max(vec2(cw * 0.5, ch * 0.5), vec2(1.0));
+            float rr = length(d);
+            if (rr < 1.0) {
+                float a = (rr < 0.4 ? 0.35 : (rr < 0.65 ? 0.28 : (rr < 0.85 ? 0.18 : 0.10)));
+                col = mix(col, vec3(0.024, 0.031, 0.047), a);
+            }
+        }
+    }
+
+    if (u_sodium.w > 0.5 && hy > -u_res.y && hy < u_res.y * 2.0) {
+        col += u_sodium.rgb * ellipse_k(p, vec2(u_res.x * 0.5, hy), vec2(u_res.x * 0.7, max(8.0, u_res.y * 0.2)));
+    }
+    if (u_mist.w > 0.5 && hy > -20.0 && hy < u_res.y + 20.0) {
+        col += u_mist.rgb * ellipse_k(p, vec2(u_res.x * 0.5, hy), vec2(u_res.x * 0.9, max(4.0, u_res.y * 0.05)));
+    }
+    if (u_upgrade) {
+        // Seamless horizon haze into scene fog so distant geometry merges smoothly
+        float h_blend = smoothstep(0.14, -0.02, ray.y) * 0.65;
+        col = mix(col, u_fog, h_blend);
+    }
+
+    f_color = vec4(col, 1.0);
+    f_aux = vec4(0.5, 0.5, 1.0, 0.0);
+    f_pdepth = 1000.0;
+}
+"""
+
+_SKY_FRAG_MOBILE = """#version 330
+uniform highp vec2 u_res;
+uniform highp float u_hy, u_yaw, u_px_deg, u_t;
+uniform vec3 u_top, u_bot, u_fog;
+uniform vec4 u_sodium, u_mist, u_moon;
+uniform int u_clouds;
+layout(location = 0) out vec4 f_color;
+layout(location = 1) out highp float f_pdepth;
+
+float ellipse_k(vec2 p, vec2 c, vec2 rad) {
+    vec2 d = (p - c) / max(rad, vec2(1.0));
+    float r = length(d);
+    if (r >= 1.0) return 0.0;
+    float f = 1.0 - r;
+    return f * f + 0.04 * f;
 }
 
 void main() {
@@ -61,21 +209,21 @@ void main() {
         }
     }
 
-    for (int i = 0; i < 8; i++) {
-        if (i >= u_clouds) break;
+    int cn = min(4, u_clouds);
+    for (int i = 0; i < 4; i++) {
+        if (i >= cn) break;
         float fi = float(i);
-        float cw = u_res.x * (0.45 + 0.12 * fi);
-        float ch = max(6.0, u_res.y * (0.05 + 0.02 * fi));
+        float cw = u_res.x * (0.48 + 0.14 * fi);
+        float ch = max(6.0, u_res.y * (0.06 + 0.02 * fi));
         float drift = u_t * 0.004 * (1.0 + 0.4 * fi);
         float span = u_res.x + cw;
         float x = mod(fi * u_res.x * 0.37 + drift - u_yaw * u_px_deg * (0.9 + 0.05 * fi), span) - cw;
-        float y = hy - u_res.y * (0.12 + 0.11 * fi);
+        float y = hy - u_res.y * (0.12 + 0.12 * fi);
         vec2 c = vec2(x + cw * 0.5, y + ch * 0.5);
         vec2 d = (p - c) / max(vec2(cw * 0.5, ch * 0.5), vec2(1.0));
-        float rr = length(d);
+        float rr = dot(d, d);
         if (rr < 1.0) {
-            float a = (rr < 0.4 ? 0.35 : (rr < 0.65 ? 0.28 : (rr < 0.85 ? 0.18 : 0.10)));
-            col = mix(col, vec3(0.024, 0.031, 0.047), a);
+            col = mix(col, vec3(0.024, 0.031, 0.047), (1.0 - rr) * 0.32);
         }
     }
 
@@ -87,7 +235,6 @@ void main() {
     }
 
     f_color = vec4(col, 1.0);
-    f_aux = vec4(0.5, 0.5, 1.0, 0.0);
     f_pdepth = 1000.0;
 }
 """
@@ -142,6 +289,7 @@ in vec4 in_core;            // rgb (0..1) + core_boost
 in vec4 in_params;          // power, peak, core_r, rim
 in vec4 in_occ;             // depth_enc, occ_limit_m, flags (light + 2*soft + 4*kind), hard_blob
 uniform vec2 u_res;
+uniform vec2 u_uv_scale;
 uniform sampler2D u_pdepth;
 out vec2 v_q;
 out vec2 v_uv;
@@ -167,7 +315,7 @@ void main() {
                 if (ap.x >= 0.0 && ap.x < u_res.x && ap.y >= 0.0 && ap.y < u_res.y) {
                     vec2 auv = vec2(ap.x / u_res.x, 1.0 - ap.y / u_res.y);
                     seen += 1.0;
-                    if (texture(u_pdepth, auv).r >= lim) lit += 1.0;
+                    if (texture(u_pdepth, auv * u_uv_scale).r >= lim) lit += 1.0;
                 }
             }
         }
@@ -194,6 +342,7 @@ flat in vec4 v_params;
 flat in vec4 v_occ;
 flat in float v_vis;
 uniform sampler2D u_pdepth;
+uniform vec2 u_uv_scale;
 out vec4 f_color;
 
 const float BAYER[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
@@ -205,7 +354,7 @@ void main() {
     int kind = (flags >> 2) & 3;
     if (is_light && v_vis <= 0.06) discard;
     if (is_light && !is_soft) {
-        if (texture(u_pdepth, v_uv).r < v_occ.y) discard;
+        if (texture(u_pdepth, v_uv * u_uv_scale).r < v_occ.y) discard;
     }
 
     if (kind == 2) {
@@ -259,22 +408,37 @@ in vec2 in_pos;     // NDC
 in vec2 in_uv;
 uniform float u_depth;
 out vec2 v_uv;
+out vec2 v_scr_uv;
 void main() {
     gl_Position = vec4(in_pos, u_depth * 2.0 - 1.0, 1.0);
     v_uv = in_uv;
+    v_scr_uv = in_pos * 0.5 + 0.5;
 }
 """
 
 _SURF_FRAG = """#version 330
 in vec2 v_uv;
+in vec2 v_scr_uv;
 uniform sampler2D u_tex;
+uniform sampler2D u_pdepth;
+uniform vec2 u_uv_scale;
 uniform float u_add;
+uniform float u_gain;
+uniform float u_phys_bot;
+uniform float u_phys_top;
 out vec4 f_color;
 void main() {
+    if (u_phys_bot > 0.0) {
+        float lim = mix(u_phys_bot, u_phys_top, v_uv.y);
+        if (texture(u_pdepth, v_scr_uv * u_uv_scale).r < lim) discard;
+    }
     vec4 c = texture(u_tex, v_uv);
     if (u_add > 0.5) {
-        f_color = vec4(c.rgb * c.a, 0.0);
+        vec3 rgb = min(vec3(1.5), c.rgb * c.a * u_gain);
+        if (dot(rgb, vec3(1.0)) <= 0.004) discard;
+        f_color = vec4(rgb, 0.0);
     } else {
+        c.a = clamp(c.a * u_gain, 0.0, 1.0);
         if (c.a <= 0.01) discard;
         f_color = c;
     }
@@ -345,6 +509,7 @@ in float v_z;
 flat in vec4 v_col;
 flat in vec4 v_meta;
 uniform sampler2D u_pdepth;
+uniform vec2 u_uv_scale;
 uniform float u_hdr_scale;
 uniform int u_mode; // 0 = alpha (smoke/dust/casing/debris), 1 = additive (spark/ember)
 out vec4 f_color;
@@ -354,7 +519,7 @@ void main() {
     bool is_add = (kind == 1 || kind == 4);
     if ((u_mode == 1) != is_add) discard;
 
-    float sd = texture(u_pdepth, v_uv).r;
+    float sd = texture(u_pdepth, v_uv * u_uv_scale).r;
     if (sd < v_z - 0.08) discard;
     float soft = clamp((sd - v_z + 0.08) / max(0.12, v_meta.x * 1.4), 0.0, 1.0);
 
@@ -384,9 +549,9 @@ void main() {
 _DECAL_VERT = """#version 330
 in vec2 in_corner;
 in vec3 in_pos;
-in vec2 in_meta;   // radius_m, yaw_rad
+in vec2 in_meta;   // radius_m, yaw_rad (ground yaw or wall surface normal yaw)
 in vec4 in_col;
-in vec2 in_extra;  // kind, wet
+in vec2 in_extra;  // kind (+16 for vertical wall decal), wet
 uniform vec3 u_cam, u_right, u_up, u_fwd;
 uniform float u_focal, u_hw, u_hh, u_near, u_far;
 out vec2 v_q;
@@ -396,16 +561,25 @@ flat out vec4 v_col;
 flat out vec2 v_extra;
 flat out float v_yaw;
 void main() {
+    bool is_wall = in_extra.x >= 15.5;
     float c = cos(in_meta.y), s = sin(in_meta.y);
-    vec2 rot = vec2(in_corner.x * c - in_corner.y * s,
-                    in_corner.x * s + in_corner.y * c) * in_meta.x;
-    vec3 w = in_pos + vec3(rot.x, 0.0, rot.y);
+    vec3 w;
+    if (is_wall) {
+        // Wall normal N = (sin(yaw), 0, cos(yaw)), tangent T = (cos(yaw), 0, -sin(yaw)), B = (0, 1, 0)
+        vec3 n = vec3(s, 0.0, c);
+        vec3 t = vec3(c, 0.0, -s);
+        w = in_pos + n * 0.024 + t * (in_corner.x * in_meta.x) + vec3(0.0, in_corner.y * in_meta.x, 0.0);
+    } else {
+        vec2 rot = vec2(in_corner.x * c - in_corner.y * s,
+                        in_corner.x * s + in_corner.y * c) * in_meta.x;
+        w = in_pos + vec3(rot.x, 0.0, rot.y);
+    }
     vec3 d = w - u_cam;
     float x = dot(d, u_right), y = dot(d, u_up), z = dot(d, u_fwd);
     v_z = z;
     v_q = in_corner;
     v_col = in_col;
-    v_extra = in_extra;
+    v_extra = vec2(is_wall ? (in_extra.x - 16.0) : in_extra.x, in_extra.y);
     v_yaw = in_meta.y;
     if (z <= u_near) {
         gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
@@ -427,27 +601,74 @@ flat in vec4 v_col;
 flat in vec2 v_extra;
 flat in float v_yaw;
 uniform sampler2D u_pdepth;
+uniform vec2 u_uv_scale;
 out vec4 f_color;
 void main() {
     if (v_z <= 0.05) discard;
-    float sd = texture(u_pdepth, v_uv).r;
-    if (sd >= 900.0 || abs(v_z - sd) > 0.25) discard;
-    float ang = atan(v_q.y, v_q.x);
+    float sd = texture(u_pdepth, v_uv * u_uv_scale).r;
+    if (sd >= 900.0 || abs(v_z - sd) > 0.30) discard;
     int kind = int(v_extra.x + 0.5);
-    float wobble;
-    if (kind == 0) {
-        wobble = 0.78 + 0.11 * sin(ang * 3.0 + v_yaw * 2.7)
-               + 0.07 * cos(ang * 5.0 - v_yaw * 4.1)
-               + 0.04 * sin(ang * 7.0 + v_yaw * 1.9);
-    } else {
-        wobble = 0.86 + 0.14 * sin(ang * 4.0 + v_yaw * 3.0) * cos(ang * 3.0 - v_yaw);
-    }
-    float r = length(v_q) / wobble;
-    if (r >= 1.0) discard;
-    float edge = smoothstep(1.0, kind == 0 ? 0.88 : 0.25, r);
     vec3 rgb = v_col.rgb;
-    if (kind == 0) rgb *= mix(0.68, 0.96, smoothstep(0.0, 0.65, r)) * mix(1.0, 0.72, smoothstep(0.75, 0.98, r));
-    float a = v_col.a * edge;
+    float a = 0.0;
+
+    if (kind == 4) {
+        // Directional bootprint (forefoot pad + heel pad along local Y)
+        vec2 q = v_q;
+        vec2 fore = (q - vec2(0.0, 0.30)) / vec2(0.46, 0.48);
+        vec2 heel = (q - vec2(0.0, -0.46)) / vec2(0.38, 0.34);
+        float d = min(length(fore), length(heel));
+        if (d >= 1.05) discard;
+        float rim = smoothstep(0.78, 0.96, d) * (1.0 - smoothstep(0.96, 1.06, d));
+        float inside = smoothstep(1.0, 0.72, d);
+        float tread = 0.88 + 0.12 * sin(q.y * 28.0);
+        rgb = mix(v_col.rgb * tread, min(vec3(1.0), v_col.rgb * 1.45 + 0.08), rim * 0.65);
+        a = v_col.a * max(inside * 0.72, rim * 0.45);
+    } else if (kind == 5) {
+        // Twin parallel vehicle tyre tread tracks along local Y
+        float ax = abs(v_q.x);
+        float band = smoothstep(0.42, 0.48, ax) * (1.0 - smoothstep(0.86, 0.94, ax));
+        float len_fade = smoothstep(1.0, 0.72, abs(v_q.y));
+        if (band * len_fade <= 0.02) discard;
+        float chev = 0.72 + 0.28 * sin((v_q.y * 18.0 + ax * 8.0) * 1.6);
+        rgb = v_col.rgb * chev;
+        a = v_col.a * band * len_fade * (0.62 + 0.38 * chev);
+    } else if (kind == 6) {
+        // Bullet pockmark: dark deep core + bright chipped rim + tiny star cracks
+        float ang = atan(v_q.y, v_q.x);
+        float star = 0.82 + 0.18 * sin(ang * 5.0 + v_yaw * 3.7) * cos(ang * 3.0 - v_yaw * 2.1);
+        float r = length(v_q) / star;
+        if (r >= 1.0) discard;
+        float hole = smoothstep(0.46, 0.24, r);
+        float chip = smoothstep(0.28, 0.48, r) * (1.0 - smoothstep(0.62, 0.98, r));
+        rgb = mix(min(vec3(1.0), v_col.rgb * 1.85 + 0.14), v_col.rgb * 0.22, hole);
+        a = v_col.a * max(hole * 0.96, chip * 0.68);
+    } else {
+        float ang = atan(v_q.y, v_q.x);
+        float wobble;
+        if (kind == 0) {
+            wobble = 0.78 + 0.11 * sin(ang * 3.0 + v_yaw * 2.7)
+                   + 0.07 * cos(ang * 5.0 - v_yaw * 4.1)
+                   + 0.04 * sin(ang * 7.0 + v_yaw * 1.9);
+        } else {
+            wobble = 0.84 + 0.16 * sin(ang * 4.0 + v_yaw * 3.0) * cos(ang * 3.0 - v_yaw);
+        }
+        float r = length(v_q) / wobble;
+        if (r >= 1.0) discard;
+        float edge = smoothstep(1.0, kind == 0 ? 0.88 : (kind == 2 ? 0.35 : 0.22), r);
+        if (kind == 0) {
+            rgb *= mix(0.68, 0.96, smoothstep(0.0, 0.65, r)) * mix(1.0, 0.72, smoothstep(0.75, 0.98, r));
+        } else if (kind == 1) {
+            // Scorch: dark carbon core with subtle radial soot rays
+            float rays = 0.82 + 0.18 * sin(ang * 9.0 + v_yaw * 5.1);
+            rgb *= mix(0.35, 1.0, smoothstep(0.15, 0.85, r)) * rays;
+        } else if (kind == 2) {
+            // Crater: deep center pit + light dusty blast ring
+            float pit = smoothstep(0.55, 0.18, r);
+            float rim = smoothstep(0.45, 0.68, r) * (1.0 - smoothstep(0.72, 1.0, r));
+            rgb = mix(v_col.rgb, min(vec3(1.0), v_col.rgb * 1.7 + 0.08), rim * 0.55) * mix(1.0, 0.32, pit);
+        }
+        a = v_col.a * edge;
+    }
     if (a <= 0.01) discard;
     f_color = vec4(rgb, a);
 }
@@ -460,10 +681,18 @@ _CORNERS = np.array(((-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0),
 class SkyPass:
     """Horizon-locked GPU night/dawn sky."""
 
-    def __init__(self, ctx):
+    def __init__(self, ctx, mobile_fast=False):
         self.ctx = ctx
-        self._prog = ctx.program(vertex_shader=_SKY_VERT, fragment_shader=_SKY_FRAG)
-        self._star_prog = ctx.program(vertex_shader=_STAR_VERT, fragment_shader=_STAR_FRAG)
+        self._mobile_fast = bool(mobile_fast)
+        from .gles import compile_program as _compile_program
+        if self._mobile_fast:
+            self._prog = _compile_program(
+                ctx, vertex_shader=_SKY_VERT, fragment_shader=_SKY_FRAG_MOBILE,
+                mobile_mediump=True,
+            )
+        else:
+            self._prog = _compile_program(ctx, vertex_shader=_SKY_VERT, fragment_shader=_SKY_FRAG)
+        self._star_prog = _compile_program(ctx, vertex_shader=_STAR_VERT, fragment_shader=_STAR_FRAG)
         quad = np.array((-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0), dtype=np.float32)
         self._vbo = ctx.buffer(quad.tobytes())
         self._vao = ctx.vertex_array(self._prog, [(self._vbo, "2f", "in_pos")])
@@ -502,6 +731,7 @@ class SkyPass:
         t = float(spec.get("t", 0.0))
 
         mrt_fbo.use()
+        ctx.viewport = (0, 0, w, h)
         ctx.color_mask = (True, True, True, True)
         ctx.disable(moderngl.DEPTH_TEST | moderngl.BLEND | moderngl.CULL_FACE)
         p = self._prog
@@ -512,13 +742,34 @@ class SkyPass:
         p["u_t"].value = t
         p["u_top"].value = (top[0] / 255.0, top[1] / 255.0, top[2] / 255.0)
         p["u_bot"].value = (bot[0] / 255.0, bot[1] / 255.0, bot[2] / 255.0)
+        fog = getattr(r, "fog", bot)
+        if "u_fog" in p:
+            p["u_fog"].value = (fog[0] / 255.0, fog[1] / 255.0, fog[2] / 255.0)
         p["u_sodium"].value = ((sod[0] / 255.0, sod[1] / 255.0, sod[2] / 255.0, 1.0)
                                if sod is not None else (0.0, 0.0, 0.0, 0.0))
         p["u_mist"].value = ((mist[0] / 255.0, mist[1] / 255.0, mist[2] / 255.0, 1.0)
                              if mist is not None else (0.0, 0.0, 0.0, 0.0))
         p["u_moon"].value = ((float(moon[0]), float(moon[1]), 1.0, 0.0)
                              if moon else (0.0, 0.0, 0.0, 0.0))
-        p["u_clouds"].value = min(8, int(spec.get("clouds", 0)))
+        p["u_clouds"].value = min(4 if self._mobile_fast else 8, int(spec.get("clouds", 0)))
+        if not self._mobile_fast:
+            p["u_right"].value = tuple(float(x) for x in r.right)
+            p["u_up"].value = tuple(float(x) for x in r.up)
+            p["u_fwd"].value = tuple(float(x) for x in r.fwd)
+            p["u_tan_h"].value = float(getattr(r, "tan_h", 0.7))
+            p["u_tan_v"].value = float(getattr(r, "tan_v", 0.5))
+            import os as _os
+            try:
+                from core.user_settings import SETTINGS as _S
+                _q = int(_S.quality_3d)
+            except Exception:
+                _q = 2
+            _up = (
+                not getattr(r, "_mobile_fast", False)
+                and _q >= 1
+                and _os.environ.get("ACA_SHADER_UPGRADE", "1").strip().lower() not in ("0", "false", "off")
+            )
+            p["u_upgrade"].value = bool(_up)
         self._vao.render(moderngl.TRIANGLE_STRIP)
 
         stars = int(spec.get("stars", 0))
@@ -541,9 +792,11 @@ class SkyPass:
                     self._star_vao = ctx.vertex_array(self._star_prog, [(self._star_vbo, "2f 1f", "in_pos", "in_b")])
                 self._star_vbo.write(arr)
                 color_fbo.use()
+                ctx.viewport = (0, 0, w, h)
                 self._star_prog["u_res"].value = (float(w), float(h))
                 self._star_vao.render(moderngl.POINTS, vertices=len(rows))
         mrt_fbo.use()
+        ctx.viewport = (0, 0, w, h)
 
     def release(self):
         for o in (self._vao, self._vbo, self._star_vao, self._star_vbo):
@@ -558,18 +811,19 @@ class SpriteBatch:
 
     def __init__(self, ctx):
         self.ctx = ctx
-        self._line_prog = ctx.program(vertex_shader=_LINE_VERT, fragment_shader=_LINE_FRAG)
+        from .gles import compile_program as _compile_program
+        self._line_prog = _compile_program(ctx, vertex_shader=_LINE_VERT, fragment_shader=_LINE_FRAG)
         self._line_vbo = ctx.buffer(reserve=1 << 18, dynamic=True)
         self._line_vao = ctx.vertex_array(self._line_prog, [(self._line_vbo, "2f 4f 1f", "in_pos", "in_col", "in_depth")])
 
-        self._spr_prog = ctx.program(vertex_shader=_SPRITE_VERT, fragment_shader=_SPRITE_FRAG)
+        self._spr_prog = _compile_program(ctx, vertex_shader=_SPRITE_VERT, fragment_shader=_SPRITE_FRAG)
         self._spr_vbo = ctx.buffer(reserve=1 << 19, dynamic=True)
         self._spr_vao = ctx.vertex_array(
             self._spr_prog,
             [(self._spr_vbo, "2f 4f 4f 4f 4f 4f", "in_corner", "in_rect", "in_col", "in_core", "in_params", "in_occ")],
         )
 
-        self._surf_prog = ctx.program(vertex_shader=_SURF_VERT, fragment_shader=_SURF_FRAG)
+        self._surf_prog = _compile_program(ctx, vertex_shader=_SURF_VERT, fragment_shader=_SURF_FRAG)
         self._surf_vbo = ctx.buffer(reserve=256, dynamic=True)
         self._surf_vao = ctx.vertex_array(self._surf_prog, [(self._surf_vbo, "2f 2f", "in_pos", "in_uv")])
         self._surf_cache = OrderedDict()
@@ -613,7 +867,7 @@ class SpriteBatch:
         tex = self.ctx.texture((w, h), 4, raw)
         tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
         tex.repeat_x = tex.repeat_y = False
-        if len(self._surf_cache) >= 256:
+        if len(self._surf_cache) >= 512:
             _k, (_sz, old) = self._surf_cache.popitem(last=False)
             try:
                 old.release()
@@ -682,6 +936,7 @@ class SpriteBatch:
         ctx = self.ctx
         pdepth_tex.use(location=_PDEPTH_UNIT)
         self._spr_prog["u_res"].value = (float(r.w), float(r.h))
+        self._spr_prog["u_uv_scale"].value = getattr(r, "_uv_scale", (1.0, 1.0))
         self._spr_prog["u_pdepth"].value = _PDEPTH_UNIT
         n = len(batch)
         arr = np.empty((n * 6, 22), dtype=np.float32)
@@ -708,24 +963,34 @@ class SpriteBatch:
             ctx.blend_func = (moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA, moderngl.ZERO, moderngl.ONE)
         self._spr_vao.render(moderngl.TRIANGLES, vertices=n * 6)
 
-    def _draw_surface_quad(self, r, key, surf, x_px, y_px, w_px, h_px, additive, depth_enc, depth_test=True):
+    def _draw_surface_quad(self, r, pdepth_tex, key, surf, x_px, y_px, w_px, h_px, additive,
+                           depth_enc, depth_test=True, gain=1.0, flip_x=False,
+                           phys_bot=-1.0, phys_top=-1.0):
         import moderngl
         ctx = self.ctx
         tex = self._surf_tex(key, surf)
         tex.use(location=_SURF_UNIT)
+        pdepth_tex.use(location=_PDEPTH_UNIT)
         hw, hh = r.w * 0.5, r.h * 0.5
         x0, x1 = x_px / hw - 1.0, (x_px + w_px) / hw - 1.0
         y0, y1 = 1.0 - y_px / hh, 1.0 - (y_px + h_px) / hh
+        u0, u1 = (1.0, 0.0) if flip_x else (0.0, 1.0)
         verts = np.array((
-            x0, y0, 0.0, 1.0,
-            x1, y0, 1.0, 1.0,
-            x0, y1, 0.0, 0.0,
-            x1, y1, 1.0, 0.0,
+            x0, y0, u0, 1.0,
+            x1, y0, u1, 1.0,
+            x0, y1, u0, 0.0,
+            x1, y1, u1, 0.0,
         ), dtype=np.float32)
         self._surf_vbo.write(verts)
-        self._surf_prog["u_tex"].value = _SURF_UNIT
-        self._surf_prog["u_depth"].value = depth_enc
-        self._surf_prog["u_add"].value = 1.0 if additive else 0.0
+        sp = self._surf_prog
+        sp["u_tex"].value = _SURF_UNIT
+        sp["u_pdepth"].value = _PDEPTH_UNIT
+        sp["u_uv_scale"].value = getattr(r, "_uv_scale", (1.0, 1.0))
+        sp["u_depth"].value = depth_enc
+        sp["u_add"].value = 1.0 if additive else 0.0
+        sp["u_gain"].value = float(gain)
+        sp["u_phys_bot"].value = float(phys_bot)
+        sp["u_phys_top"].value = float(phys_top if phys_top >= 0.0 else phys_bot)
         if depth_test:
             ctx.enable(moderngl.DEPTH_TEST)
             ctx.depth_func = "<="
@@ -746,6 +1011,7 @@ class SpriteBatch:
         ctx = self.ctx
         color_fbo.use()
         w, h = r.w, r.h
+        ctx.viewport = (0, 0, w, h)
         hdr_scale = 1.0 if not getattr(r, "hdr", False) else 1.35
         items = sorted(gpu_items, key=lambda it: it[0])
 
@@ -792,16 +1058,26 @@ class SpriteBatch:
                     add_quads.clear()
                 entries = surf_fn(sx, sy, scale, z)
                 if entries:
-                    for key_s, surf, x0, y0, wp, hp, additive in entries:
+                    for entry in entries:
+                        key_s, surf, x0, y0, wp, hp, additive = entry[:7]
+                        gain = entry[7] if len(entry) > 7 else 1.0
+                        flip_x = bool(entry[8]) if len(entry) > 8 else False
+                        p_bot = float(entry[9]) if len(entry) > 9 else -1.0
+                        p_top = float(entry[10]) if len(entry) > 10 else p_bot
                         if wp > 0 and hp > 0:
-                            self._draw_surface_quad(r, key_s, surf, x0, y0, wp, hp, additive, enc,
-                                                    depth_test=not overlay)
+                            self._draw_surface_quad(
+                                r, pdepth_tex, key_s, surf, x0, y0, wp, hp, additive, enc,
+                                depth_test=not overlay, gain=gain, flip_x=flip_x,
+                                phys_bot=p_bot, phys_top=p_top,
+                            )
                 continue
 
             spec = getattr(fn, "_gl_spec", None)
             if spec is None:
                 continue
             skind = spec["kind"]
+            if skind == "noop":
+                continue
             is_light = bool(getattr(fn, "light", False))
             is_soft = bool(getattr(fn, "light_soft", False))
             occ_bias = float(getattr(fn, "occ_bias", 0.45 if is_light else 0.18))
@@ -927,7 +1203,8 @@ class ParticlePass:
 
     def __init__(self, ctx):
         self.ctx = ctx
-        self._prog = ctx.program(vertex_shader=_PART_VERT, fragment_shader=_PART_FRAG)
+        from .gles import compile_program as _compile_program
+        self._prog = _compile_program(ctx, vertex_shader=_PART_VERT, fragment_shader=_PART_FRAG)
         quad = np.array((-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0), dtype=np.float32)
         self._qbo = ctx.buffer(quad.tobytes())
         self._ibo = ctx.buffer(reserve=1 << 17, dynamic=True)
@@ -963,6 +1240,7 @@ class ParticlePass:
         self._ibo.write(data)
         ctx = self.ctx
         color_fbo.use()
+        ctx.viewport = (0, 0, r.w, r.h)
         pdepth_tex.use(location=_PDEPTH_UNIT)
         p = self._prog
         p["u_cam"].value = tuple(r.cam)
@@ -974,6 +1252,7 @@ class ParticlePass:
         p["u_near"].value = float(r.NEAR)
         p["u_far"].value = float(r._far)
         p["u_pdepth"].value = _PDEPTH_UNIT
+        p["u_uv_scale"].value = getattr(r, "_uv_scale", (1.0, 1.0))
         p["u_hdr_scale"].value = 1.65 if getattr(r, "hdr", False) else 1.0
 
         ctx.disable(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
@@ -1004,7 +1283,8 @@ class DecalPass:
 
     def __init__(self, ctx):
         self.ctx = ctx
-        self._prog = ctx.program(vertex_shader=_DECAL_VERT, fragment_shader=_DECAL_FRAG)
+        from .gles import compile_program as _compile_program
+        self._prog = _compile_program(ctx, vertex_shader=_DECAL_VERT, fragment_shader=_DECAL_FRAG)
         quad = np.array((-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0), dtype=np.float32)
         self._qbo = ctx.buffer(quad.tobytes())
         self._ibo = ctx.buffer(reserve=1 << 16, dynamic=True)
@@ -1040,6 +1320,7 @@ class DecalPass:
         self._ibo.write(data)
         ctx = self.ctx
         color_fbo.use()
+        ctx.viewport = (0, 0, r.w, r.h)
         pdepth_tex.use(location=_PDEPTH_UNIT)
         p = self._prog
         p["u_cam"].value = tuple(r.cam)
@@ -1052,6 +1333,7 @@ class DecalPass:
         p["u_near"].value = float(r.NEAR)
         p["u_far"].value = float(r._far)
         p["u_pdepth"].value = _PDEPTH_UNIT
+        p["u_uv_scale"].value = getattr(r, "_uv_scale", (1.0, 1.0))
         ctx.disable(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
         ctx.depth_mask = False
         ctx.enable(moderngl.BLEND)

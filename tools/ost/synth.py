@@ -523,52 +523,152 @@ def glass(f, dur=4.0):
 
 
 @lru_cache(maxsize=2048)
-def cello(f, dur=1.0, a=0.08, r=0.28):
-    """Bowed solo cello: warm body resonance, expressive vibrato, bow pressure sway."""
+def cello(f, dur=1.0, a=0.09, r=0.35):
+    """Bowed solo cello: warm wood body formants, subtle onset scoop, expressive vibrato."""
     n = int((dur + r) * SR)
+    t = _t(n)
     rng = _rng("cello", f, dur)
-    vib = vibrato(n, 4.9, 0.0055, 0.20, rng.uniform(0, 6))
-    y = 0.7 * saw(f * vib, n) + 0.35 * saw(f * 0.998 * vib, n, 0.25)
-    y = lp(y, 2100) + 0.75 * bp(y, 160, 620)
-    y = y * (1 + 0.08 * smooth_random(n, 6.5, rng)) + 0.025 * bp(noise(n, rng), 1400, 4200)
-    return norm(y) * env(n, a, 0.12, 0.88, r)
+    scoop = 2 ** (-0.28 / 12 * np.exp(-t / 0.055))
+    vib = vibrato(n, 5.0, 0.0052, 0.22, rng.uniform(0, 6))
+    fr = f * scoop * vib
+    src = 0.65 * saw(fr, n) + 0.35 * saw(fr * 0.9985, n, 0.28) + 0.35 * sine(fr, n)
+    body = (0.85 * lp(src, 2400)
+            + 0.70 * bp(src, 110, 260)
+            + 0.60 * bp(src, 260, 620)
+            + 0.30 * bp(src, 950, 1900))
+    bow = 0.014 * bp(noise(n, rng), 1800, 4800) * np.clip(t / 0.04, 0, 1)
+    y = body * (1 + 0.06 * smooth_random(n, 5.5, rng)) + bow
+    return norm(y) * env(n, a, 0.10, 0.90, r)
 
 
 @lru_cache(maxsize=1024)
-def vibra(f, dur=1.5, motor=4.4):
-    """Vibraphone: mellow bar fundamental + 4th partial, soft mallet, tremolo motor."""
-    n = int(min(dur + 1.4, 5.0) * SR)
+def vibra(f, dur=1.5, motor=3.6):
+    """Stereo vibraphone: warm aluminum bar partials, felt mallet, gentle dual-phase motor."""
+    n = int(min(dur + 1.6, 5.5) * SR)
     t = _t(n)
-    y = sine(f, n) + 0.14 * sine(4 * f, n) * np.exp(-t / 0.18)
-    y *= 1 + 0.16 * np.sin(2 * np.pi * motor * t)
-    h = int(0.014 * SR)
-    y[:h] += 0.16 * bp(noise(h, _rng("vib", f)), 700, 2400) * np.linspace(1, 0, h)
-    return norm(y * np.exp(-t / 2.2) * env(n, 0.002, 0, 1, 0.6))
+    rng = _rng("vib", f)
+    bar = (sine(f, n) * np.exp(-t / 2.6)
+           + 0.18 * sine(3.98 * f, n) * np.exp(-t / 0.22)
+           + 0.045 * sine(9.8 * f, n) * np.exp(-t / 0.045))
+    h = int(0.016 * SR)
+    bar[:h] += 0.14 * bp(noise(h, rng), 450, 1700) * np.linspace(1, 0, h) ** 1.4
+    off = int(dur * SR)
+    if off < n:
+        bar[off:] *= np.exp(-np.arange(n - off) / (0.35 * SR))
+    out = np.vstack([bar * (1 + 0.08 * np.sin(2 * np.pi * motor * t)),
+                     bar * (1 + 0.08 * np.cos(2 * np.pi * motor * t))])
+    return norm(out * np.clip(t / 0.002, 0, 1))
 
 
 @lru_cache(maxsize=2048)
-def analog_lead(f, dur=0.5, bright=1900.0, a=0.015, r=0.14):
-    """Detuned analog synth voice with resonant lowpass sweep."""
+def analog_lead(f, dur=0.5, bright=1500.0, a=0.025, r=0.22):
+    """Warm stereo cinema analog synth: detuned saws, sub warmth, musical filter contour."""
     n = int((dur + r) * SR)
     t = _t(n)
-    vib = vibrato(n, 5.2, 0.003, 0.22)
-    y = 0.65 * saw(f * vib, n) + 0.45 * saw(f * 1.005 * vib, n, 0.35) + 0.35 * square(f * 0.5, n)
-    fc = 260 + bright * np.exp(-t / 0.22)
-    y = np.tanh(1.8 * norm(lp_sweep(y, fc, 512)))
-    return norm(y) * env(n, a, 0.15, 0.82, r)
+    rng = _rng("anlead", f, dur)
+    vib = vibrato(n, 4.8, 0.0035, 0.24, rng.uniform(0, 6))
+    fc = 520 + bright * (0.45 + 0.55 * np.exp(-t / 0.35))
+    out = np.zeros((2, n))
+    for ch, det in enumerate((0.9968, 1.0032)):
+        s = (0.65 * saw(f * det * vib, n, rng.uniform())
+             + 0.45 * saw(f * (2.0 - det) * vib, n, rng.uniform())
+             + 0.22 * sine(f * 0.5, n))
+        out[ch] = np.tanh(1.25 * norm(lp_sweep(s, fc, 512)))
+    return norm(out) * env(n, a, 0.12, 0.85, r)
 
 
 @lru_cache(maxsize=2048)
 def upright_bass(f, dur=0.6):
-    """Plucked acoustic double bass: warm fundamental, woody thump."""
-    n = int((dur + 0.2) * SR)
+    """Plucked acoustic contrabass: woody resonance, initial string pitch settle, finger thump."""
+    n = int((dur + 0.28) * SR)
     t = _t(n)
-    y = (sine(f, n) * np.exp(-t / 0.85)
-         + 0.45 * sine(2 * f, n) * np.exp(-t / 0.35)
-         + 0.18 * sine(3 * f, n) * np.exp(-t / 0.16))
-    h = int(0.015 * SR)
-    y[:h] += 0.25 * lp(noise(h, _rng("ubass", f)), 480) * np.linspace(1, 0, h)
-    return norm(y * np.clip(t / 0.003, 0, 1)) * env(n, 0.002, 0, 1, 0.12)
+    rng = _rng("ubass", f)
+    ph = _phase(f * (1 + 0.011 * np.exp(-t / 0.018)), n)
+    y = (np.sin(2 * np.pi * ph) * np.exp(-t / 1.05)
+         + 0.48 * np.sin(4 * np.pi * ph) * np.exp(-t / 0.42)
+         + 0.22 * np.sin(6 * np.pi * ph) * np.exp(-t / 0.19)
+         + 0.09 * np.sin(8 * np.pi * ph) * np.exp(-t / 0.09)
+         + 0.18 * lp(saw(f, n), 280) * np.exp(-t / 0.55))
+    y = y + 0.45 * bp(y, 75, 250)
+    h = int(0.018 * SR)
+    y[:h] += 0.28 * lp(noise(h, rng), 420) * np.linspace(1, 0, h) ** 1.3
+    off = int(dur * SR)
+    if off < n:
+        y[off:] *= np.exp(-np.arange(n - off) / (0.09 * SR))
+    return norm(y * np.clip(t / 0.003, 0, 1))
+
+
+@lru_cache(maxsize=2048)
+def acoustic(f, dur=1.2, bright=0.52):
+    """Warm fingerpicked acoustic guitar: Karplus-Strong body resonance and silky wood decay."""
+    n = int(min(dur + 1.1, 4.5) * SR)
+    t = _t(n)
+    rng = _rng("acou", f)
+    p = max(2, int(round(SR / f - 0.5)))
+    x = np.zeros(n)
+    x[:p] = lp(rng.uniform(-1, 1, p), 1100 + 3800 * bright)
+    a_ = np.zeros(p + 2)
+    a_[0], a_[p], a_[p + 1] = 1.0, -0.4988, -0.4988
+    y = signal.lfilter([1.0], a_, x)
+    y = hp(y, 75) + 0.45 * bp(y, 110, 320) + 0.25 * bp(y, 400, 950)
+    y += 0.14 * sine(f, n) * np.exp(-t / 0.9)
+    off = int(dur * SR)
+    if off < n:
+        y[off:] *= np.exp(-np.arange(n - off) / (0.22 * SR))
+    return norm(y * np.clip(t / 0.002, 0, 1))
+
+
+@lru_cache(maxsize=2048)
+def noir_horn(f, dur=1.2, a=0.07, r=0.32):
+    """Smoky muted flugelhorn/noir trumpet: velvety lowpass warmth, gentle scoop, soft breath."""
+    n = int((dur + r) * SR)
+    t = _t(n)
+    rng = _rng("nhorn", f, dur)
+    scoop = 2 ** (-0.45 / 12 * np.exp(-t / 0.065))
+    vib = vibrato(n, 4.9, 0.0045, 0.26, rng.uniform(0, 6))
+    fr = f * scoop * vib
+    y = 0.72 * saw(fr, n) + 0.35 * sine(fr, n) + 0.25 * saw(fr * 1.002, n, 0.4)
+    fc = 420 + 1150 * (1 - np.exp(-t / 0.11)) * (0.68 + 0.32 * np.exp(-t / 0.65))
+    y = lp_sweep(y, fc, 512) + 0.35 * bp(y, 550, 1300)
+    y = np.tanh(1.15 * norm(y)) + 0.025 * bp(noise(n, rng), 1200, 3400)
+    return norm(y) * env(n, a, 0.14, 0.86, r)
+
+
+@lru_cache(maxsize=2048)
+def violin(f, dur=1.2, a=0.11, r=0.38):
+    """Romantic solo concert violin: silky bow onset, singing vibrato, spruce body formants."""
+    n = int((dur + r) * SR)
+    t = _t(n)
+    rng = _rng("violin", f, dur)
+    scoop = 2 ** (-0.24 / 12 * np.exp(-t / 0.065))
+    vib = vibrato(n, 5.2, 0.0052, 0.25, rng.uniform(0, 6))
+    fr = f * scoop * vib
+    src = 0.68 * saw(fr, n) + 0.32 * saw(fr * 1.0014, n, 0.31) + 0.22 * sine(fr, n)
+    body = (0.70 * lp(src, 3400)
+            + 0.55 * bp(src, 260, 580)
+            + 0.52 * bp(src, 1750, 3200))
+    bow = 0.012 * bp(noise(n, rng), 2400, 6000) * np.clip(t / 0.05, 0, 1)
+    y = body * (1 + 0.055 * smooth_random(n, 5.0, rng)) + bow
+    return norm(y) * env(n, a, 0.10, 0.90, r)
+
+
+@lru_cache(maxsize=1024)
+def basso_choir(f, dur=3.0, vowel="u", a=0.95, r=1.5):
+    """Deep Russian Orthodox liturgical choir: stereo bass voices + subtle oktavist sub-octave."""
+    forms = {"u": ((285, 1.0), (630, 0.36), (2180, 0.08)),
+             "o": ((410, 1.0), (760, 0.45), (2420, 0.11))}[vowel]
+    n = int((dur + r) * SR)
+    rng = _rng("bchoir", f, dur, vowel)
+    out = np.zeros((2, n))
+    for ch in range(2):
+        src = np.zeros(n)
+        for _ in range(4):
+            fr = f * (1 + rng.uniform(-0.0038, 0.0038)) * vibrato(n, rng.uniform(4.2, 5.1), 0.0045, 0.25, rng.uniform(0, 6))
+            src += saw(fr, n, rng.uniform())
+        sub = 0.38 * lp(saw(f * 0.5 * (1 + rng.uniform(-0.002, 0.002)), n, rng.uniform()), 360)
+        y = sum(g * bp(src, fm * 0.86, fm * 1.14) for fm, g in forms) + sub
+        out[ch] = lp(y, 2600) + 0.012 * bp(noise(n, rng), 2200, 4800)
+    return norm(out) * env(n, a, 0, 1, r)
 
 
 # ---------------------------------------------------------------- percussion
@@ -741,55 +841,56 @@ def braam(f, dur=2.5):
 
 @lru_cache(maxsize=64)
 def sub_kick(v=0):
-    """Tight dry kick with fast pitch drop, no booming taiko tail."""
-    n = int(0.32 * SR)
+    """Deep, punchy cinematic kick with warm saturation and tight beater click."""
+    n = int(0.42 * SR)
     t = _t(n)
-    y = np.sin(2 * np.pi * _phase(40 + 135 * np.exp(-t / 0.022), n)) * np.exp(-t / 0.15)
-    c = int(0.006 * SR)
-    y[:c] += 0.45 * bp(noise(c, _rng("skick", v)), 1100, 4400) * np.linspace(1, 0, c)
-    return norm(y)
+    y = np.sin(2 * np.pi * _phase(44 + 125 * np.exp(-t / 0.026), n)) * np.exp(-t / 0.22)
+    c = int(0.008 * SR)
+    y[:c] += 0.42 * lp(noise(c, _rng("skick", v)), 2600) * np.linspace(1, 0, c) ** 1.3
+    return norm(np.tanh(1.35 * y))
 
 
 @lru_cache(maxsize=64)
 def ind_snare(v=0):
-    """Dry metallic industrial snare: tight punch + crisp rattle."""
-    n = int(0.34 * SR)
+    """Punchy acoustic-industrial snare: pitched shell thump + crisp snare wires (no tin-can ring)."""
+    n = int(0.38 * SR)
     t = _t(n)
     rng = _rng("indsn", v)
-    y = 0.85 * sine(215, n) * np.exp(-t / 0.038)
-    y += 0.35 * sine(490, n) * np.exp(-t / 0.045) + 0.2 * sine(745, n) * np.exp(-t / 0.03)
-    y += 1.6 * bp(noise(n, rng), 1500, 8200) * np.exp(-t / 0.095)
-    return norm(y)
+    shell = np.sin(2 * np.pi * _phase(185 + 75 * np.exp(-t / 0.014), n)) * np.exp(-t / 0.052)
+    wires = 1.6 * bp(noise(n, rng), 1400, 6800) * np.exp(-t / 0.115)
+    crack = 1.1 * hp(noise(n, rng), 2400) * np.exp(-t / 0.016)
+    return norm(np.tanh(1.25 * (0.95 * shell + wires + crack)))
 
 
 @lru_cache(maxsize=64)
 def brush(v=0):
-    """Wire brush sweep on snare head."""
-    n = int(0.28 * SR)
+    """Silky wire brush sweep on snare head."""
+    n = int(0.32 * SR)
     t = _t(n)
     rng = _rng("brush", v)
-    y = lp_sweep(hp(noise(n, rng), 1600), 6500 * np.exp(-t / 0.08) + 1800)
-    y *= np.clip(t / 0.025, 0, 1) * np.exp(-t / 0.09)
-    return norm(y)
+    swish = bp(noise(n, rng), 2100, 7200) * np.clip(t / 0.032, 0, 1) * np.exp(-t / 0.105)
+    head = 0.14 * bp(noise(n, rng), 450, 1400) * np.exp(-t / 0.045)
+    return norm(swish + head)
 
 
 @lru_cache(maxsize=64)
 def shaker(v=0):
-    """Dry crisp shaker pulse."""
+    """Soft, natural cabasa/shaker pulse."""
     n = int(0.11 * SR)
     t = _t(n)
-    y = bp(noise(n, _rng("shk", v)), 4500, 11000) * np.clip(t / 0.012, 0, 1) * np.exp(-t / 0.028)
+    y = bp(noise(n, _rng("shk", v)), 3400, 8200) * np.clip(t / 0.018, 0, 1) * np.exp(-t / 0.024)
     return norm(y)
 
 
 @lru_cache(maxsize=64)
 def clave(v=0):
-    """Dry hardwood clave click."""
-    n = int(0.07 * SR)
+    """Warm hardwood rim/clave tap."""
+    n = int(0.065 * SR)
     t = _t(n)
     rng = _rng("clave", v)
-    f = 1920 * rng.uniform(0.98, 1.02)
-    y = sine(f, n) * np.exp(-t / 0.012) + 0.55 * sine(f * 1.48, n) * np.exp(-t / 0.008)
+    f = 1480 * rng.uniform(0.98, 1.02)
+    y = sine(f, n) * np.exp(-t / 0.011) + 0.45 * sine(f * 1.49, n) * np.exp(-t / 0.007)
+    y += 0.25 * bp(noise(n, rng), 900, 2800) * np.exp(-t / 0.004)
     return norm(y * np.clip(t / 0.001, 0, 1))
 
 

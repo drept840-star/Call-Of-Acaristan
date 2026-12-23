@@ -27,7 +27,15 @@ def game_update(keys=None):
         return (0, 0)
     if stage == STAGE_CHOICE:
         return _choice.update(keys)
-    down = bool(keys is not None and keys[pygame.K_RETURN])
+    try:
+        from core.config import get_mouse_pressed as _gmp
+        tap = bool(_gmp()[0])
+    except Exception:
+        tap = False
+    down = bool(
+        (keys is not None and (keys[pygame.K_RETURN] or keys[pygame.K_SPACE] or keys[pygame.K_e]))
+        or tap
+    )
     if down and not _enter_held:
         _flow.advance_stage()
     _enter_held = down

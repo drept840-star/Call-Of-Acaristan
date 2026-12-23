@@ -1,0 +1,6 @@
+Additional bundled pixel typography faces (SIL Open Font License 1.1):
+
+- Jersey15-Regular.ttf: Jersey 15 (Soft Type Project, SIL OFL 1.1) - 15px grid condensed pixel display
+  Source: https://github.com/google/fonts/raw/main/ofl/jersey15/Jersey15-Regular.ttf
+- DepartureMono-Regular.otf: Departure Mono v1.500 (Helena Zhang, SIL OFL 1.1) - 11px grid lo-fi pixel mono
+  Source: https://github.com/rektdeckard/departure-mono/releases/download/v1.500/DepartureMono-1.500.zip

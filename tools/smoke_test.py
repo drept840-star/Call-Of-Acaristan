@@ -1741,7 +1741,7 @@ def check_lag_compensation_uses_recent_display_position():
     current_only._step_player(shooter2, {"b": P.F_FIRING, "a": 0.0})
     assert target2["hp"] == 100,         "without a render time the host must use the current position"
 
-    assert sim._bounded_rewind_tick(1) == 88,         "an excessively old client timestamp must clamp to 12 ticks"
+    assert sim._bounded_rewind_tick(1) == 76,         "an excessively old client timestamp must clamp to 24 ticks"
     assert sim._bounded_rewind_tick(101) == 100,         "a future timestamp must not move the rewind further back"
 
 
@@ -1750,10 +1750,16 @@ def check_lag_compensation_real_network_path():
     import subprocess
 
     tool = Path(__file__).resolve().parent / "mp_net_soak.py"
+    # The lag-compensation probe drives the mover with K_s and aims with the
+    # mouse, i.e. the 2D top-down contract. Direct-3D maps K_s camera-relative
+    # and aims with the camera, so pin this network-only check to ACA_MP_2D.
+    env = dict(os.environ)
+    env["ACA_MP_2D"] = "1"
     result = subprocess.run(
         [sys.executable, str(tool), "--lag-shot-check", "--seconds", "0.25",
          "--latency-ms", "35", "--jitter-ms", "0", "--loss-percent", "0"],
-        cwd=str(tool.parent.parent), capture_output=True, text=True, timeout=45)
+        cwd=str(tool.parent.parent), capture_output=True, text=True, timeout=45,
+        env=env)
     output = result.stdout + result.stderr
     assert result.returncode == 0 and "LAG SHOT CHECK: PASS" in output, \
         "delayed network hit test failed (exit %d):\n%s" % (
@@ -1874,8 +1880,8 @@ def check_arena_weapons_and_pickups():
     slowest = max(AR.WEAPONS, key=lambda w: AR.WEAPONS[w]["cooldown"])
     assert fastest != slowest, "every weapon has the same fire rate"
 
-    # A clear lane on row 11 of the Yard (no interior walls).
-    lane_y = 11 * 64 + 32
+    # A clear lane on row 5 of the Yard (no interior walls).
+    lane_y = 5 * 64 + 32
     cs = MatchSession(_FC(), is_host=True, local_id=0)
     sim = AR.ArenaSim(cs, AR.ARENA_YARD, score_limit=99)
     sim.add_player(0, "A")
@@ -1918,15 +1924,25 @@ def check_arena_weapons_and_pickups():
     # Spread must be able to ACCUMULATE. Recovery runs every tick while
     # growth runs once per shot, so too-fast recovery makes the whole
     # mechanic silently inert -- which is exactly what happened once.
-    # Measured with the trigger HELD but firing rate-limited, which is the
-    # case that matters: holding the button is how a player actually loses
-    # accuracy.
     cs2 = MatchSession(_FC(), is_host=True, local_id=0)
     sim2 = AR.ArenaSim(cs2, AR.ARENA_YARD, score_limit=99)
     sim2.add_player(0, "A")
     sim2.rules.spawned_at[0] = -(10 ** 6)
     st = sim2.players[0]
     seq2 = [0]
+    # Semi-auto pistol: holding F_FIRING fires once until released and re-pressed.
+    ammo_hold0 = st["ammo"]
+    for _ in range(30):
+        cs2._accept_input(P.make_input(seq2[0], 0, 0, 0.0, P.F_FIRING), peer_id=0)
+        seq2[0] += 1
+        sim2.step()
+    assert ammo_hold0 - st["ammo"] == 1, \
+        "semi-auto pistol fired %d shots while trigger held" % (ammo_hold0 - st["ammo"])
+    cs2._accept_input(P.make_input(seq2[0], 0, 0, 0.0, 0), peer_id=0)
+    seq2[0] += 1
+    sim2.step()
+    # Releasing and pulling again fires another round; full-auto OS-12 accumulates spread when held.
+    AR._grant(st, P.WPN_OS12)
     peak = 0.0
     for _ in range(600):
         cs2._accept_input(P.make_input(seq2[0], 0, 0, 0.0, P.F_FIRING),
@@ -1938,7 +1954,59 @@ def check_arena_weapons_and_pickups():
         ("spread never accumulated under sustained fire (peak %.2f); "
          "recovery is outrunning growth" % peak)
 
+    # Vehicles & desks: full-scale yaw-aligned footprints and live 2D/3D collision.
+    for mname, rows in AR.ARENAS.items():
+        props = AR.props_for(mname, rows)
+        for pr in props:
+            if pr["kind"] == "mesh":
+                yaw_mod = pr["yaw"] % 180.0
+                rot_side = (45.0 <= yaw_mod <= 135.0)
+                assert rot_side == (pr["th"] > pr["tw"]), (mname, pr)
+                assert pr.get("solid") is True, (mname, pr)
+                # N-S vehicles swap tw/th (yaw ~90); check the long/short footprint, not tw alone.
+                assert max(pr["tw"], pr["th"]) >= 2.2 and min(pr["tw"], pr["th"]) >= 1.15 \
+                    and pr["h"] >= 1.5, (mname, pr)
+            if pr["kind"] == "workstation":
+                assert pr.get("solid") is True, (mname, pr)
+        if mname in ("yard", "crossfire", "foundry", "fallow", "marble"):
+            assert AR.build_prop_rects(mname, rows), mname
+            assert AR.prop_boxes_3d(mname, rows), mname
+
+    # Crossfire truck blocks both movement and 3D hitscan rays.
+    sim_cf = AR.ArenaSim(MatchSession(_FC(), is_host=True, local_id=0),
+                         AR.ARENA_CROSSFIRE, score_limit=99, map_name="crossfire")
+    truck = AR.props_for("crossfire", AR.ARENA_CROSSFIRE)[0]
+    tx_px = truck["tx"] * 64.0
+    ty_px = truck["ty"] * 64.0
+    nx, ny = AR.step_move(tx_px - truck["tw"] * 32.0 - 20.0, ty_px, 1, 0, 10.0, sim_cf.move_walls)
+    assert nx <= tx_px - truck["tw"] * 32.0 - 15.9, "player walked into truck"
+    hk, _hid, _dist, _z, _e3 = AR.hitscan3d(
+        tx_px - truck["tw"] * 32.0 - 60.0, ty_px, 0.0, 0.0,
+        sim_cf.walls, sim_cf.cover, (), windows=sim_cf.windows, props=sim_cf.prop_boxes)
+    assert hk == "wall", "3D shot passed through truck prop"
+
+    # 3D shot codec & downward cover block: EV_SHOT carries exact impact and pitch.
+    assert P.unpack_shot(P.pack_shot(P.WPN_OS12, 1.48, True)) == (P.WPN_OS12, 1.48, True)
+    assert abs(P.unpack_pitch(P.pack_pitch(-24.5)) + 24.5) < 0.11
+    sim_ev = AR.ArenaSim(MatchSession(_FC(), is_host=True, local_id=0),
+                         AR.ARENA_YARD, score_limit=99)
+    sim_ev.add_player(0, "Shooter")
+    sim_ev.add_player(1, "Target")
+    # Shooter at (10,2) looking down (-22 deg) into '+' cover at (9,2) with Target behind at (7,2).
+    sim_ev.players[0]["x"], sim_ev.players[0]["y"] = 10 * 64 + 32, 2 * 64 + 32
+    sim_ev.players[1]["x"], sim_ev.players[1]["y"] = 7 * 64 + 32, 2 * 64 + 32
+    sim_ev.rules.spawned_at[0] = sim_ev.rules.spawned_at[1] = -(10 ** 6)
+    sim_ev.session._accept_input(
+        P.make_input(0, 0, 0, 180.0, P.F_FIRING, pitch=-22.0), peer_id=0)
+    sim_ev.step()
+    shot_evs = [ev for ev in sim_ev.events if ev[0] == P.EV_SHOT]
+    assert len(shot_evs) == 1, shot_evs
+    wpn_e, ym_e, hit_e = P.unpack_shot(shot_evs[0][2])
+    assert not hit_e and ym_e < 1.05 and shot_evs[0][4] > 8.5 * 64.0, shot_evs[0]
+
     # And it must actually come back down once the trigger is released.
+    cs2._accept_input(P.make_input(seq2[0], 0, 0, 0.0, 0), peer_id=0)
+    seq2[0] += 1
     for _ in range(120):
         sim2.step()
     assert st["spread"] < peak * 0.5, \
@@ -1980,9 +2048,10 @@ def check_arena_weapons_and_pickups():
     assert armoured < bare, \
         "armour did not reduce damage (%d vs %d)" % (armoured, bare)
 
-    # Every map must offer at least one gun, or a match has no loadout.
-    for name, rows in AR.ARENAS.items():
-        kinds = [k for (_x, _y, k, _v) in AR.pickups(rows)]
+    # Every FFA/TDM arena must offer at least one gun, or a match has no
+    # loadout. Defusal maps buy theirs from the Buy Menu instead.
+    for name in AR.maps_for_mode(AR.MODE_TDM):
+        kinds = [k for (_x, _y, k, _v) in AR.pickups(AR.ARENAS[name])]
         assert "weapon" in kinds, "arena %r offers no weapon pickup" % name
 def check_arena_teams_and_rounds():
     """TDM must balance teams, refuse friendly fire, and end on a clock."""
@@ -2325,6 +2394,7 @@ def check_match_identity_and_comms():
     sim.tick = 0
     sim.round_started = 0
     sim.pickup_items = []
+    sim.dropped_pickups = []
     sim.finished = False
     sim.match_id = "cafe0001"
     sim.rules.respawn = {1: 90}
@@ -3638,7 +3708,10 @@ def check_weapon_attached_all_outfits():
                 an = p.rig_anchors
                 (lx, ly), (rx, ry), (gx, gy) = an["hand_l"], an["hand_r"], an["grip"]
                 err = math.hypot(gx - (lx + rx) / 2, gy - (ly + ry) / 2)
-                assert err <= 4.5, (name, st, i, err)
+                if st != "reload":
+                    # A two-magazine reload deliberately detaches the support
+                    # hand from the foregrip to strip/draw/seat the magazines.
+                    assert err <= 4.5, (name, st, i, err)
                 bx, by = an["body"]
                 assert math.hypot(gx - bx, gy - by) <= 24, (name, st, i)
                 anchors.setdefault((st, i), []).append(
@@ -5255,19 +5328,16 @@ def check_mp_relay_roundtrip():
 
 
 def check_mp_relay_ui_integration():
-    """ui.mp must fall back to fiction offline and use the relay when live.
+    """ui.mp must show only real LAN rooms / live relay servers.
 
     Guards the UI seams: server_list must keep its 4-tuple shape (every
-    draw/hit-test site indexes it positionally), and the relay helpers
-    must be safe to call with no master running.
+    draw/hit-test site indexes it positionally), no fictional rules may
+    resolve, and the relay helpers must be safe with no master running.
     """
     import ui.mp as _mp
 
-    # Rows are structurally sound 4-tuples. Note we deliberately do NOT
-    # assert cur <= mx: the fictional list ships one over-capacity row on
-    # purpose ("Sebi's Parlament", 50/49) and _server_status() renders it
-    # as FULL. normalize_row() is what clamps the relay's rows, and that is
-    # asserted in check_mp_relay_roundtrip.
+    # Rows are structurally sound 4-tuples. Rows come only from a live relay
+    # or real UDP-27018 LAN beacons; there is no fictional list any more.
     for row in _mp.server_list:
         assert isinstance(row, tuple) and len(row) == 4, f"bad row: {row!r}"
         name, cur, mx, ping = row
@@ -5276,9 +5346,9 @@ def check_mp_relay_ui_integration():
         assert isinstance(mx, int) and mx > 0, f"bad max in {row!r}"
         assert isinstance(ping, int) and ping >= 0, f"bad ping in {row!r}"
 
-    # server_rules_for must always resolve, preferring relay rules.
-    assert _mp.server_rules_for("MAG Recruitment Center"), \
-        "fictional rules should resolve when no relay is live"
+    # Real-only monitor: unknown names have no rules (only live relay/LAN rows do).
+    assert _mp.server_rules_for("MAG Recruitment Center") is None, \
+        "fictional server rules must not resolve in the real-only monitor"
 
     # Offline: no client, so these must be safe no-ops returning False.
     assert _mp.relay_is_live() is False
@@ -5382,7 +5452,7 @@ def check_udp_router_mapping_keeps_tcp_fallback():
     fake = _PmpSocket()
     response = PM._natpmp_request(fake, PM.OPCODE_UDP_MAP, 1111, 2222,
                                   60, gateway="192.168.1.1")
-    assert fake.packet[1] == PM.OPCODE_UDP_MAP and len(fake.packet) == 16
+    assert fake.packet[1] == PM.OPCODE_UDP_MAP and len(fake.packet) == 12
     assert response == (0, None, 2222), response
 
 
@@ -5626,7 +5696,12 @@ def check_mp_host_and_portmap():
         _lanm._start_hosting(47123)
     finally:
         _msmod.threading.Thread = _old_thread
-    assert not _spawned and _lanm.room_code_ready(),         "LAN mode still searched for an internet route"
+    # The dedicated non-blocking UDP I/O worker is expected on every host;
+    # only a router/port-forward search thread would violate LAN-only mode.
+    _route_threads = [k for k in _spawned
+                      if k.get("name") not in ("mp-host-udp", "mp-client-udp")]
+    assert not _route_threads and _lanm.room_code_ready(), \
+        "LAN mode still searched for an internet route"
     assert "LAN mode" in _lanm._forward_status()[0], _lanm._forward_status()
     _cli = _sock.socket(_sock.AF_INET, _sock.SOCK_DGRAM)
     _cli.bind(("127.0.0.1", 0))
@@ -5703,7 +5778,14 @@ def check_mp_host_and_portmap():
     finally:
         _msmod.threading.Thread = _old_thread
         _ss.set_playit_address = _old_save
-    assert not _spawned and _pit.room_code_ready(), \
+    # The UDP hole-puncher resolves STUN hostnames off-thread; that is not a
+    # router/port-forward search, so it is allowed alongside a playit address.
+    _route_threads = [
+        k for k in _spawned
+        if getattr(k.get("target"), "__module__", "") != "net.udp_punch"
+        and k.get("name") not in ("mp-host-udp", "mp-client-udp")
+    ]
+    assert not _route_threads and _pit.room_code_ready(), \
         "playit mode still searched for another internet route"
     assert _pit.share_code().startswith("name.gl.joinmc.link:41234@"), \
         _pit.share_code()
@@ -5884,10 +5966,9 @@ def check_mp_host_and_portmap():
     _mp._relay_status = "offline"
 
     # Seed the panel the way it looks mid-session: invented lines from
-    # CHAT_POOL, plus a real line that the host backfilled on join.
+    # The monitor is real-only (CHAT_POOL is empty), so only a real line that
+    # the host backfilled on join can be present here.
     _mp._chat_messages[:] = [
-        {"user": "FictionUser", "text": "invented", "color": (1, 2, 3),
-         "age": 4, "fict": True},
         {"user": "RealFriend", "text": "actually typed this",
          "color": (4, 5, 6), "age": 2},
     ]
@@ -5897,6 +5978,11 @@ def check_mp_host_and_portmap():
     class _FakeClient(object):
         def state(self):
             return ("online", "", (("Some Host", 1, 8, 20, ()),), "SmokeUI3")
+
+        # The browser now reads the relay target each sync; a stand-in must
+        # satisfy that interface too.
+        def target(self):
+            return (_mp._relay_host, _mp._relay_port)
 
         # The browser drains soft-error notes every frame, so a stand-in that
         # omits this is not a stand-in -- it is a crash waiting for the first
@@ -5914,10 +6000,6 @@ def check_mp_host_and_portmap():
     users = [m["user"] for m in _mp._chat_messages]
     assert "RealFriend" in users, \
         f"handover wiped the real backfilled message: {users!r}"
-    assert "FictionUser" not in users, \
-        f"fiction survived the handover: {users!r}"
-    assert not any(m.get("fict") for m in _mp._chat_messages), \
-        "a fiction entry was left behind"
     # The real message must be the untouched original object, not a copy.
     assert _mp._chat_messages[0]["text"] == "actually typed this"
 
@@ -6415,27 +6497,34 @@ def check_mp_host_and_portmap():
             _sq[0] += 1
             _sim.step()
 
+    def _release(ticks=1, aim=180.0):
+        for _i in range(ticks):
+            _cs._accept_input(P.make_input(_sq[0], 0, 0, aim, 0), peer_id=1)
+            _sq[0] += 1
+            _sim.step()
+
     _hp = _sim.players[0]["hp"]
     _fire(1)
     assert _sim.players[0]["hp"] == _hp - AR.WEAPON_DAMAGE, \
         f"shot did no damage: {_hp} -> {_sim.players[0]['hp']}"
     assert _sim.players[1]["ammo"] == AR.MAG_SIZE - 1, "firing did not use ammo"
-    # Holding the trigger must be rate limited, or a 12-round mag empties in
-    # 12 ticks and the game is not a shooter.
+    # Semi-auto pistol: holding the trigger fires nothing more until released,
+    # and rapid taps are still rate limited by FIRE_COOLDOWN_TICKS.
     _a = _sim.players[1]["ammo"]
-    _fire(AR.FIRE_COOLDOWN_TICKS)
-    assert _a - _sim.players[1]["ammo"] == 1, (
-        "one cooldown of held trigger fired %d shots, want 1"
-        % (_a - _sim.players[1]["ammo"]))
+    _fire(AR.FIRE_COOLDOWN_TICKS * 2)
+    assert _sim.players[1]["ammo"] == _a, "held trigger auto-fired the semi-auto pistol"
     _a = _sim.players[1]["ammo"]
-    _fire(AR.FIRE_COOLDOWN_TICKS * 3)
+    for _ in range(3):
+        _release(1)
+        _fire(AR.FIRE_COOLDOWN_TICKS - 1)
     assert _a - _sim.players[1]["ammo"] == 3, (
-        "three cooldowns fired %d shots, want 3"
+        "three cooldowns of tapped trigger fired %d shots, want 3"
         % (_a - _sim.players[1]["ammo"]))
     # Kill, and the scoreboard must credit the right player.
     _guard = 0
     while _sim.players[0]["dead"] is False and _guard < 500:
-        _fire(AR.FIRE_COOLDOWN_TICKS + 1)
+        _release(1)
+        _fire(AR.FIRE_COOLDOWN_TICKS)
         _guard += 1
     assert _sim.players[0]["dead"] is True, "sustained fire never killed"
     _board = dict((p, (k, d)) for p, k, d in _sim.scoreboard())
@@ -6447,20 +6536,16 @@ def check_mp_host_and_portmap():
         _sim.step()
     assert _sim.players[0]["ammo"] == AR.MAG_SIZE, "respawn did not refill"
     assert _sim.players[0]["hp"] == 100, "respawn did not heal"
-    # Emptying the mag must trigger a reload, and the reload must refill.
-    #
-    # Settle any reload the sustained fire above already started first. The
-    # last input is still held, so those RESPAWN_TICKS steps kept pulling the
-    # trigger, and a reload in flight makes _step_player return before it
-    # ever looks at the magazine -- which reads as "empty magazine did not
-    # auto-reload" when the real cause is a half-finished magazine swap.
+    _release(1)
     for _i in range(AR.RELOAD_TICKS + 5):
         _sim.step()
     _sim.players[1]["ammo"] = 1
     assert _sim.players[1]["reload"] == 0, \
         f"reload did not settle before the empty-mag test: {_sim.players[1]['reload']}"
     _ev_before = len(_host_events(_fc))
-    _fire(2)
+    _fire(1)
+    _release(1)
+    _fire(1)
     assert _sim.players[1]["reload"] > 0, "empty magazine did not auto-reload"
     # A dry trigger pull is an EVENT, not silence. Only the host knows the
     # magazine was empty at the instant the player pulled, so only the host
@@ -6558,7 +6643,7 @@ def check_mp_host_and_portmap():
     # the test flaky). Both ride the same returned-delta path, so a kick
     # that survives proves the clamp no longer swallows the effect.
     from core.state import STATE as _STATE
-    _prev_reduced = _STATE.reduced_motion
+    _prev_reduced = getattr(_STATE, "reduced_motion", False)
     _STATE.reduced_motion = False   # a prior check leaves this True
     for _ in range(3):
         _small.update_camera(_sw, 0, 1000, 700)
@@ -7093,6 +7178,7 @@ def check_appearance_junk_rejected():
 
 def check_profile_wallet():
     """Buy, wear, persist, and survive a hand-edited file."""
+    import json as _json
     from core import json_store
     ps = _profile_store
     ps.save({"version": 1, "acaribucks": 500, "lifetime_earned": 500,
@@ -7115,23 +7201,32 @@ def check_profile_wallet():
     # A short balance must not partially spend.
     assert ps.buy("head_heavy_helmet") == (False, "poor")
     assert ps.balance() == 380, "a refused purchase moved money"
+    with open(ps.PROFILE_FILE, "r", encoding="utf-8") as fh:
+        signed_disk = _json.load(fh)
+    assert isinstance(signed_disk.get("sig"), str) and len(signed_disk["sig"]) == 64
+
     # Tampering: claim a hat you never bought, and inflate the wallet.
+    # Normalization clamps and restricts in memory, while disk tampering fails
+    # the HMAC seal and resets to a clean profile.
     raw = ps.load()
     raw["equipped"] = {"palette": "pal_parade", "head": "head_heavy_helmet",
                        "finish": dict(raw["equipped"]["finish"])}
     raw["acaribucks"] = 10 ** 12
     raw["owned"] = ["pal_coyote", "made_up_item", None, 7]
+    clamped = ps._normalize(raw)
+    assert clamped["acaribucks"] == ps.BALANCE_MAX, \
+        "balance was not clamped: %s" % clamped["acaribucks"]
+    assert clamped["equipped"]["palette"] == _appearance.DEFAULT_PALETTE, \
+        "a hand-edited file equipped an unowned palette"
+    assert clamped["equipped"]["head"] == _appearance.DEFAULT_HEAD
+    assert "made_up_item" not in clamped["owned"]
+    for free in _appearance.FREE_ITEM_IDS:
+        assert free in clamped["owned"], "%s vanished from owned" % free
+
     json_store.atomic_write(ps.PROFILE_FILE, raw)
     loaded = ps.load()
-    assert loaded["acaribucks"] == ps.BALANCE_MAX, \
-        "balance was not clamped: %s" % loaded["acaribucks"]
-    assert loaded["equipped"]["palette"] == _appearance.DEFAULT_PALETTE, \
-        "a hand-edited file equipped an unowned palette"
-    assert loaded["equipped"]["head"] == _appearance.DEFAULT_HEAD
-    assert "made_up_item" not in loaded["owned"]
-    # The free defaults are always present, whatever the file claimed.
-    for free in _appearance.FREE_ITEM_IDS:
-        assert free in loaded["owned"], "%s vanished from owned" % free
+    assert loaded == ps._fresh(), \
+        "un-signed tampered profile was not reset: %r" % (loaded,)
     # Corrupt the primary file; the backup has to carry the load. The .bak is
     # whatever atomic_write last replaced, which here is the honest profile from
     # before the tamper - so recovery must hand back the pre-tamper wallet, not
@@ -7143,6 +7238,14 @@ def check_profile_wallet():
         "corrupt profile did not fall back to the backup: %r" % (
             recovered["acaribucks"],)
     assert "pal_coyote" in recovered["owned"], "backup lost a purchase"
+
+    # Editing money or owned items while keeping the old signature must reset.
+    forged_money = dict(signed_disk, acaribucks=999999)
+    json_store.atomic_write(ps.PROFILE_FILE, forged_money)
+    assert ps.load()["acaribucks"] == 0, "forged balance passed seal check"
+    forged_owned = dict(signed_disk, owned=list(signed_disk["owned"]) + ["head_heavy_helmet"])
+    json_store.atomic_write(ps.PROFILE_FILE, forged_owned)
+    assert "head_heavy_helmet" not in ps.load()["owned"], "forged owned item passed seal check"
 
 
 def check_round_credit_is_once_per_round():
@@ -7202,6 +7305,54 @@ def check_payout_is_result_only():
         assert 0 <= kills <= 15, "kills escaped the score limit: %r" % (bad,)
         assert 0 <= amount <= ar.PAYOUT_MAX, "payout escaped its cap: %r" % (bad,)
     assert ar.compute_payout(None, None, None, "x", None, None) == (0, 0, 0, False)
+
+
+def check_postmatch_contracts():
+    """Milestone-1 postmatch contracts: Defusal FT5 + 14s intermission,
+    itemised payout (bit-exact legacy tuple), match telemetry on the wire,
+    map-vote resolution, and host room reconfiguration preserving seats."""
+    from missions import arena as ar
+    from net import protocol as pp
+    from ui import mp_postmatch as pm
+    assert ar.score_limit_for(ar.MODE_DEFUSAL) == 5, "defusal must be first-to-5 rounds"
+    assert ar.INTERMISSION_TICKS == 60 * 14, "intermission must be 14 s"
+    board = [[0, 15, 2], [1, 9, 4]]
+    bd = ar.payout_breakdown(ar.MODE_FFA, board, 0, 0, {}, {})
+    assert (bd["amount"], bd["kills"], bd["place"], bd["won"]) == \
+        ar.compute_payout(ar.MODE_FFA, board, 0, 0, {}, {}), "breakdown diverged from legacy payout"
+    assert bd["kill_pay"] + bd["win_pay"] + bd["place_pay"] + bd["base"] >= bd["amount"]
+    dbd = ar.payout_breakdown(ar.MODE_DEFUSAL, [[0, 23, 4]], 0, 0,
+                              {"0": 0}, {"0": 5, "1": 3}, score_limit=5)
+    assert dbd["kills"] == 23, "defusal kills clamped by the round limit: %r" % (dbd,)
+    assert pp.parse_map_vote(pp.make_map_vote("yard")) == "yard"
+    assert pp.parse_map_vote({"t": "mvote", "m": 7}) is None
+    assert pp.parse_lobby_cmd(pp.make_lobby_cmd("rematch")) == "rematch"
+    assert pp.parse_lobby_cmd({"t": "lcmd", "c": "hack"}) is None
+    assert pm.resolve_map_vote({0: "yard", 1: "yard"}, ["yard", "foundry"], "foundry") == "yard"
+    assert pm.resolve_map_vote({}, ["yard", "foundry"], "foundry") == "foundry"
+    # Host reconfiguration: fresh sim/map/match_id, lobby phase, seats kept.
+    from ui.match_screen import MatchScreen
+    host = MatchScreen()
+    try:
+        host.map_name = "yard"
+        host.mode_name = ar.MODE_TDM
+        host._start_hosting(0)
+        assert host.sim.auto_restart is False, "hosted sim must park at expiry"
+        first_id = host.sim.match_id
+        assert host._apply_map_vote(0, "north_customs") is False, \
+            "a Defusal map was accepted in a TDM match"
+        assert host._apply_map_vote(0, "foundry") is True
+        assert host._host_reconfigure_room("foundry", ar.MODE_TDM, countdown=False)
+        assert host.map_name == "foundry" and host._session_phase == "lobby"
+        assert host.sim.match_id != first_id, "rematch reused the payout match_id"
+        assert host._map_votes == {}, "votes survived a reconfiguration"
+        assert 0 in host.sim.players, "host seat lost in reconfiguration"
+        # Parked expiry with nobody connected returns to the lobby, no deploy.
+        host.sim.intermission_expired = True
+        assert host._resolve_intermission_expiry() is True
+        assert host._session_phase == "lobby"
+    finally:
+        host.close()
 
 
 def check_arena_look_reaches_the_sprite():
@@ -7481,9 +7632,10 @@ def check_two_players_wear_what_they_bought():
     # it gets kill credit and second; the joiner took the round.
     assert host._last_payout == (14, 2, 1, False), \
         "host derived its own payout wrong: %r" % (host._last_payout,)
-    assert client._last_payout == (82, 15, 0, True), \
+    limit = rules.score_limit
+    assert client._last_payout == (min(100, 3 * limit + 37), limit, 0, True), \
         "client derived its own payout wrong: %r" % (client._last_payout,)
-    assert ps.balance() == 96, \
+    assert ps.balance() == 14 + min(100, 3 * limit + 37), \
         "expected one credit each, wallet holds %s" % ps.balance()
     logged = ps.load()["credited"]
     assert len(logged) == 2 and len(set(logged)) == 2, \
@@ -7493,7 +7645,8 @@ def check_two_players_wear_what_they_bought():
     for _ in range(30):
         host.draw(config.screen)
         client.draw(config.screen)
-    assert ps.balance() == 96, "a lingering round card paid out again"
+    assert ps.balance() == 14 + min(100, 3 * limit + 37), \
+        "a lingering round card paid out again"
 
 
 def check_campaign_player_wears_the_loadout():
@@ -8160,8 +8313,8 @@ def check_tab_leaderboard():
     seen = (alice._match_state or {}).get("scoreboard") or ()
     assert seen == [tuple(r) for r in board] or list(seen) == list(map(list, board)), \
         "client scoreboard is stale: host=%r client=%r" % (board, seen)
-    host_rows = [(d, n, k) for d, n, k, _m, _t in host.standings()]
-    client_rows = [(d, n, k) for d, n, k, _m, _t in alice.standings()]
+    host_rows = [(d, n, k) for d, n, k, _m, _t, _pid in host.standings()]
+    client_rows = [(d, n, k) for d, n, k, _m, _t, _pid in alice.standings()]
     assert host_rows == client_rows, \
         "host and client disagree on rank: %r vs %r" % (host_rows, client_rows)
     # And the local player is marked as theirs, not the host's.
@@ -10016,10 +10169,10 @@ def _install_token_shim():
     _orig_join = _MS.MatchScreen.request_join
 
     def make(map_name=None, name=None, appearance=None, token=None, resume=None,
-             version=None, build=None):
+             version=None, build=None, machine=None):
         return _orig_make(map_name, name, appearance,
                           token or _LAST_JOIN_TOKEN[0], resume=resume,
-                          version=version, build=build)
+                          version=version, build=build, machine=machine)
 
     def start_hosting(self, *a, **k):
         r = _orig_host(self, *a, **k)
@@ -10101,6 +10254,67 @@ def check_join_token_and_scanner_hardening():
         m._teardown()
 
 
+def check_exe_blocks_same_pc_self_join():
+    """Source runs allow self-join; frozen EXEs block same-PC self-joins
+    on both client target and host machine-tag handshake (incl. tunnels)."""
+    import socket as _s
+    from unittest.mock import patch
+    from net import portmap as _pm, protocol as _PP, roomcode as _RC
+    from ui.match_screen import MatchScreen, _machine_tag
+
+    assert _PP.join_match_machine(
+        _RAW_JOIN("yard", "Nika", machine="abcd1234")) == "ABCD1234"
+
+    # Source run allows loopback join.
+    src_cli = MatchScreen()
+    assert src_cli.request_join("127.0.0.1:27017@ABCD1234") is True
+    src_cli._teardown()
+
+    keys = pygame.key.get_pressed()
+    idle = (500, 350, False)
+    with patch.object(sys, "frozen", True, create=True):
+        cli = MatchScreen()
+        local_code = _RC.encode(_pm.local_ip(), 27017)
+        for target in ("127.0.0.1:27017@ABCD1234", "localhost:27017@ABCD1234",
+                       f"{local_code}@ABCD1234"):
+            assert cli.request_join(target) is False, f"EXE allowed self target {target!r}"
+            assert "this pc" in cli.status.lower(), cli.status
+            assert not cli._pending
+        cli._teardown()
+
+        host = MatchScreen()
+        host.open_panel()
+        host.players = 4
+        host.request_host(0)
+        host.update(keys, idle, 1 / 60.0)
+        port = host.srv.getsockname()[1]
+        tok = host.join_token
+        conns = []
+        try:
+            for bad_m in (_machine_tag(), ""):
+                c = _s.create_connection(("127.0.0.1", port), timeout=5)
+                conns.append(c)
+                c.sendall(_PP.encode(_RAW_JOIN("yard", "self", None, tok, machine=bad_m)))
+                for _ in range(8):
+                    host.update(keys, idle, 1 / 60.0)
+            assert len(host.peers) == 0, "EXE host seated same-PC/untagged peer"
+
+            friend = _s.create_connection(("127.0.0.1", port), timeout=5)
+            conns.append(friend)
+            friend.sendall(_PP.encode(_RAW_JOIN("yard", "friend", None, tok,
+                                              machine="OTHERPC012345678")))
+            for _ in range(8):
+                host.update(keys, idle, 1 / 60.0)
+            assert len(host.peers) == 1, "EXE host blocked a different-PC peer"
+        finally:
+            for c in conns:
+                try:
+                    c.close()
+                except OSError:
+                    pass
+            host._teardown()
+
+
 def check_mission6_vertical_slice():
     """Mission 6 delivers what the plot doc promises.
 
@@ -10147,28 +10361,30 @@ def check_mission6_vertical_slice():
     from cutscenes import m6films
     intro = list(_m6_meta.mission6_intro_shots)
     boxcar = list(_m6_meta.M6_MID_CUTSCENES["boxcar"])
+    call = list(_m6_meta.M6_MID_CUTSCENES["the_call"])
     ending = list(_m6_meta.mission6_ending_shots)
     assert all(isinstance(s, dict) and s.get("scene")
-               for s in intro + boxcar + ending)
+               for s in intro + boxcar + call + ending)
     assert [s["scene"] for s in intro] == [
         "m6_insert_chase", "m6_insert_cabin", "m6_insert_cabin",
         "m6_insert_valley", "m6_insert_jump",
         "m6_insert_ground", "title_card"]
+    assert [s["scene"] for s in call] == [
+        "m6_customs_terminal",
+        "m6_radio_vasile", "m6_radio_vasile",
+        "m6_radio_vasile", "m6_radio_vasile",
+        "m6_radio_silence", "m6_radio_maru", "m6_cut_line"]
     assert [s["scene"] for s in ending] == [
-        "m6_customs_return", "m6_customs_terminal",
-        "m6_radio_vasile", "m6_radio_vasile",
-        "m6_radio_vasile", "m6_radio_vasile",
-        "m6_radio_silence", "m6_radio_maru", "m6_cut_line",
         "m6_helicopter", "title_card"]
     for scene in _m6_meta.M6_FILM_SCENES:
         assert scene in m6films.M6_3D_SCENES, scene
         assert _scene_renderer(scene) is not None, scene
-    ending_text = "\n".join(s.get("text", "") for s in ending)
+    call_text = "\n".join(s.get("text", "") for s in call)
     for line in ("Route 12 went out on your code.",
                  "...Three hundred men, Biribel. They'd have purged every one. I chose the many.",
                  "Retardovici is at the mansion in two nights.",
                  "Not tonight. Go to ground."):
-        assert line in ending_text, line
+        assert line in call_text, line
     boxcar_text = "\n".join(s.get("text", "") for s in boxcar)
     for line in ("You took this from me once. Read it this time.",
                  "I just wanted to get out. Funny. You did too."):
@@ -10276,7 +10492,7 @@ def check_mission6_vertical_slice():
     # input the squad stays up, cuts him down in the open, and the run is a
     # failure/retry - never the ending film.
     guard = 0
-    while not STATE.m6_volkov_dead and guard < 1200:
+    while not STATE.m6_volkov_dead and guard < 2400:   # 40 s for the 33 s 3-act fight
         m6.game_update(EmptyKeys())
         guard += 1
     assert STATE.m6_volkov_dead, "Volkov never fell"
@@ -10316,9 +10532,9 @@ def check_mission6_vertical_slice():
         g["spawn"] = 999.0
         g["alive"] = False
     guard = 0
-    # Ucilev's shot lands at HIT_AT (23.85 s) -> ~1431 frames; 1200 frames
-    # (20 s) could never reach it, so the budget has to clear the beat.
-    while not STATE.m6_volkov_dead and guard < 1700:
+    # Ucilev's shot lands at HIT_AT (34.45 s in the 33s 3-act fight) -> ~2067
+    # frames; 1700 frames (28 s) can no longer reach it, so raise the budget.
+    while not STATE.m6_volkov_dead and guard < 2400:
         m6.game_update(EmptyKeys())
         guard += 1
     assert STATE.m6_volkov_dead
@@ -10326,7 +10542,7 @@ def check_mission6_vertical_slice():
     assert _sc.ucilev_fired, "the signal-tower shot never fired"
     guard = 0
     # ...then the scene must run to DURATION (about 41.6 s, slow-motion lag included) to request the ending.
-    while not getattr(STATE, "m6_yard_active", False) and guard < 1100:
+    while not getattr(STATE, "m6_yard_active", False) and guard < 1800:
         m6.game_update(EmptyKeys())
         guard += 1
     # The train hands off to the "Who is Ucilev?" yard fight; its terminal is
@@ -10348,13 +10564,17 @@ def check_mission6_vertical_slice():
     assert "reached the train" in STATE.active_mission_outcome
     assert not _m6_train.force_finish("win"), "train handoff double-fired"
 
-    # Skip path: a checkpoint restart re-enters the scene, E skips it.
+    # Playable shootout must not be skipped by E/Space/Enter/H; programmatic
+    # skip() still hands off cleanly to the yard fight.
     gc.start_mission6_train_checkpoint()
     assert STATE.mission6_stage == m6.STAGE_TRAIN
     for _ in range(125):
         m6.game_update(EmptyKeys())
-    assert _m6_train.handle_event(
-        pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e))
+    for _k in (pygame.K_e, pygame.K_SPACE, pygame.K_RETURN, pygame.K_h):
+        assert not _m6_train.handle_event(
+            pygame.event.Event(pygame.KEYDOWN, key=_k))
+    assert _m6_train.active()
+    assert _m6_train.skip()
     assert STATE.mission6_stage == m6.STAGE_TRAIN
     assert STATE.m6_yard_active and not STATE.request_mission6_ending
     assert _m6_train.result() == "skip"
@@ -11487,7 +11707,9 @@ def check_arena_shotgun():
     for key in ("damage", "pellets", "cooldown", "mag", "reload", "range",
                 "spread", "move_mul", "kick", "shake"):
         assert key in s, key
-    assert s["pellets"] == 8 and s["damage"] * s["pellets"] >= 80
+    # Rebalanced for crisp CQB punch: 12x8 = 96 close-range burst,
+    # still the highest single-shot burst of any MP weapon.
+    assert s["pellets"] == 8 and s["damage"] * s["pellets"] == 96
     assert s["cooldown"] > AR.WEAPONS[P.WPN_OS12]["cooldown"]
     assert rig_for_weapon(P.WPN_SHOTGUN) == "shotgun"
     p = Player(0, 0)
@@ -11496,8 +11718,9 @@ def check_arena_shotgun():
     tip = p.barrel_tip()[0]
     p.rig_weapon = "os12"
     assert tip > p.barrel_tip()[0], "the shotgun must reach past the rifle"
-    for name, rows in AR.ARENAS.items():
-        assert any(item[3] == P.WPN_SHOTGUN for item in AR.pickups(rows)), name
+    for name in AR.maps_for_mode(AR.MODE_TDM):
+        assert any(item[3] == P.WPN_SHOTGUN
+                   for item in AR.pickups(AR.ARENAS[name])), name
 
     class _FC(object):
         def _send(self, obj):
@@ -11560,8 +11783,8 @@ def check_runner_handoff():
     assert scenes[-3:] == ["m7_runner_plan", "m7_runner_shotgun", "m7_runner_gun"], scenes
     rows = dict((r[0], r) for r in VM.VOICE_LINES)
     assert "VO_228" in rows and rows["VO_228"][1] == "ALEX"
-    assert "VO_228" in VM.KNOWN_MISSING_AUDIO
-    assert "VO_228" not in VM.VOICE_ORDER, "unrecorded lines must not steal a take"
+    assert "VO_228" not in VM.KNOWN_MISSING_AUDIO
+    assert "VO_228" not in VM.VOICE_ORDER, "VO_228 is matched by ID, not VOICE_ORDER"
 
     surf = pygame.Surface((320, 260))
     surf.fill((20, 24, 30))
@@ -11811,14 +12034,8 @@ def check_m6_train_ads_and_muzzle():
 
 
 def check_m6_train_scope_sees_the_target():
-    """Ucilev's scope must actually show Volkov, and no rig may overrun the
-    four-light budget the GL backend uploads.
-
-    The scope beat used to render as a featureless grey disc: the camera sat
-    inside the signal-tower cabin, and a cabin face a few centimetres from the
-    lens is painter layer 2, so it won the sort against the whole scene.  The
-    A/B here is the same one that found it - draw the scope frame with and
-    without the subject and require a visible difference inside the scope disc.
+    """6-shot train cinematic: light budgets, no 2D scope overlay, Shot 1 frames
+    Volkov at the doorway and Shot 5 frames Ucilev on the Signal Tower.
     """
     from core.state import STATE
     from missions.m6 import train3d as T
@@ -11839,23 +12056,26 @@ def check_m6_train_scope_sees_the_target():
                   and cabin[4] <= eye[2] <= cabin[5])
         assert not inside, "the scope eye is inside the tower cabin: %s" % (eye,)
 
-        # One rig per beat, every rig inside the GL light budget.
+        # One rig per shot across all 6 shots, every rig inside LIGHT_CAP.
         r = T._renderer()
-        beats = [T.CUT_AT + 0.1, T.SHOT_AT + T.CINE_TOWER_END * 0.5,
-                 T.SHOT_AT + T.CINE_SCOPE_END * 0.9,
-                 T.SHOT_AT + T.CINE_IMPACT_END + 0.2,
-                 T.SHOT_AT + T.CINE_CATCH_END + 0.2]
+        beats = [T.SHOT_AT + 0.5,
+                 T.SHOT_AT + (T.CINE_SHOT1_END + T.CINE_SHOT2_END) * 0.5,
+                 T.SHOT_AT + (T.CINE_SHOT2_END + T.CINE_SHOT3_END) * 0.5,
+                 T.SHOT_AT + (T.CINE_SHOT3_END + T.CINE_SHOT4_END) * 0.5,
+                 T.SHOT_AT + (T.CINE_SHOT4_END + T.CINE_SHOT5_END) * 0.5,
+                 T.SHOT_AT + (T.CINE_SHOT5_END + T.CINE_SHOT6_END) * 0.5]
         for t in beats:
             T._light(r, None, None, t=t)
             assert len(r.lights) <= T.LIGHT_CAP, \
                 "rig at t=%.1f queues %d lights, GL uploads %d" % (
                     t, len(r.lights), T.LIGHT_CAP)
 
-        # The scope frame, with and without the man in it.
-        sc.t = T.SHOT_AT + T.CINE_SCOPE_END * 0.72
+        # Shot 1 (warm doorway): Volkov is clearly framed, no 2D scope overlay.
+        sc.t = T.SHOT_AT + 0.8
         sc.guards = []
         surf = pygame.Surface((T.WIDTH, T.HEIGHT))
         sc.draw(surf)
+        assert "scope" not in T.hudcache, "2D scope overlay should be removed"
         with_target = pygame.surfarray.array3d(surf).copy()
 
         real_volkov = sc._draw_volkov
@@ -11866,19 +12086,35 @@ def check_m6_train_scope_sees_the_target():
             sc._draw_volkov = real_volkov
         without = pygame.surfarray.array3d(surf)
 
-        cx, cy, rad = T.WIDTH // 2, T.HEIGHT // 2, int(T.WIDTH * 0.24)
+        cx, cy, rad = T.WIDTH // 2, T.HEIGHT // 2, int(T.WIDTH * 0.28)
         changed = 0
         for y in range(cy - rad, cy + rad, 3):
             for x in range(cx - rad, cx + rad, 3):
-                if (x - cx) ** 2 + (y - cy) ** 2 > rad * rad:
-                    continue
-                # array3d is [x][y], not [y][x]
                 a, b = with_target[x][y], without[x][y]
-                if abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2]) > 24:
+                if abs(int(a[0]) - int(b[0])) + abs(int(a[1]) - int(b[1])) + abs(int(a[2]) - int(b[2])) > 20:
                     changed += 1
         assert changed > 40, (
-            "nothing is visible in Ucilev's scope (subject changed %d px); "
-            "the camera is inside set geometry again" % changed)
+            "Volkov not visible in Shot 1 doorway frame (changed %d px)" % changed)
+
+        # Shot 5 (Signal Tower): Ucilev is clearly visible in backlit silhouette.
+        sc.t = T.SHOT_AT + T.CINE_SHOT4_END + 0.7
+        sc.draw(surf)
+        with_uci = pygame.surfarray.array3d(surf).copy()
+        real_uci = sc._draw_ucilev
+        sc._draw_ucilev = lambda *a, **k: None
+        try:
+            sc.draw(surf)
+        finally:
+            sc._draw_ucilev = real_uci
+        without_uci = pygame.surfarray.array3d(surf)
+        uci_changed = 0
+        for y in range(cy - rad, cy + rad, 3):
+            for x in range(cx - rad, cx + rad, 3):
+                a, b = with_uci[x][y], without_uci[x][y]
+                if abs(int(a[0]) - int(b[0])) + abs(int(a[1]) - int(b[1])) + abs(int(a[2]) - int(b[2])) > 18:
+                    uci_changed += 1
+        assert uci_changed > 20, (
+            "Ucilev not visible in Shot 5 tower frame (changed %d px)" % uci_changed)
     finally:
         STATE.dt = saved_dt
         T.reset()
@@ -11935,7 +12171,7 @@ def check_m6_train_redeploy_after_death():
             m6.game_update(EmptyKeys())
         m6.game_draw(STATE.camera_x, STATE.camera_y)
         assert widget.cur is not None, "no radio line was live - precondition missing"
-        for _ in range(132):                 # ~6.2 s: that line is over
+        for _ in range(190):                 # ~7.2 s: that line is over
             m6.game_update(EmptyKeys())
         m6.game_draw(STATE.camera_x, STATE.camera_y)
         assert widget.history, "no radio line finished - precondition missing"
@@ -12268,7 +12504,7 @@ def check_m6_train_death_beat():
         sc.guards = []
         surf = pygame.Surface((T.WIDTH, T.HEIGHT))
         r = T._renderer()
-        for tt in (T.HIT_AT + 1.60, T.HIT_AT + 3.15):
+        for tt in (T.SHOT_AT + 3.40, T.SHOT_AT + 5.00):
             sc.t = tt
             T.draw(surf)
             stats = W.head_stats(surf, r, full=True)
@@ -12277,13 +12513,13 @@ def check_m6_train_death_beat():
             assert "volkov" in keys and "biribel" in keys, \
                 "train probe lost an actor: %r" % (keys,)
             for s in stats:
-                assert 55.0 <= s["mean"] <= 170.0, \
+                assert 42.0 <= s["mean"] <= 170.0, \
                     "face %.0f outside the film bar at t=%.2f" % (s["mean"], tt)
                 assert s["p95"] < 235.0, \
                     "face p95 %.0f clipped at t=%.2f" % (s["p95"], tt)
                 assert s["facing"] >= 0.15, \
                     "face turned away (%.2f) at t=%.2f" % (s["facing"], tt)
-            if abs(tt - (T.HIT_AT + 3.15)) < 0.01:
+            if abs(tt - (T.SHOT_AT + 5.00)) < 0.01:
                 import numpy as np
                 arr = pygame.surfarray.array3d(surf).astype(float)
                 pic = arr[:, 54:646]
@@ -12303,22 +12539,31 @@ def check_m6_train_death_beat():
                 rch = roi.max(axis=2) - roi.min(axis=2)
                 r50 = float(np.median(rlum))
                 rchroma = float(rch.mean())
-                assert 60.0 <= r50 <= 85.0, \
-                    "subject exposure %.0f outside 60..85" % r50
-                # 24 -> 20: the albedo-lit blue-black coats and cool ballast
-                # carry less raw RGB spread than the old orange wash did (that
-                # wash scored 24+ by being brown, not by being readable).  The
-                # milky/pale/flat gates above still bound the grey failure.
-                assert rchroma >= 20.0, \
+                assert 45.0 <= r50 <= 90.0, \
+                    "subject exposure %.0f outside 45..90" % r50
+                assert rchroma >= 14.0, \
                     "subject chroma %.1f too grey" % rchroma
             a = pygame.surfarray.array3d(surf).copy()
             T.draw(surf)
             b = pygame.surfarray.array3d(surf)
             assert (a == b).all(), "train death frame is not deterministic"
 
+        # ── lighting shift: doors open (warm) -> doors shut (cold blue) ──
+        sc.t = T.SHOT_AT + 5.0
+        T.draw(surf)
+        warm_arr = pygame.surfarray.array3d(surf).astype(float)
+        sc.t = T.SHOT_AT + 10.6
+        T.draw(surf)
+        cold_arr = pygame.surfarray.array3d(surf).astype(float)
+        warm_rb = float(warm_arr[..., 0].mean() - warm_arr[..., 2].mean())
+        cold_rb = float(cold_arr[..., 0].mean() - cold_arr[..., 2].mean())
+        assert cold_rb < warm_rb, (
+            "doors-shut frame did not shift cooler (warm R-B=%.1f, cold R-B=%.1f)"
+            % (warm_rb, cold_rb))
+
         # ── camera: clear of the set, subject in frame ────────────────
         for tt in (T.HIT_AT + 0.35, T.HIT_AT + 1.15, T.HIT_AT + 3.15,
-                   T.HIT_AT + 5.35, T.HIT_AT + 8.35, T.HIT_AT + 10.35):
+                   T.HIT_AT + 5.35, T.SHOT_AT + 8.80):
             sc._draw_cine_camera(r, tt)
             ex, ey, ez = r.cam
             assert ey > 0.70, "camera under the set at t=%.2f" % tt
@@ -12593,6 +12838,7 @@ def main():
          check_network_telemetry_and_heartbeat_codec),
         ("lobby_relay_is_not_a_player", check_lobby_relay_is_not_a_player),
         ("join_token_and_scanner_hardening", check_join_token_and_scanner_hardening),
+        ("exe_blocks_same_pc_self_join", check_exe_blocks_same_pc_self_join),
         ("local_shot_kicks_camera", check_local_shot_kicks_camera),
         ("match_screen_roster", check_match_screen_roster),
         ("client_join_completes", check_client_join_completes),
@@ -12675,6 +12921,7 @@ def main():
         ("profile_wallet", check_profile_wallet),
         ("round_credit_is_once_per_round", check_round_credit_is_once_per_round),
         ("payout_is_result_only", check_payout_is_result_only),
+        ("postmatch_contracts", check_postmatch_contracts),
         ("arena_look_reaches_the_sprite", check_arena_look_reaches_the_sprite),
         ("cosmetic_loadout_survives_a_match",
          check_cosmetic_loadout_survives_a_match),

@@ -307,7 +307,7 @@ def _run_lag_shot_check(host, client, proxy=None):
 
     # Let that setup snapshot traverse the same proxy before moving anyone.
     ready = False
-    for _ in range(120):
+    for _i in range(120):
         host.update(idle, no_mouse, dt)
         client.update(idle, no_mouse, dt)
         world = client.sess.sample_world() or {}
@@ -443,6 +443,10 @@ def main(argv=None):
         host.update(keys, idle_mouse, 1.0 / 60.0)
         if host.mode != "hosting" or host.srv is None:
             raise RuntimeError("host failed to start: %s" % host.status)
+        # Keep every datagram on the impairment proxy: the new direct-P2P
+        # candidate exchange would otherwise bypass it with zero latency and
+        # invalidate both the lag-shot and TCP-fallback checks.
+        host._send_host_udp_candidates = lambda peer: False
         target = ("127.0.0.1", host.srv.getsockname()[1])
         for i in range(1, args.players):
             proxy = TcpImpairmentProxy(
@@ -454,6 +458,10 @@ def main(argv=None):
             client = MatchScreen()
             client.open_panel()
             client.player_name = "SOAK-%02d" % i
+            client._send_client_udp_candidates = lambda: False
+            if args.block_udp:
+                # Punching would bypass the blocked proxy entirely: force TCP.
+                client._start_client_udp = lambda token: False
             client.request_join("127.0.0.1:%d@%s" %
                                 (proxy.port, host.join_token))
             clients.append(client)

@@ -354,8 +354,7 @@ def draw_notebook_inspection():
         (0, 8, stamp_txt.get_width() + 4, stamp_txt.get_height() + 4),
         2,
     )
-    rotated = pygame.transform.rotate(stamp_surf, -18)
-    screen.blit(rotated, (panel_x + panel_w - 190, panel_y + 8 + slide_offset))
+    rotated = pygame.transform.rotate(stamp_surf, -14)
     pygame.draw.rect(screen, (20, 16, 10), (panel_x, panel_y, panel_w, 44))
     pygame.draw.line(
         screen,
@@ -454,7 +453,11 @@ def draw_notebook_inspection():
         ("INSERT", "1 loose leaf - water-damaged, ROUTE 12 legible"),
         ("STATUS", "RECOVERED"),
     ]
+    val_max_w = (panel_x + panel_w - 22) - (rx + 14)
+    status_y = ry
     for key, val in evidence:
+        if key == "STATUS":
+            status_y = ry
         ks = font_terminal_small.render(key, True, (110, 105, 90))
         screen.blit(ks, (rx + 8, ry))
         if key == "STATUS":
@@ -463,9 +466,27 @@ def draw_notebook_inspection():
             vcol2 = (220, 160, 60)
         else:
             vcol2 = (190, 185, 165)
-        vs = font_terminal_small.render(val, True, vcol2)
-        screen.blit(vs, (rx + 16, ry + 15))
-        ry += 38
+        # Word-wrap long evidence values inside the right column so nothing overflows
+        words = val.split(" ")
+        lines, cur = [], ""
+        for w_tok in words:
+            trial = (cur + " " + w_tok).strip()
+            if cur and font_terminal_small.size(trial)[0] > val_max_w:
+                lines.append(cur)
+                cur = w_tok
+            else:
+                cur = trial
+        if cur:
+            lines.append(cur)
+        vy = ry + 14
+        for ln in lines:
+            vs = font_terminal_small.render(ln, True, vcol2)
+            screen.blit(vs, (rx + 14, vy))
+            vy += 15
+        ry = vy + 7
+    # Stamp cleanly in open space right of STATUS: RECOVERED (above quote divider)
+    screen.blit(rotated, (panel_x + panel_w - rotated.get_width() - 16,
+                          status_y - 56 + slide_offset))
     ry += 4
     pygame.draw.line(screen, (70, 60, 35), (rx, ry), (panel_x + panel_w - 20, ry), 1)
     ry += 10
@@ -1179,27 +1200,26 @@ def draw_safe_keypad():
         pygame.draw.circle(screen, (50, 52, 55), (sx, sy), 5, 1)
         pygame.draw.line(screen, (40, 42, 45), (sx - 3, sy - 1), (sx + 3, sy + 1), 1)
         
-    # Blinking status LED (Green for power/ready)
+    # Blinking status LED (Green for power/ready), clear of right corner screw
     led_color = (50, 255, 100) if (ticks // 400) % 2 == 0 else (15, 80, 30)
-    pygame.draw.circle(screen, led_color, (panel_x + panel_w - 32, panel_y + 16), 4)
-    # LED label
+    pygame.draw.circle(screen, led_color, (panel_x + panel_w - 30, panel_y + 15), 4)
     led_lbl = font_terminal_small.render(_T("hud.pwr"), True, (110, 115, 120))
-    screen.blit(led_lbl, (panel_x + panel_w - 62, panel_y + 10))
-    
+    screen.blit(led_lbl, (panel_x + panel_w - 38 - led_lbl.get_width(), panel_y + 9))
+
     status_lbl = font_terminal_small.render(
-        _T("hud.secure_console_access_level_1"), True, (110, 115, 120)
+        _T("hud.secure_console_access_level_1"), True, (124, 130, 136)
     )
-    screen.blit(status_lbl, (panel_x + 16, panel_y + 8))
+    screen.blit(status_lbl, (panel_x + 24, panel_y + 9))
     pygame.draw.line(
         screen,
-        (35, 40, 45),
-        (panel_x + 10, panel_y + 24),
-        (panel_x + panel_w - 10, panel_y + 24),
+        (45, 50, 56),
+        (panel_x + 12, panel_y + 26),
+        (panel_x + panel_w - 12, panel_y + 26),
         1,
     )
     header = font_speaker.render(_T("hud.safe_keypad"), True, C_ORANGE)
     screen.blit(
-        header, (panel_x + panel_w // 2 - header.get_width() // 2, panel_y + 28)
+        header, (panel_x + panel_w // 2 - header.get_width() // 2, panel_y + 30)
     )
     display_x = panel_x + 30
     display_y = panel_y + 64
@@ -1265,17 +1285,30 @@ def draw_safe_keypad():
             screen.blit(lbl, (lbl_x, lbl_y))
             _keypad_buttons_ref.append((rect, label))
     handle_keypad_click._buttons = _keypad_buttons_ref
-    hint = font_terminal_small.render(_T("hud.esc_cancel"), True, (120, 110, 90))
+    cancel_rect = pygame.Rect(panel_x + panel_w // 2 - 74, panel_y + panel_h - 32, 148, 24)
+    cancel_hover = cancel_rect.collidepoint(mouse_pos)
+    pygame.draw.rect(screen, (44, 34, 30) if cancel_hover else (24, 24, 28), cancel_rect, border_radius=3)
+    pygame.draw.rect(screen, C_ORANGE if cancel_hover else (82, 74, 62), cancel_rect, 1, border_radius=3)
+    hint = font_terminal_small.render(_T("hud.esc_cancel"), True, (220, 200, 170) if cancel_hover else (140, 130, 110))
     screen.blit(
-        hint, (panel_x + panel_w // 2 - hint.get_width() // 2, panel_y + panel_h - 22)
+        hint,
+        (
+            cancel_rect.centerx - hint.get_width() // 2,
+            cancel_rect.centery - hint.get_height() // 2,
+        ),
     )
+    _keypad_buttons_ref.append((cancel_rect, "ESC"))
 def handle_keypad_click(pos):
     if not STATE.safe_keypad_active:
         return
     buttons = getattr(handle_keypad_click, "_buttons", [])
     for rect, label in buttons:
         if rect.collidepoint(pos):
-            if label == "ENT":
+            if label == "ESC":
+                STATE.safe_keypad_active = False
+                pygame.mouse.set_visible(False)
+                return
+            elif label == "ENT":
                 _play_ui_type_tick(0.09)
                 _submit_safe_keypad_code()
             elif label == "DEL":
@@ -1472,7 +1505,11 @@ def draw_objective_panel(surface, text, x=20, y=None):
     Body moved to ``engine.ui.std.objective_banner`` (A-009 shim); long
     objectives still wrap inside the panel instead of overflowing the map.
     """
-    return _objective_banner.draw(surface, text, THEME, x=x, y=y)
+    from core import subtitles_i18n as _i18n
+    return _objective_banner.draw(
+        surface, _i18n.tr_objective(str(text)), THEME, x=x, y=y,
+        label=_i18n.tr_objective_label(),
+    )
 
 
 def draw_pinned_radio(surface, pinned_texts=None, x=20):
@@ -1485,4 +1522,4 @@ def draw_pinned_radio(surface, pinned_texts=None, x=20):
     accepted for back-compat and ignored.
     """
     from ui.radio import draw_radio
-    return draw_radio(surface)
+    return draw_radio(surface, anchor="upper_left", minimal=True)

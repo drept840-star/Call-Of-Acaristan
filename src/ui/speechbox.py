@@ -25,6 +25,7 @@ import math
 import pygame
 
 from core.config import WIDTH, HEIGHT, LETTER_H
+from core import subtitles_i18n as _i18n
 from engine.core import now_ms as _now_ms
 from engine.text import T as _T
 from ui import pixfont
@@ -217,8 +218,9 @@ def draw_box(surface, speaker, text, shown, total=None, prompt=True, show_name=T
     False = "ANALYZING FILE...", None = no prompt (timeline-owned lines).
     ``pips`` = (index, count) beat progress. ``bottom`` defaults to the top
     of the bottom letterbox band."""
-    text = text or ""
-    total = len(text) if total is None else total
+    orig_text = text or ""
+    text = _i18n.tr_line(orig_text)
+    shown, total = _i18n.tr_shown(orig_text, text, shown, total)
     now = _now_ms() if clock is None else clock
     st = _box_state
     if now - st["last"] > REOPEN_GAP_MS or now < st["last"]:
@@ -243,7 +245,7 @@ def draw_box(surface, speaker, text, shown, total=None, prompt=True, show_name=T
     s.fill(STRIP_RGBA, (0, lift, sw, strip_h))
     s.fill(acc, (0, lift, sw, u))
     if names:
-        _tab(s, f_tab, _R._base(speaker), acc, 20 * u, 0, u)
+        _tab(s, f_tab, _i18n.tr_speaker(_R._base(speaker)), acc, 20 * u, 0, u)
     if pips:
         idx, cnt = pips
         cnt = max(1, min(int(cnt), 24))
@@ -304,9 +306,10 @@ def reset_box():
 def draw_caption(surface, speaker, text, shown=None, band=None, clock=None):
     """Film subtitle centred in the bottom letterbox band (draw AFTER the
     letterbox). ``shown=None`` shows the whole line."""
-    text = text or ""
-    if not text and not speaker:
+    orig_text = text or ""
+    if not orig_text and not speaker:
         return None
+    text = _i18n.tr_line(orig_text)
     now = _now_ms() if clock is None else clock
     sw, sh = surface.get_size()
     scale = _scale(surface)
@@ -329,7 +332,7 @@ def draw_caption(surface, speaker, text, shown=None, band=None, clock=None):
         surface.fill((0, 0, 0), (0, y - u, sw, top - y + u))
     acc = _R.accent_for(speaker, (255, 150, 60))
     if names:
-        name = _R._base(speaker)
+        name = _i18n.tr_speaker(_R._base(speaker))
         tw = f_tab.size(name)[0] + 10 * u
         talk = _vo_busy()
         x = (sw - tw - (16 * u if talk else 0)) // 2
@@ -337,7 +340,7 @@ def draw_caption(surface, speaker, text, shown=None, band=None, clock=None):
         if talk:
             _bars(surface, r.right + 3 * u, y + (tab_h - 5 * u) // 2, u, acc, now, "talk")
         y += head
-    n = len(text) if shown is None else max(0, min(len(text), int(shown)))
+    n = len(text) if shown is None else _i18n.tr_shown(orig_text, text, shown)[0]
     vis = _typed_rows(rows, n)
     sh_off = max(1, u // 2)
     ink = SYSTEM_RGB if _is_system(speaker) and speaker else TEXT_RGB

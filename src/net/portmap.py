@@ -25,6 +25,7 @@ LAN address, and the player can forward the port by hand.
 """
 
 import ipaddress
+import json
 import os
 import socket
 import struct
@@ -32,6 +33,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
+import urllib.request
 import xml.etree.ElementTree as ET
 
 SSDP_ADDR = "239.255.255.250"
@@ -40,6 +42,7 @@ SSDP_TARGETS = (
     "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
     "urn:schemas-upnp-org:service:WANIPConnection:1",
     "urn:schemas-upnp-org:service:WANPPPConnection:1",
+    "urn:schemas-upnp-org:device:InternetGatewayDevice:2",
 )
 
 NATPMP_PORT = 5351
@@ -52,6 +55,7 @@ WAN_SERVICES = (
     "urn:schemas-upnp-org:service:WANIPConnection:1",
     "urn:schemas-upnp-org:service:WANIPConnection:2",
     "urn:schemas-upnp-org:service:WANPPPConnection:1",
+    "urn:schemas-upnp-org:service:WANPPPConnection:2",
 )
 
 
@@ -64,10 +68,11 @@ class ForwardResult(object):
     """
 
     def __init__(self, ok, method=None, external_ip=None, error="", guidance="",
-                 udp_ok=None):
+                 udp_ok=None, external_port=None):
         self.ok = ok
         self.method = method
         self.external_ip = external_ip
+        self.external_port = external_port
         self.error = error
         self.guidance = guidance
         # None means the caller requested only TCP (legacy use); True/False
@@ -274,20 +279,20 @@ def is_private(addr):
 
 def _natpmp_request(sock, opcode, internal_port=0, external_port=0,
                     lifetime=0, gateway=None):
-    """Send one NAT-PMP request, return (result_code, external_ip, mapped_port).
+    """Send one RFC 6886 NAT-PMP request, return (result_code, external_ip, mapped_port).
 
-    The 8-byte header is version (1), opcode (1), result code (2), and
-    epoch (4).
-    A mapping request appends internal port, external port (both network
-    byte order) and lifetime.
+    Request formats (RFC 6886):
+      * External Address (opcode 0): 2 bytes (version, opcode).
+      * Port Mapping (opcode 1 UDP / 2 TCP): 12 bytes (version, opcode,
+        reserved=0, internal_port, external_port, lifetime).
+    Responses always begin with an 8-byte header: version (1), opcode|0x80 (1),
+    result code (2), and epoch (4).
     """
-    epoch = int(time.time()) - 1900
     if opcode in (OPCODE_MAP, OPCODE_UDP_MAP):
-        body = (struct.pack("!HH", internal_port, external_port)
-                + struct.pack("!I", lifetime))
+        pkt = struct.pack("!BBHHHI", NATPMP_VERSION, opcode, 0,
+                          internal_port, external_port, lifetime)
     else:
-        body = b""
-    pkt = struct.pack("!BBHI", NATPMP_VERSION, opcode, 0, epoch) + body
+        pkt = struct.pack("!BB", NATPMP_VERSION, opcode)
     if not gateway:
         raise ValueError("NAT-PMP requires the default router address")
     sock.sendto(pkt, (gateway, NATPMP_PORT))
@@ -338,19 +343,20 @@ def try_natpmp(internal_port, lifetime=3600, protocol="TCP"):
     except OSError as exc:
         return ForwardResult(False, error="socket: %s" % exc)
     try:
-        result, ext_ip, _mapped = _natpmp_request(
+        ext_ip = None
+        result, ext_reply, _mapped = _natpmp_request(
             sock, OPCODE_EXTERNAL, gateway=gateway)
-        if result != 0:
-            return ForwardResult(False, error=_NATPMP_ERRORS.get(
-                result, "code %d" % result))
+        if result == 0:
+            ext_ip = ext_reply
         opcode = OPCODE_UDP_MAP if str(protocol).upper() == "UDP" else OPCODE_MAP
-        result, _ip, _mapped = _natpmp_request(
+        result, _ip, mapped = _natpmp_request(
             sock, opcode, internal_port, internal_port, lifetime,
             gateway=gateway)
         if result != 0:
             return ForwardResult(False, external_ip=ext_ip,
                                  error=_NATPMP_ERRORS.get(result, "code %d" % result))
-        return ForwardResult(True, method="natpmp", external_ip=ext_ip)
+        return ForwardResult(True, method="natpmp", external_ip=ext_ip,
+                             external_port=mapped or internal_port)
     except (OSError, socket.timeout) as exc:
         return ForwardResult(False, error="no NAT-PMP gateway (%s)" % (exc or "timeout"))
     finally:
@@ -362,11 +368,22 @@ def try_natpmp(internal_port, lifetime=3600, protocol="TCP"):
 def _ssdp_discover(timeout=3.0):
     """Return the LOCATION URL(s) of UPnP IGDs on the LAN."""
     found = []
+    per_target = min(1.0, max(0.2, float(timeout)))
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
-        sock.settimeout(timeout)
+        # On multi-homed Windows hosts (WSL/Hyper-V/VPN/VirtualBox), an unbound
+        # multicast socket often leaves via a virtual NIC instead of the LAN.
+        lip = _local_ip()
+        if lip and lip != "127.0.0.1":
+            try:
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF,
+                                socket.inet_aton(lip))
+                sock.bind((lip, 0))
+            except OSError:
+                pass
+        sock.settimeout(per_target)
     except OSError:
         return found
     try:
@@ -382,9 +399,13 @@ def _ssdp_discover(timeout=3.0):
                 sock.sendto(msg.encode("ascii"), (SSDP_ADDR, SSDP_PORT))
             except OSError:
                 break
-            deadline = time.time() + timeout
+            deadline = time.time() + per_target
             while time.time() < deadline:
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    break
                 try:
+                    sock.settimeout(min(0.25 if found else per_target, remaining))
                     data, _addr = sock.recvfrom(2048)
                 except (socket.timeout, OSError):
                     break
@@ -393,6 +414,8 @@ def _ssdp_discover(timeout=3.0):
                         url = line.split(":", 1)[1].strip()
                         if url and url not in found:
                             found.append(url)
+            if found:
+                break
     finally:
         sock.close()
     return found
@@ -455,25 +478,46 @@ def _http_exchange(url, method, body=None, headers=None, timeout=4.0):
 def _find_wan_service(xml_bytes):
     """Walk the device description tree, return (control_url, service_type).
 
-    The XML nests devices inside devices, so this recurses instead of
-    doing a flat search. Returns (None, None) when there is no WAN service.
+    Standard UPnP IGD descriptions place a top-level ``<device>`` directly
+    under ``<root>``, with nested sub-devices under ``<deviceList>``.
+    Matching local XML tag names handles both standard and non-namespaced XML.
+    Returns (None, None) when there is no WAN service.
     """
     try:
         root = ET.fromstring(xml_bytes)
     except ET.ParseError:
         return (None, None)
-    ns = {"d": "urn:schemas-upnp-org:device-1-0"}
+
+    def _tag(elem):
+        return elem.tag.rsplit("}", 1)[-1] if isinstance(elem.tag, str) else ""
+
+    def _child_text(elem, name):
+        for child in elem:
+            if _tag(child) == name and child.text:
+                return child.text.strip()
+        return ""
 
     def walk(node):
-        for svc in node.findall("d:serviceList/d:service", ns):
-            st = svc.findtext("d:serviceType", default="", namespaces=ns)
-            cu = svc.findtext("d:controlURL", default="", namespaces=ns)
-            if st in WAN_SERVICES and cu:
-                return (cu, st)
-        for dev in node.findall("d:deviceList/d:device", ns):
-            found = walk(dev)
-            if found[0]:
-                return found
+        for child in node:
+            t = _tag(child)
+            if t == "serviceList":
+                for svc in child:
+                    if _tag(svc) != "service":
+                        continue
+                    st = _child_text(svc, "serviceType")
+                    cu = _child_text(svc, "controlURL")
+                    if st in WAN_SERVICES and cu:
+                        return (cu, st)
+            elif t == "device":
+                found = walk(child)
+                if found[0]:
+                    return found
+            elif t == "deviceList":
+                for dev in child:
+                    if _tag(dev) == "device":
+                        found = walk(dev)
+                        if found[0]:
+                            return found
         return (None, None)
 
     return walk(root)
@@ -552,37 +596,43 @@ def try_upnp(internal_port, external_port=None, lifetime=3600,
         # The description goes inside a SOAP element, so it must be escaped.
         esc = (description.replace("&", "&amp;").replace("<", "&lt;")
                .replace(">", "&gt;").replace('"', "&quot;"))
-        args = [
-            ("NewRemoteHost", ""),
-            ("NewExternalPort", str(external_port)),
-            ("NewProtocol", "UDP" if str(protocol).upper() == "UDP" else "TCP"),
-            ("NewInternalPort", str(internal_port)),
-            ("NewInternalClient", _local_ip()),
-            ("NewEnabled", "1"),
-            ("NewPortMappingDescription", esc),
-            ("NewLeaseDuration", str(lifetime)),
-        ]
-        try:
-            response = _soap_call(base_url, control_url, service_type,
-                                  "AddPortMapping", args)
-        except Exception as exc:
-            last_error = "SOAP failed: %s" % exc
-            continue
-        if response is None:
-            last_error = "no response from gateway"
-            continue
-        text = response.decode("utf-8", "replace")
-        if "AddPortMappingResponse" in text:
-            ext_ip = None
+        for lease in ((lifetime, 0) if lifetime else (0,)):
+            args = [
+                ("NewRemoteHost", ""),
+                ("NewExternalPort", str(external_port)),
+                ("NewProtocol", "UDP" if str(protocol).upper() == "UDP" else "TCP"),
+                ("NewInternalPort", str(internal_port)),
+                ("NewInternalClient", _local_ip()),
+                ("NewEnabled", "1"),
+                ("NewPortMappingDescription", esc),
+                ("NewLeaseDuration", str(lease)),
+            ]
             try:
-                ext_ip = _upnp_external_ip(base_url, control_url, service_type)
-            except Exception:
-                pass
-            return ForwardResult(True, method="upnp", external_ip=ext_ip)
-        for code, meaning in _UPNP_ERRORS.items():
-            if code in text:
-                return ForwardResult(False, error=meaning)
-        last_error = "gateway returned an error"
+                response = _soap_call(base_url, control_url, service_type,
+                                      "AddPortMapping", args)
+            except Exception as exc:
+                last_error = "SOAP failed: %s" % exc
+                response = None
+                break
+            if response is None:
+                last_error = "no response from gateway"
+                break
+            text = response.decode("utf-8", "replace")
+            if "AddPortMappingResponse" in text:
+                ext_ip = None
+                try:
+                    ext_ip = _upnp_external_ip(base_url, control_url, service_type)
+                except Exception:
+                    pass
+                return ForwardResult(True, method="upnp", external_ip=ext_ip)
+            if lease and "725" in text:
+                # Router only allows permanent leases (NewLeaseDuration=0).
+                continue
+            for code, meaning in _UPNP_ERRORS.items():
+                if code in text:
+                    return ForwardResult(False, error=meaning)
+            last_error = "gateway returned an error"
+            break
     return ForwardResult(False, error=last_error)
 
 
@@ -619,7 +669,8 @@ def open_port(internal_port, external_port=None, lifetime=3600,
         external_ip=tcp.external_ip or udp.external_ip,
         error="" if udp.ok else (udp.error or "UDP mapping unavailable"),
         guidance=tcp.guidance,
-        udp_ok=bool(udp.ok))
+        udp_ok=bool(udp.ok),
+        external_port=tcp.external_port or external_port)
 
 
 # ── STUN: what is my public address? ─────────────────────────────
@@ -716,3 +767,102 @@ def share_address(port, forwarded=False):
         if ext:
             return ("%s:%d" % (ext, port), True)
     return ("%s:%d" % (_local_ip(), port), False)
+
+
+# ── External TCP reachability verification ───────────────────────
+#
+# UPnP / NAT-PMP returning 200 OK only proves the *local* router accepted
+# a rule. Double NAT (ISP ONT + home router), carrier-grade NAT (CGNAT),
+# Windows Firewall, or broken router firmware still drop every inbound
+# connection silently. Probing our own live listening port from outside
+# catches all of those before the host hands out an unreachable invite.
+
+def _probe_ifconfig_co(port, external_ip=None, timeout=4.0):
+    """Ask ifconfig.co to connect back to *port* on our public IP."""
+    url = "https://ifconfig.co/port/%d" % int(port)
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "CallOfAcaristan/1.0",
+                 "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read(8192).decode("utf-8", "replace")
+        data = json.loads(raw)
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    if data.get("port") != int(port) or not isinstance(data.get("reachable"), bool):
+        return None
+    # On dual-stack hosts ifconfig.co may connect over IPv6; only trust it
+    # for an IPv4 room code when the tested IP matches our IPv4 address.
+    checked_ip = str(data.get("ip") or "").strip()
+    if external_ip and checked_ip and checked_ip != str(external_ip).strip():
+        return None
+    return bool(data["reachable"])
+
+
+def _probe_portchecker_io(port, external_ip, timeout=4.0):
+    """Ask portchecker.io to probe *external_ip*:*port* explicitly over IPv4."""
+    if not external_ip:
+        return None
+    body = json.dumps({"host": str(external_ip).strip(),
+                       "ports": [int(port)]}).encode("utf-8")
+    req = urllib.request.Request(
+        "https://portchecker.io/api/v1/query",
+        data=body,
+        headers={"Content-Type": "application/json",
+                 "User-Agent": "CallOfAcaristan/1.0",
+                 "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read(8192).decode("utf-8", "replace")
+        data = json.loads(raw)
+    except Exception:
+        return None
+    if not isinstance(data, dict) or data.get("error"):
+        return None
+    checks = data.get("check")
+    if not isinstance(checks, list) or not checks:
+        return None
+    first = checks[0]
+    if not isinstance(first, dict):
+        return None
+    if first.get("port") != int(port) or not isinstance(first.get("status"), bool):
+        return None
+    return bool(first["status"])
+
+
+def verify_tcp_reachable(port, external_ip=None, timeout=4.0):
+    """Verify whether *port* accepts real inbound TCP from the internet.
+
+    Returns:
+      * ``True``  - an external verifier completed a TCP handshake to us.
+      * ``False`` - verified unreachable (Double NAT, CGNAT, or firewall).
+      * ``None``  - external verification could not run (offline/blocked).
+    Never raises.
+    """
+    if os.environ.get("ACA_MP_SKIP_PORT_VERIFY", "").strip().lower() in (
+            "1", "true", "yes"):
+        return None
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        return None
+    if not 1 <= port <= 65535:
+        return None
+    if external_ip:
+        try:
+            ipaddress.IPv4Address(str(external_ip).strip())
+        except (ipaddress.AddressValueError, ValueError):
+            external_ip = None
+    res = _probe_ifconfig_co(port, external_ip=external_ip, timeout=timeout)
+    if res is not None:
+        return res
+    if external_ip:
+        res = _probe_portchecker_io(port, external_ip=external_ip, timeout=timeout)
+        if res is not None:
+            return res
+    return None

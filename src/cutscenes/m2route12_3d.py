@@ -151,25 +151,17 @@ def _build_checkpoint(r):
 
 
 def _tanker_mesh(cx, cz, yaw_deg=12.0, burnt=False):
-    from engine3d.core import Mesh, box, rot_y
-    m = Mesh()
-    cab_col = (34, 34, 36) if burnt else (58, 66, 74)
-    tank_col = (44, 38, 36) if burnt else (128, 124, 114)
-    stripe = (92, 34, 28) if burnt else (168, 44, 38)
-    # Chassis & cab
-    m.add(box(2.3, 0.65, 7.6, (26, 28, 30), center=(0.0, 0.72, 0.0)))
-    m.add(box(2.25, 1.65, 2.0, cab_col, center=(0.0, 1.82, 2.75)))
-    m.add(box(1.92, 0.62, 0.08, (24, 30, 38), center=(0.0, 2.05, 3.76)))
-    # Cylindrical-ish faceted fuel tank
-    m.add(box(2.1, 1.65, 5.2, tank_col, center=(0.0, 1.88, -1.0)))
-    m.add(box(1.7, 1.90, 5.1, tank_col, center=(0.0, 1.88, -1.0)))
-    m.add(box(2.14, 0.28, 5.15, stripe, center=(0.0, 1.88, -1.0)))
-    # Wheels
-    for wx in (-1.05, 1.05):
-        for wz in (-2.6, -1.3, 2.6):
-            m.add(box(0.38, 0.88, 0.88, (16, 16, 18), center=(wx, 0.44, wz)))
+    from engine3d.core import Mesh, rot_y
+    from game import tanker3d
+    key = ("r12_tanker", bool(burnt))
+    base = _S["meshes"].get(key)
+    if base is None:
+        base = (tanker3d.build_wreck(7.8, 2.6, weathered=False, embers=True, seed=2)
+                if burnt else tanker3d.build_intact(7.8, 2.6, headlights=True))
+        _S["meshes"][key] = base
+    # tanker3d nose is -X; rot_y(+90) maps -X -> +Z before applying yaw_deg
     out = Mesh()
-    out.add(m, m=rot_y(yaw_deg), t=(cx, 0.0, cz))
+    out.add(base, m=rot_y(yaw_deg + 90.0), t=(cx, 0.0, cz))
     return out
 
 

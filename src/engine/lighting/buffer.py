@@ -76,11 +76,34 @@ def frozen():
     return os.environ.get("ACA_FREEZE", "") == "1"
 
 
+def _fast_light():
+    """Mobile CPU fast path (env-gated so engine stays pure, PC goldens unchanged)."""
+    return os.environ.get("ACA_FAST_LIGHT", "").strip() == "1"
+
+
+def _opt_surface(s):
+    if pygame.display.get_surface() is not None:
+        try:
+            return s.convert()
+        except Exception:
+            pass
+    return s
+
+
+def _opt_alpha(s):
+    if pygame.display.get_surface() is not None:
+        try:
+            return s.convert_alpha()
+        except Exception:
+            pass
+    return s
+
+
 def _radial(size):
     """Opaque black-based radial falloff (RGB = intensity), keyed by diameter."""
     s = _RADIAL.get(size)
     if s is None:
-        s = pygame.Surface((size, size))
+        s = _opt_surface(pygame.Surface((size, size)))
         s.fill((0, 0, 0))
         cx = cy = size // 2
         for r in range(cx, 0, -2):
@@ -93,7 +116,7 @@ def _radial(size):
 def _fall_sprite(_HW, _HH):
     """Opaque grey radial: 255 at centre -> ~228 at the corners (vignette)."""
     if (_HW, _HH) not in _FALL:
-        s = pygame.Surface((_HW, _HH))
+        s = _opt_surface(pygame.Surface((_HW, _HH)))
         s.fill((238, 238, 238))
         cx, cy = _HW // 2, _HH // 2
         maxr = int(math.hypot(cx, cy))
@@ -118,7 +141,7 @@ def _cone_sprite():
         s.blit(grad, (0, 0), special_flags=pygame.BLEND_RGB_MULT)
         s = pygame.transform.smoothscale(s, (64, 128))
         s = pygame.transform.smoothscale(s, (256, 512))
-        _CONE = s
+        _CONE = _opt_surface(s)
     return _CONE
 
 
@@ -152,7 +175,7 @@ def _light_spr(d, color, scale):
     key = (d, tuple(color), scale)
     s = _LIGHT_SPR_CACHE.get(key)
     if s is None:
-        s = pygame.transform.smoothscale(_tinted(_radial(d * 2), color, scale), (d, d))
+        s = _opt_surface(pygame.transform.smoothscale(_tinted(_radial(d * 2), color, scale), (d, d)))
         if len(_LIGHT_SPR_CACHE) >= 256:
             _LIGHT_SPR_CACHE.popitem(last=False)
         _LIGHT_SPR_CACHE[key] = s
@@ -182,6 +205,7 @@ def _mote_spr(r, alpha_val):
     if s is None:
         s = pygame.Surface((r * 2 + 1, r * 2 + 1), pygame.SRCALPHA)
         pygame.draw.circle(s, (255, 244, 220, alpha_val), (r, r), r)
+        s = _opt_alpha(s)
         if len(_MOTE_SPR_CACHE) >= 256:
             _MOTE_SPR_CACHE.popitem(last=False)
         _MOTE_SPR_CACHE[key] = s
@@ -195,10 +219,10 @@ class LightBuffer:
         # RPE6: the target size is injected (was core.config WIDTH/HEIGHT at import)
         WIDTH, HEIGHT = self._w, self._h = int(size[0]), int(size[1])
         self._hw, self._hh = WIDTH // 2, HEIGHT // 2
-        self._grade = pygame.Surface((self._hw, self._hh))
-        self._add = pygame.Surface((self._hw, self._hh))
-        self._grade_out = pygame.Surface((WIDTH, HEIGHT))
-        self._add_out = pygame.Surface((WIDTH, HEIGHT))
+        self._grade = _opt_surface(pygame.Surface((self._hw, self._hh)))
+        self._add = _opt_surface(pygame.Surface((self._hw, self._hh)))
+        self._grade_out = _opt_surface(pygame.Surface((WIDTH, HEIGHT)))
+        self._add_out = _opt_surface(pygame.Surface((WIDTH, HEIGHT)))
         self._vis_cache = OrderedDict()
         self._doors_sig = 0
         self._motes = [(_rng_legacy.uniform(0, WIDTH), _rng_legacy.uniform(0, HEIGHT),
@@ -206,6 +230,8 @@ class LightBuffer:
                         _rng_legacy.uniform(0.4, 1.0))
                        for _ in range(34)]
         self.wing = "default"
+        self._grade_col = _DEFAULT_GRADE
+        self._has_add = False
 
     @property
     def size(self):
@@ -223,6 +249,10 @@ class LightBuffer:
             if key in self.wing:
                 grade = g
                 break
+        self._grade_col = grade
+        self._has_add = False
+        if _fast_light():
+            return
         self._grade.fill(grade)
         self._grade.blit(_fall_sprite(self._hw, self._hh), (0, 0),
                          special_flags=pygame.BLEND_RGB_MULT)
@@ -244,6 +274,10 @@ class LightBuffer:
               cam=None, key=None):
         if intensity <= 0:
             return
+        if not self._has_add:
+            if _fast_light():
+                self._add.fill((0, 0, 0))
+            self._has_add = True
         d = max(6, int(radius) // 2)          # half-res diameter
         spr = _light_spr(d, color, min(255, int(255 * intensity)))
         self._add.blit(spr, (int(sx // 2 - d // 2), int(sy // 2 - d // 2)),
@@ -257,6 +291,10 @@ class LightBuffer:
              intensity=1.0, caster=None, cam=None, key=None):
         if intensity <= 0:
             return
+        if not self._has_add:
+            if _fast_light():
+                self._add.fill((0, 0, 0))
+            self._has_add = True
         hl = max(12, int(length) // 2)        # half-res length
         w = int(hl * math.tan(math.radians(half_spread_deg)) * 2)
         w = max(12, w)
@@ -301,7 +339,7 @@ class LightBuffer:
                     break
                 t += STEP
             pts.append((cx + ca * hit / 2.0, cy + sa * hit / 2.0))
-        m = pygame.Surface((d, d))
+        m = _opt_surface(pygame.Surface((d, d)))
         m.fill((0, 0, 0))
         if len(pts) > 2:
             pygame.draw.polygon(m, (255, 255, 255), pts)
@@ -312,12 +350,33 @@ class LightBuffer:
 
     # ── composite ──
     def composite(self, target, t, motes=True):
+        if _fast_light():
+            if self._has_add:
+                add = pygame.transform.scale(self._add, (self._w, self._h), self._add_out)
+                target.blit(add, (0, 0), special_flags=pygame.BLEND_ADD)
+            if motes:
+                self._step_motes_only()
+            return
         grade = pygame.transform.smoothscale(self._grade, (self._w, self._h), self._grade_out)
         target.blit(grade, (0, 0), special_flags=pygame.BLEND_RGB_MULT)
-        add = pygame.transform.smoothscale(self._add, (self._w, self._h), self._add_out)
-        target.blit(add, (0, 0), special_flags=pygame.BLEND_ADD)
-        if motes:
-            self._draw_motes(target, 0.0 if frozen() else t, add)
+        if self._has_add:
+            add = pygame.transform.smoothscale(self._add, (self._w, self._h), self._add_out)
+            target.blit(add, (0, 0), special_flags=pygame.BLEND_ADD)
+            if motes:
+                self._draw_motes(target, 0.0 if frozen() else t, add)
+        elif motes:
+            self._step_motes_only()
+
+    def _step_motes_only(self):
+        """Advance mote positions/RNG without drawing (exact replay parity when _add is empty)."""
+        for i, (x, y, vx, vy, sz) in enumerate(self._motes):
+            if not frozen():
+                x += vx * 0.016
+                y += vy * 0.016
+            if x < 0 or x >= self._w or y < 0 or y >= self._h:
+                x = _rng_legacy.uniform(0, self._w)
+                y = _rng_legacy.uniform(0, self._h)
+            self._motes[i] = (x, y, vx, vy, sz)
 
     def _draw_motes(self, target, t, add):
         for i, (x, y, vx, vy, sz) in enumerate(self._motes):

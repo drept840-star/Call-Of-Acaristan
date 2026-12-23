@@ -899,11 +899,24 @@ class ChaseScene:
         if cp:
             self._setup(cp)
             if ending:
-                # dev --dev-mission8-ending: the last jeep is already burning at the crossing
+                # dev --dev-mission8-ending: the last jeep is already burning clear on the west shoulder
                 self.z = S.CROSSING_Z - 0.5
                 for e in self.enemies:
                     if e["kind"] == "blocker":
                         self._wreck(e)
+                        e["x"] = S.road_x(S.CROSSING_Z) - 6.4
+                        e["z"] = S.CROSSING_Z + 2.8
+                        e["spin"] = -28.0
+                        e["yaw"] = 90.0 + e["spin"]
+                        e["w_lat"] = 0.0
+                        e["w_vz"] = 0.0
+                        e["wvy"] = 0.0
+                        e["wpr"] = 0.0
+                        e["wrr"] = 0.0
+                        e["wyr"] = 0.0
+                        self._sync_wreck_ground(e)
+                        if self.veh_fx.has_tag(id(e)):
+                            self.veh_fx.sync_pose(id(e), (e["x"], e["wy"], e["z"]), e["yaw"], e["wp"], e["wr"])
             elif cp == 3 and not self._heli_seen:
                 self._start_heli_cutscene()
         else:
@@ -968,6 +981,9 @@ class ChaseScene:
         self.impacts = []
         self.sparks = []
         self.puffs = []
+        from engine3d.particles import DecalPool as _DecalPool
+        self._decals = _DecalPool(capacity=384)
+        self._tyre_odo = 0.0
         self.veh_fx = VehicleDestructionManager(seed=501 + self.cp * 29, fx=default_vehicle_fx(_fx))
         self.hurt = 0.0
         self.dmg_marks = []
@@ -1599,6 +1615,8 @@ class ChaseScene:
                 e["yaw"] = S.road_yaw(e["z"]) + e["spin"]
 
             elif e["kind"] == "blocker" and e["wrecked"]:
+                e["z"] = min(S.CROSSING_Z + 3.6, e["z"] + e.get("w_vz", 0.0) * dt)
+                e["w_vz"] = e.get("w_vz", 0.0) * math.exp(-2.6 * dt)
                 self._wreck_step(e, dt)
                 e["yaw"] = 90.0 + e["spin"]
 
@@ -1833,7 +1851,7 @@ class ChaseScene:
         e["w_lat"] *= math.exp(
             -(0.6 if air else 4.0) * dt
         )
-        lim = S.ROAD_W / 2.0 + 2.5
+        lim = S.ROAD_W / 2.0 + (3.4 if e["kind"] == "blocker" else 2.5)
 
         if abs(lat) > lim:
             lat = clamp(lat, -lim, lim)
@@ -2475,14 +2493,18 @@ class ChaseScene:
 
         if e["kind"] == "blocker":
             e["v"] = 0.0
-            e["w_lat"] = 0.0
-            e["wvy"] = rnd.uniform(2.0, 4.0)
-            e["wpr"] = sgn * rnd.uniform(40.0, 160.0)
+            # Blast the wrecked jeep west off the rails onto the gravel shoulder (clear of
+            # both Bodi's tractor and Biribel's east jump path toward the train).
+            e["w_lat"] = -rnd.uniform(12.5, 14.5)
+            e["w_vz"] = rnd.uniform(3.4, 4.4)
+            e["w_fric"] = 4.2
+            e["wvy"] = rnd.uniform(2.2, 3.8)
+            e["wpr"] = sgn * rnd.uniform(40.0, 140.0)
             e["wrr"] = (
                 rnd.choice((-1.0, 1.0))
-                * rnd.uniform(0.0, 150.0)
+                * rnd.uniform(0.0, 130.0)
             )
-            e["wyr"] = rnd.uniform(-40.0, 40.0)
+            e["wyr"] = rnd.uniform(-105.0, -65.0)
             self._boom(e)
             self.veh_fx.trigger(
                 "jeep", (e["x"], y, e["z"]),
@@ -2694,6 +2716,12 @@ class ChaseScene:
             return
         if self.repair_t is not None:
             n *= 0.35
+        try:
+            from mobile import MOBILE_HP_SCALE as _mob_hp_s, is_mobile as _is_mob_ch
+            if _is_mob_ch():
+                n /= _mob_hp_s
+        except Exception:
+            pass
 
         self.hull = max(0.0, self.hull - n)
         self._snd("hull_hit")
@@ -4092,6 +4120,21 @@ class ChaseScene:
         )
         del _w.LAST[:]
         self._draw_vehicles(r, tm)
+        if hasattr(self, "_decals"):
+            # Emit road tyre tracks behind the moving trailer and enemy jeeps
+            if self.odo - self._tyre_odo >= 1.85:
+                self._tyre_odo = self.odo
+                (lx, _ly, lz), lyaw = self.trailer_pos()
+                self._decals.add_tyre((lx, S.ditch_y(lz), lz), math.radians(lyaw),
+                                      radius=1.12, surface="mud", life=12.0)
+                for e in self.enemies:
+                    if e.get("alive", True) and abs(e.get("v", 0.0)) > 1.5:
+                        ez = float(e.get("z", 0.0))
+                        self._decals.add_tyre((float(e.get("x", 0.0)), S.ditch_y(ez), ez),
+                                              math.radians(float(e.get("yaw", 0.0))),
+                                              radius=1.05, surface="mud", life=10.0)
+            self._decals.update(0.016)
+            self._decals.submit(r)
         self._draw_people(r, tm)
         self.veh_fx.draw(r, tm)
         self._draw_fx(r, tm)
@@ -5325,6 +5368,7 @@ class ChaseScene:
                     blue = (
                         self.t * 2.6 + e["slot"] * 0.37
                     ) % 1.0 < 0.5
+                    S.put_jeep_beacon(r, p, e["yaw"], pitch, roll, blue=blue)
                     q = S._xf(
                         (-0.3 if blue else 0.3, 1.66, -0.1),
                         p,
@@ -5359,6 +5403,16 @@ class ChaseScene:
                         ),
                         layer=_fx.FX_LAYER,
                     )
+
+            elif e["kind"] == "blocker" and not e["wrecked"]:
+                y, pitch, roll = self._enemy_pose(e)
+                p = (e["x"], y, e["z"])
+                blue = (self.t * 2.6 + e["slot"] * 0.37) % 1.0 < 0.5
+                S.put_jeep_beacon(r, p, e["yaw"], pitch, roll, blue=blue)
+                q = S._xf((-0.3 if blue else 0.3, 1.66, -0.1), p, e["yaw"], pitch, roll)
+                r.add_sprite(q, _fx.glow((70, 110, 255) if blue else (255, 50, 40),
+                                         0.5, tm, core=(190, 210, 255) if blue else (255, 170, 150),
+                                         intensity=0.9), layer=_fx.FX_LAYER)
 
             bt = e.get("boom_t")
             if bt is not None and self.t - bt < 0.8:

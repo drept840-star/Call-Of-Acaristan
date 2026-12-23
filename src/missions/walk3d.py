@@ -32,8 +32,8 @@ CUT_SIDE = 3.0
 CUT_STEP = 0.125                 # a box sinks or rises in 8 frames
 WALK_RAD_PER_M = 2.6
 
-NIGHT = dict(direction=(-0.30, 0.85, -0.42), ambient=0.34, diffuse=0.52, sky=0.10,
-             tint=(0.82, 0.90, 1.05))
+NIGHT = dict(direction=(-0.30, 0.85, -0.42), ambient=0.48, diffuse=0.48, sky=0.10,
+             tint=(0.90, 0.94, 1.02))
 VOID = (8, 9, 12)
 FLOOR = (62, 58, 52)
 LAMP_RANGE_M = 5.5
@@ -74,18 +74,24 @@ def draw(ws, surface, fcx, fcy):
     from cutscenes import m6fx3d as _fx
     from cutscenes import m6world3d as _w
     from engine3d import Light
+    from game import perf_governor as _pg
     from game import rain3d as _rain3d
     from missions.m1 import grade3d as _grade
     v = td.View(CAM, fcx + WIDTH / 2.0, fcy + HEIGHT / 2.0)
     r, buf = _w.rend(*td.buffer_res(CAM), hdr=True)
-    saved = (r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, getattr(r, "hdr", False))
+    saved = (r.light, r.fog, r.fog_start, r.fog_end, r.light_cap,
+             getattr(r, "light_albedo", False), getattr(r, "light_gain", 1.0),
+             getattr(r, "hdr", False))
     tm = _now_ms()
     try:
+        _pg.apply(r)
         r.light = Light(**NIGHT)
-        r.fog, r.fog_start, r.fog_end = VOID, 32.0, 64.0
+        r.fog, r.fog_start, r.fog_end = VOID, 40.0, 90.0
         r.light_cap = 64
-        r.wetness = 0.65
-        r.height_fog = (0.040, 0.0, 1.6, (12, 16, 24))
+        r.light_albedo = True
+        r.light_gain = 1.1
+        r.wetness = 0.52
+        r.height_fog = (0.024, 0.0, 1.4, (12, 16, 24))
         v.apply(r)
         if getattr(r, "backend", "") != "gl":
             buf.fill(VOID)
@@ -108,6 +114,7 @@ def draw(ws, surface, fcx, fcy):
             r.flush_to(surface, bg=VOID, post={
                 "bloom": 0.22, "bloom_knee": 0.98,
                 "grade3d": (v, _grade_lights(ws), _ambient(ws)),
+                "char_lift": 0.85,
             })
             _cache["view"] = v
             _labels(ws, surface, v)
@@ -120,7 +127,8 @@ def draw(ws, surface, fcx, fcy):
         _cache["view"] = None
         return False
     finally:
-        r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, shdr = saved
+        r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, sla, slg, shdr = saved
+        r.light_albedo, r.light_gain = sla, slg
         if hasattr(r, "hdr"):
             r.hdr = shdr
     _cache["view"] = v
@@ -134,8 +142,8 @@ def _ambient(ws):
     """The 2D night map's ambient (alley to harbour), the 3D
     pass already lights the set."""
     prog = min(1.0, max(0.0, ws.walk_player.rect.centerx / float(len(ws.walk_map[0]) * TILE_SIZE)))
-    start = (114, 126, 158)
-    end = (84, 98, 134)
+    start = (148, 158, 186)
+    end = (128, 140, 170)
     return tuple(int(a + (b - a) * prog) for a, b in zip(start, end))
 
 
@@ -569,7 +577,6 @@ def _grade_lights(ws):
         warm = (232, 164, 86)
         out.append(("pool", (head[0], 0.0, head[2]), warm, 4.8, 0.72))
         out.append(("glow", head, warm, 0.85, 0.85))
-        out.append(("reflect", (head[0], 0.0, head[2] - 0.3), warm, 0.55, 0.34))
     if ws.walk_after_firefight or ws.STATE.walk_after_firefight:
         rect = ws._walk_van_rect()
         if ws._walk_van_lit():
@@ -578,9 +585,7 @@ def _grade_lights(ws):
             out.append(("pool", (hx + 1.6, 0.0, cz), (150, 140, 104), 3.6, 0.9))
             out.append(("glow", (hx, 0.7, cz - 0.5), (255, 236, 170), 0.8, 0.9))
             out.append(("glow", (hx, 0.7, cz + 0.5), (255, 236, 170), 0.8, 0.9))
-            out.append(("reflect", (hx + 0.4, 0.0, cz), (255, 230, 170), 0.45, 0.28))
             out.append(("pool", (cx - rect.w * K / 2.0 - 0.8, 0.0, cz), (120, 62, 44), 2.4, 0.8))
-            out.append(("reflect", (cx - rect.w * K / 2.0 - 0.4, 0.0, cz), (190, 62, 44), 0.40, 0.28))
     p = ws.walk_player.rect
     x, _, z = to3(p.centerx, p.centery)
     out.append(("pool", (x, 0.0, z), (44, 44, 50), 3.4, 1.0))

@@ -72,7 +72,8 @@ def _static():
     from missions.m2 import draw as M2
     from missions.m2 import draw3d as M2D
     from missions.m2.meta import GARDEN_FOUNTAIN_RECT, GARDEN_HEDGE_RECTS, GARDEN_TREE_RECTS
-    out = []
+    from .. import arcade  # lazy: one source for canopy supports and solids
+    out = [(x-0.19, z-0.19, x+0.19, z+0.19, 5.3) for x, z in arcade.PILLARS]
     for c0, r0, w, h, kind, _var in M2D._wall_boxes():
         if kind in ("border", "tower"):
             continue

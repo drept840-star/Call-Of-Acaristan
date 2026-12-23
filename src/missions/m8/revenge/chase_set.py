@@ -367,11 +367,30 @@ def jeep(col=GUARD_PAINT):
         except (OSError, ValueError):
             m = _car_blocks(col)
         _cache[key] = m
-        m.add(box(0.5, 0.1, 0.24, (30, 70, 160), center=(-0.3, 1.58, -0.1), emissive=True))  # beacon
-        m.add(box(0.5, 0.1, 0.24, (180, 30, 30), center=(0.3, 1.58, -0.1), emissive=True))
+        m.add(box(0.5, 0.1, 0.24, (18, 36, 78), center=(-0.3, 1.58, -0.1)))   # unlit blue lens
+        m.add(box(0.5, 0.1, 0.24, (84, 20, 20), center=(0.3, 1.58, -0.1)))    # unlit red lens
         m.add(box(1.0, 0.06, 0.3, (40, 40, 42), center=(0.0, 1.53, -0.1)))
         _armour(m)
     return m
+
+
+def jeep_beacon(side="blue"):
+    """Emissive strobe shell for the active half of a Guard car's lightbar."""
+    key = ("jeep_beacon", side)
+    m = _cache.get(key)
+    if m is None:
+        if side == "blue":
+            m = box(0.51, 0.11, 0.25, (86, 154, 255), center=(-0.3, 1.58, -0.1), emissive=True)
+        else:
+            m = box(0.51, 0.11, 0.25, (255, 62, 50), center=(0.3, 1.58, -0.1), emissive=True)
+        _cache[key] = m
+    return m
+
+
+def put_jeep_beacon(r, pos, yaw=0.0, pitch=0.0, roll=0.0, blue=True):
+    """Draw the currently flashing half of the Guard car roof lightbar."""
+    side = "blue" if blue else "red"
+    put(r, ("jeep_beacon", side), lambda s=side: jeep_beacon(s), pos, yaw, pitch, roll)
 
 
 def _armour(m):
@@ -581,6 +600,14 @@ def put_wheeled(r, key, pos, yaw=0.0, pitch=0.0, odo=0.0, roll=0.0):
     each wheel are their own cached rows)."""
     body, wheels = wheeled(key)
     put(r, (key, "body"), lambda: body, pos, yaw, pitch, roll)
+    if getattr(r, "_mobile_fast", False):
+        cam = getattr(r, "cam", None)
+        if cam is not None:
+            dx = pos[0] - cam[0]
+            dy = pos[1] - cam[1]
+            dz = pos[2] - cam[2]
+            if (dx * dx + dy * dy + dz * dz) > (42.0 * 42.0):
+                return
     for i, (hub, rad, w) in enumerate(wheels):
         # shortcut: a rolled body (a wreck, wheels locked) drops the tread turn, which
         # would need spin applied before roll.
@@ -1177,16 +1204,21 @@ _MARU_FPV_DROP = {
     "sliding_door_handle_stbd", "sliding_door_low_stbd", "sliding_door_top_stbd",
     "rocket_pod_body_stbd", "rocket_pod_nose_stbd", "rocket_pod_tail_stbd",
     "weapon_pylon_stbd",
+    "cabin_b_pillar_stbd", "quarter_mullion_stbd",
 }
 _MARU_FPV_DROP_PREFIX = ("rocket_tube_stbd_",)
+_MARU_FPV_GUNMETAL_PREFIX = (
+    "cockpit_cheek_", "cabin_roof_", "cabin_aft_wall_",
+    "bulkhead_", "aft_stern_", "overhead_rib_", "cant_rail_",
+)
 
 
 def maru_gunship_fpv_parts():
     """Cached intact starboard-door FPV fuselage of ``maru_gunship.glb``.
 
-    Keeps the cabin roof, overhead ribs, port fuselage wall, rear engine bulkhead,
-    and A/B cockpit pillars completely intact; opens only the starboard doorway
-    and clears the starboard weapon pod/pylon from the downward fire cone.
+    Keeps the cabin roof, overhead ribs, port fuselage wall, and rear engine
+    bulkhead intact while opening the starboard doorway cleanly (slim steel
+    jambs are added by ``flight_fx._maru_interior_accents``).
     """
     got = _cache.get("maru_fpv_parts")
     if got is not None:
@@ -1217,6 +1249,11 @@ def maru_gunship_fpv_parts():
                 col = (min(255, int(col[0] * 1.45 + 32)),
                        min(255, int(col[1] * 1.55 + 48)),
                        min(255, int(col[2] * 1.45 + 36)))
+        elif (not em and leaf.startswith(_MARU_FPV_GUNMETAL_PREFIX)
+              and isinstance(col, (tuple, list)) and len(col) >= 3):
+            col = (int(col[0] * 0.56),
+                   int(col[1] * 0.58),
+                   int(col[2] * 0.68))
         tail_meta = (col, f[2], f[3], em) + tuple(f[5:])
         base = len(m.verts)
         m.verts.extend(poly)
@@ -2464,7 +2501,8 @@ def frame(eye, tgt, fov, t=0, size=None, look="dawn", lights=()):
         r.fog, r.fog_start, r.fog_end = lk["fog"], 30.0, 220.0
     r.light = Light(**lk["light"])
     try:
-        r.set_lights(list(lights))
+        all_l = list(lights)
+        r.set_lights(all_l[:8] if getattr(r, "_mobile_fast", False) else all_l)
     except Exception:
         pass
     if look == "dawn":
@@ -2476,6 +2514,16 @@ def frame(eye, tgt, fov, t=0, size=None, look="dawn", lights=()):
     else:
         W7.sky(r, r.surface, t, look)
     r.begin()
+    ld = r.light.dir
+    r.set_sun_shadow((-ld[0], -ld[1], -ld[2]), (tgt[0], 0.0, tgt[2]), 34.0,
+                     k=0.58 if look == "dawn" else 0.52,
+                     col=(0.24, 0.18, 0.26) if look == "dawn" else (0.12, 0.16, 0.28),
+                     depth_span=65.0)
+    r.wind_strength = 0.85
+    r.sun_volumetrics = 0.28 if look == "dawn" else 0.18
+    r.ground_bounce = (0.56, 0.48, 0.40) if look == "dawn" else (0.30, 0.34, 0.42)
+    r.fog_scatter = ((ld[0], max(0.18, ld[1]), ld[2]),
+                     (74, 50, 32) if look == "dawn" else (30, 40, 64))
     r.add_static()
     if look != "dawn":
         return r
@@ -2498,16 +2546,42 @@ def put(r, key, build, pos, yaw=0.0, pitch=0.0, roll=0.0):
     m = _cache.get(key)
     if m is None:
         m = _cache[key] = build()
-    cy, sy = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
-    cp, sp = math.cos(math.radians(pitch)), math.sin(math.radians(pitch))
     if hasattr(r, "add_packed"):
         rows = _cache.get(("rows", key))
         if rows is None:
-            rows = _cache[("rows", key)] = r.pack(
-                m.verts, [(f[0], f[1], f[2], f[3], None, f[4]) for f in m.faces])
+            faces_c = [(f[0], f[1], f[2], f[3], None, f[4]) for f in m.faces]
+            try:
+                rows = _cache[("rows", key)] = r.pack(m.verts, faces_c, smooth_deg=42.0)
+            except TypeError:
+                rows = _cache[("rows", key)] = r.pack(m.verts, faces_c)
+            if rows is not None and len(rows):
+                import numpy as np
+                rad = float(np.sqrt((rows[:, 0:3] ** 2).sum(axis=1).max())) + 0.35
+                _cache[("rad", key)] = rad
         if rows is None:
             return
+        if getattr(r, "frustum_cull", True):
+            rad = _cache.get(("rad", key), 8.0)
+            vis = getattr(r, "visible_sphere", None)
+            if vis is not None and not vis(pos, rad):
+                return
+        # Reuse transformed vertex arrays for stationary/repeated placements
+        # (parked trucks, crashed helis, roadside wrecks) without copying/matmul.
+        xf_cache = _cache.get("put_xf")
+        if xf_cache is None:
+            xf_cache = _cache["put_xf"] = {}
+        qkey = (
+            key,
+            round(float(pos[0]), 2), round(float(pos[1]), 2), round(float(pos[2]), 2),
+            round(float(yaw), 1), round(float(pitch), 1), round(float(roll), 1),
+        )
+        out = xf_cache.get(qkey)
+        if out is not None:
+            r.add_packed(out)
+            return
         import numpy as np
+        cy, sy = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+        cp, sp = math.cos(math.radians(pitch)), math.sin(math.radians(pitch))
         rt = np.array(((cy, 0.0, -sy),
                        (-sy * sp, cp, -cy * sp),
                        (sy * cp, sp, cy * cp)), dtype=rows.dtype)   # pitch then yaw, transposed
@@ -2518,6 +2592,9 @@ def put(r, key, build, pos, yaw=0.0, pitch=0.0, roll=0.0):
         out[:, 0:3] = rows[:, 0:3] @ rt
         out[:, 0:3] += np.asarray(pos, dtype=rows.dtype)
         out[:, 6:9] = rows[:, 6:9] @ rt
+        if len(xf_cache) >= 256:
+            xf_cache.clear()
+        xf_cache[qkey] = out
         r.add_packed(out)
         return
     from cutscenes import m6world3d as _w
@@ -2533,10 +2610,12 @@ def put(r, key, build, pos, yaw=0.0, pitch=0.0, roll=0.0):
 def present(r, surface):
     from cutscenes import m6fx3d as _fx  # lazy: numpy stack
     if getattr(r, "backend", "") == "gl":
+        from game import grade3d_luts as _luts
         r.hdr = True
         r.flush_to(surface, post={
             "bloom": 0.26, "bloom_knee": 0.96,
-            "lut": _fx.cine_curve(), "dither_step": _fx.DITHER_STEP,
+            "lut": _fx.cine_curve(), "lut3d": _luts.preset("amber_dawn"),
+            "dither_step": _fx.DITHER_STEP,
         })
         return
     surf = r.surface

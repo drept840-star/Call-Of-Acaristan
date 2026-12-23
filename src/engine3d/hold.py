@@ -42,8 +42,8 @@ POLES_WIDE = ((1.0, 0.0, -1.0), (1.0, 0.0, 0.0), (1.0, 0.6, -0.3), (0.0, -1.0, -
 POLE_R, POLE_L = (0.8, -1.0, -0.1), (0.4, -1.0, 0.0)
 
 # mirrored from missions.m6.yard3d (the engine never imports game code)
-_K9 = dict(grip=(0.012, -0.100, -0.105), fore=(-0.006, 0.035, 0.195),
-           guard=(-0.006, 0.020, 0.070), butt=(0.0, 0.0, -0.437))
+_K9 = dict(grip=(0.0, -0.077, -0.113), fore=(0.0, -0.011, 0.240),
+           guard=(0.0, 0.042, 0.162), butt=(0.0, 0.024, -0.436))
 _RIG = dict(grip=(0.0, 0.0, 0.0), fore=(0.0, -0.035, 0.30), guard=(0.0, -0.035, 0.18),
             butt=None)
 # mirrored from game/content/meshes/m7rifle.mesh.json meta (tools/ae_import_m7rifle.py)
@@ -60,6 +60,9 @@ _AK = dict(grip=(0.0, 0.0, 0.0), fore=(0.0, 0.0235, 0.2835), guard=(0.0, -0.0109
 # pull at 0.355 m instead of 0.30 m.
 _AK74 = dict(grip=(0.0, 0.0, 0.0), fore=(0.0, 0.029, 0.3125), guard=(0.0, 0.01, 0.07),
              butt=(0.0, -0.007, -0.31))
+# mirrored from game/content/meshes/kg74u.mesh.json meta (tools/ae_import_kg74u.py)
+_KG74U = dict(grip=(0.0, 0.0, 0.0), fore=(0.0, 0.036, 0.271), guard=(0.0, 0.022, 0.164),
+              butt=(0.0, 0.008, -0.289))
 _SG = dict(grip=(0.0, 0.0, 0.0), fore=(0.0, 0.025, 0.33), guard=(0.0, 0.025, 0.20),
            butt=(0.0, 0.045, -0.40))
 # mirrored from game/content/meshes/lmg.mesh.json meta (tools/ae_import_lmg.py)
@@ -76,7 +79,7 @@ _SNIPER_RIFLE = dict(grip=(0.0, 0.0, 0.0), fore=(0.0, 0.0382, 0.3141),
                      guard=(0.0, 0.0347, 0.2186), butt=(0.0, 0.0364, -0.2655))
 GRIPS = {"rifle": _RIG, "sniper": dict(_RIG, fore=(0.0, -0.035, 0.34), guard=(0.0, -0.035, 0.20)),
          "os12": _RIG, "k9": _K9, "shotgun": _SG, "m7rifle": _M7, "akrifle": _AK,
-         "ak74": _AK74, "lmg": _LMG,
+         "ak74": _AK74, "kg74u": _KG74U, "lmg": _LMG,
          "sniper_rifle": _SNIPER_RIFLE,
          # the support hand cups the shooting hand from the left of the grip
          "pistol": dict(grip=(0.0, 0.0, 0.0), fore=(-0.045, -0.025, 0.0),

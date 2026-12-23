@@ -82,12 +82,27 @@ PISTOL_REACH_PX = 39.0
 # The wire carries a small weapon id; the shared Player sprite branches on
 # one of "pistol"/"os12"/"k9_smg". Anything unrecognised falls back to the
 # pistol, so a hostile or newer id can never leave a player gun-less.
-_RIG_BY_WPN = {P.WPN_OS12: "os12", P.WPN_K9: "k9_smg", P.WPN_SHOTGUN: "shotgun"}
+_RIG_BY_WPN = {
+    P.WPN_OS12: "os12",
+    P.WPN_K9: "k9_smg",
+    P.WPN_SHOTGUN: "shotgun",
+    P.WPN_SUPP_PISTOL: "suppressed_pistol",
+    P.WPN_KG74U: "kg74u",
+    P.WPN_AKM: "akm",
+    P.WPN_SNIPER: "sniper",
+    P.WPN_LMG: "lmg",
+    P.WPN_TACTICAL_LMG: "tactical_lmg",
+}
 _DEFAULT_RIG = "pistol"
 # Reach per rig, mirroring Player.barrel_tip()'s arm+grip+gun+muzzle sum:
 # pistol 16+4+17+2, OS-12 16+4+26+3, K-9 16+4+18+5, Fallow 16+4+32+4. Used to
 # put the muzzle flash and the start of a bolt at the end of THIS player's gun.
-_REACH_BY_RIG = {"pistol": PISTOL_REACH_PX, "os12": 49.0, "k9_smg": 43.0, "shotgun": 56.0}
+_REACH_BY_RIG = {
+    "pistol": PISTOL_REACH_PX, "suppressed_pistol": 45.0,
+    "os12": 49.0, "k9_smg": 43.0, "shotgun": 56.0,
+    "kg74u": 50.0, "akm": 54.0, "sniper": 64.0,
+    "lmg": 56.0, "tactical_lmg": 56.0,
+}
 
 
 def rig_for_weapon(weapon):
@@ -203,11 +218,11 @@ MUZZLE_FRAMES = 4
 GUNSHOT_VOLUME = 0.7
 REMOTE_GUNSHOT_VOLUME = 0.55
 # Past this a shot is reported as a distant crack rather than a close report.
-GUNSHOT_FAR_PX = 640.0
-# Past this it is not worth playing at all: at 1400 px the arena is over, and
+GUNSHOT_FAR_PX = 760.0
+# Past this it is not worth playing at all: beyond 2100 px the arena is over, and
 # a full-volume gunshot from the far corner is noise that hides the fight in
 # front of the player.
-GUNSHOT_AUDIBLE_PX = 1400.0
+GUNSHOT_AUDIBLE_PX = 2100.0
 # Volume for one-shot cues. Kept well under the gunshot so a pile-up of
 # impacts cannot drown out the thing the player is actually listening for.
 IMPACT_VOLUME = 0.4
@@ -342,6 +357,61 @@ class _PoseMeta:
         self.reload_total = 1
         self.muzzle = 0       # muzzle-flash frames left
 
+_UTIL_ZONE_CACHE = {}
+_UTIL_RADIAL_CACHE = {}
+
+
+def _util_zone_sprite(kind, r, phase=0):
+    """Cached layered smoke-cluster / molotov-fire disc sprite for a zone."""
+    r = max(16, int(r))
+    key = (int(kind), r, int(phase) % 3)
+    hit = _UTIL_ZONE_CACHE.get(key)
+    if hit is not None:
+        return hit
+    size = r * 2
+    surf = pygame.Surface((size, size), pygame.SRCALPHA)
+    cx = cy = r
+    if int(kind) == AR.UTIL_SMOKE:
+        pygame.draw.ellipse(surf, (40, 44, 50, 110), (r * 0.25, int(r * 1.55), int(r * 1.5), int(r * 0.4)))
+        shades = ((150, 158, 168, 118), (168, 176, 186, 104), (128, 136, 148, 96), (186, 192, 200, 84))
+        for i in range(16):
+            ang = i * 2.39996 + phase * 0.7
+            rr = r * (0.15 + 0.55 * ((i * 37 % 10) / 9.0))
+            pr = r * (0.26 + 0.30 * ((i * 53 % 10) / 9.0))
+            px = cx + int(math.cos(ang) * rr * 0.75)
+            py = cy + int(math.sin(ang) * rr * 0.62)
+            pygame.draw.circle(surf, shades[i % 4], (px, py), max(4, int(pr)))
+        pygame.draw.circle(surf, (196, 202, 210, 88), (cx - int(r * 0.18), cy - int(r * 0.2)), max(5, int(r * 0.34)))
+    else:
+        pygame.draw.circle(surf, (24, 16, 10, 150), (cx, cy), r)
+        pygame.draw.circle(surf, (238, 108, 32, 140), (cx, cy), int(r * 0.82))
+        flick = (0.92, 1.0, 1.08)[int(phase) % 3]
+        pygame.draw.circle(surf, (255, 170, 60, 165), (cx, cy - int(r * 0.05)), max(4, int(r * 0.55 * flick)))
+        pygame.draw.circle(surf, (255, 224, 130, 195), (cx - int(r * 0.1), cy - int(r * 0.14)), max(3, int(r * 0.3 * flick)))
+        for i in range(9):
+            ang = i * 2.39996 + phase * 1.3
+            ex = cx + int(math.cos(ang) * r * 0.62)
+            ey = cy + int(math.sin(ang) * r * 0.5)
+            pygame.draw.circle(surf, (255, 196, 76, 170), (ex, ey), max(2, int(r * 0.07)))
+    if len(_UTIL_ZONE_CACHE) > 48:
+        _UTIL_ZONE_CACHE.pop(next(iter(_UTIL_ZONE_CACHE)))
+    _UTIL_ZONE_CACHE[key] = surf
+    return surf
+
+
+def _util_radial_sprite(rgb):
+    """Cached soft radial disc (128px) tinted ``rgb`` for burst flashes."""
+    hit = _UTIL_RADIAL_CACHE.get(rgb)
+    if hit is not None:
+        return hit
+    surf = pygame.Surface((128, 128), pygame.SRCALPHA)
+    for i in range(7, -1, -1):
+        a = int(30 + (7 - i) * 26)
+        pygame.draw.circle(surf, (*rgb, a), (64, 64), 8 + i * 8)
+    _UTIL_RADIAL_CACHE[rgb] = surf
+    return surf
+
+
 class ArenaView(object):
     """Camera, tile painting and remote-player sprites for one match."""
 
@@ -375,6 +445,8 @@ class ArenaView(object):
         # its locally-ticked countdown. See sync() for why this drives corpses
         # instead of the entity state bit.
         self._respawn_waiting = ()
+        self._util_bursts = []   # [(anim_t, x_px, y_px, kind)] transient detonation FX
+        self._flash_blind = 0.0  # seconds of flashbang blind remaining
         # player_id -> cosmetic loadout, from the host's match state. Same
         # str-keyed shape and the same "empty until the first packet" caveat as
         # _names, which is why look_for() answers with the default rather than
@@ -401,6 +473,8 @@ class ArenaView(object):
         # here rather than in draw() so it advances exactly once per frame
         # no matter how many crates are drawn.
         self._anim_t = 0
+        self._step_pos = None
+        self._step_dist = 0.0
         self.set_map(map_name)
 
     def set_map(self, map_name):
@@ -423,6 +497,8 @@ class ArenaView(object):
         self._bolts = []
         self._hit_confirm = 0
         self._floaters = []
+        self._step_pos = None
+        self._step_dist = 0.0
 
     def update_camera(self, world, local_id, view_w, view_h):
         """Camera follows the local player, using the game's shared camera.
@@ -587,6 +663,34 @@ class ArenaView(object):
                     pygame.draw.circle(
                         surface, (70, 80, 96),
                         (x + TILE_SIZE // 2, y + TILE_SIZE // 2), 7, 1)
+                elif ch in AR.PASSABLE_TILES:
+                    # Waist-high tactical cover block
+                    pygame.draw.rect(surface, (82, 72, 58),
+                                     (x + 4, y + 4, TILE_SIZE - 8, TILE_SIZE - 8))
+                    pygame.draw.rect(surface, (132, 118, 96),
+                                     (x + 4, y + 4, TILE_SIZE - 8, TILE_SIZE - 8), 2)
+                elif ch in AR.WINDOW_TILES:
+                    # Shoot-through windowed embrasure wall
+                    pygame.draw.rect(surface, (52, 58, 68),
+                                     (x, y, TILE_SIZE, TILE_SIZE))
+                    pygame.draw.rect(surface, (118, 178, 205),
+                                     (x + 6, y + TILE_SIZE // 2 - 4,
+                                      TILE_SIZE - 12, 8))
+                    pygame.draw.rect(surface, (90, 98, 112),
+                                     (x, y, TILE_SIZE, TILE_SIZE), 1)
+                elif ch in AR.CANOPY_TILES:
+                    # Overhead canopy outline (walk/shoot freely underneath)
+                    pygame.draw.rect(surface, (36, 42, 52),
+                                     (x + 2, y + 2, TILE_SIZE - 4, TILE_SIZE - 4), 1)
+                elif ch in ("A", "B"):
+                    sc = (232, 148, 54) if ch == "A" else (96, 188, 212)
+                    pygame.draw.rect(surface, (sc[0] // 5, sc[1] // 5, sc[2] // 5),
+                                     (x + 1, y + 1, TILE_SIZE - 2, TILE_SIZE - 2))
+                    pygame.draw.rect(surface, sc, (x, y, TILE_SIZE, TILE_SIZE), 1)
+        for rect in AR.build_prop_rects(self.map_name, self.map_rows):
+            pr = rect.move(-int(self.cam_x), -int(self.cam_y))
+            pygame.draw.rect(surface, (62, 68, 72), pr)
+            pygame.draw.rect(surface, (124, 132, 140), pr, 2)
 
     def draw_pickups(self, surface, live=None):
         """Draw pickups. ``live`` is the host's [(x,y,kind,value,ready_at)].
@@ -608,6 +712,20 @@ class ArenaView(object):
             x = int(px - self.cam_x)
             y = int(py - self.cam_y)
             if not (-24 < x < vw + 24 and -30 < y < vh + 24):
+                continue
+            if kind == "drop":
+                col = {P.WPN_PISTOL: (182, 192, 204),
+                       P.WPN_OS12: (235, 150, 70),
+                       P.WPN_K9: (200, 120, 235),
+                       P.WPN_SHOTGUN: (176, 200, 112),
+                       P.WPN_SUPP_PISTOL: (132, 206, 224),
+                       P.WPN_KG74U: (236, 178, 92),
+                       P.WPN_AKM: (232, 118, 76),
+                       P.WPN_SNIPER: (158, 224, 168),
+                       P.WPN_LMG: (218, 188, 96),
+                       P.WPN_TACTICAL_LMG: (116, 224, 244)}.get(value, (220, 200, 140))
+                pygame.draw.circle(surface, col, (x, y), 13, 1)
+                self._draw_crate_glyph(surface, x, y, col, "weapon", value)
                 continue
             if live is not None and ready_at > self._host_tick:
                 self._draw_pickup_respawn(surface, x, y, ready_at)
@@ -786,7 +904,7 @@ class ArenaView(object):
         """
         v = self._views.get(pid)
         if v is None:
-            v = Player(0, 0)
+            v = Player(0, 0, scale_mobile=False)
             v.angle = 0.0
             self._views[pid] = v
             self._view_meta[pid] = _PoseMeta()
@@ -854,31 +972,55 @@ class ArenaView(object):
         on_local_shot fires on the trigger pull and the sound says "you hit
         something" about a shot whose outcome the client does not yet know.
         """
-        from core.config import audio
         from fx.effects import spawn_particles
+        from ui import mp_hud as _mphud
         spawn_particles(wx, wy, (200, 30, 30), count=10)
         self._hit_confirm = max(self._hit_confirm, HIT_CONFIRM_FRAMES)
-        audio.play("bullet_snap", volume=HIT_TICK_VOLUME)
+        _mphud.play_combat_audio("hit")
+
+    def on_util_burst(self, kind, x_px, y_px):
+        """Record a utility detonation for the expanding burst effect."""
+        self._util_bursts.append([self._anim_t, float(x_px), float(y_px), int(kind)])
+        if len(self._util_bursts) > 24:
+            del self._util_bursts[:-24]
 
     def on_local_kill(self):
-        """You killed somebody. A short crack, distinct from a hit tick."""
-        from core.config import audio
-        audio.play("bullet_snap", volume=KILL_TICK_VOLUME)
+        """You killed somebody. Distinct decisive thud + crisp metallic tick."""
+        from ui import mp_hud as _mphud
+        _mphud.play_combat_audio("kill")
 
     def on_local_death(self):
         """You died. A body hit, so it never reads as a kill you scored."""
-        from core.config import audio
-        audio.play("melee_hit", volume=DEATH_VOLUME)
+        from ui import mp_hud as _mphud
+        _mphud.play_combat_audio("death")
 
     def on_empty_click(self):
         """The trigger was pulled on a dry magazine and the host refused."""
         from core.config import audio
         audio.play("empty_click", volume=EMPTY_CLICK_VOLUME)
 
-    def on_round_end(self):
-        """The round resolved. One sting, on the host and on every client."""
-        from core.config import audio
-        audio.play("mission_complete", volume=ROUND_END_VOLUME)
+    def on_round_end(self, won=None):
+        """The round resolved. One outcome sting, on host and every client.
+
+        ``won`` True/False picks the victory/defeat cue (the postmatch
+        module owns the mapping); None keeps the legacy neutral sting for
+        callers that do not know the local outcome."""
+        try:
+            from ui.mp_postmatch import play_postmatch_audio
+            play_postmatch_audio(won)
+        except Exception:
+            from core.config import audio
+            audio.play("mission_complete", volume=ROUND_END_VOLUME)
+
+    def on_bomb_exploded(self, pos_px=None):
+        """2D fallback explosion shake and spark burst."""
+        from fx.effects import shake, spawn_particles
+        shake(42)
+        if pos_px is not None:
+            bx, by = float(pos_px[0]), float(pos_px[1])
+            spawn_particles(bx, by, (255, 224, 140), count=28)
+            spawn_particles(bx, by, (255, 118, 36), count=24)
+            spawn_particles(bx, by, (72, 68, 66), count=18)
 
     def spawn_damage_number(self, wx, wy, amount):
         """Float the damage you took. White is normal, red is a big hit."""
@@ -1031,6 +1173,12 @@ class ArenaView(object):
         """
         from fx import effects  # lazy: fx package loads later
         self._anim_t += 1
+        fb = getattr(self, "_flash_blind", 0.0)
+        if fb > 0.0:
+            self._flash_blind = max(0.0, fb - 1.0 / 60.0)
+        if self._util_bursts:
+            self._util_bursts = [b for b in self._util_bursts
+                                 if self._anim_t - b[0] <= 40]
         if self._hit_confirm > 0:
             self._hit_confirm -= 1
         for f in self._floaters[:]:
@@ -1172,7 +1320,25 @@ class ArenaView(object):
         # were a packet ago.
         me_ent = (world or {}).get(self._local_id)
         if me_ent is not None:
-            self._listener = (me_ent[2], me_ent[3])
+            mx, my = me_ent[2], me_ent[3]
+            self._listener = (mx, my)
+            if me_ent[6] != P.PS_DEAD:
+                if self._step_pos is not None:
+                    moved = math.hypot(mx - self._step_pos[0], my - self._step_pos[1])
+                    if 0.4 < moved < 40.0:
+                        self._step_dist += moved
+                        if self._step_dist >= 36.0:
+                            self._step_dist %= 36.0
+                            from core.config import audio
+                            from core.surfaces import arena_material
+                            audio.play_footstep(
+                                arena_material(self.map_name, mx, my, self.map_rows),
+                                volume=0.40,
+                            )
+                self._step_pos = (mx, my)
+            else:
+                self._step_pos = None
+                self._step_dist = 0.0
         out = {}
         for pid, ent in (world or {}).items():
             v = self._pose(pid)
@@ -1435,127 +1601,87 @@ class ArenaView(object):
     def draw_hud(self, surface, world, local_id, scoreboard, map_name,
                    mode="FFA", clock=None, team_scores=None,
                    killfeed=(), local_weapon=None, local_ammo=None,
-                   local_armour=None, pickups=None, local_carry=None,
-                   score_limit=None, phase="playing", respawn=None,
-                   respawn_killer=None):
-        """Scoreboard strip, round clock, kill feed, and the local loadout.
+                   local_reserve=None, local_armour=None, pickups=None,
+                   local_carry=None, score_limit=None, phase="playing",
+                   overtime=False, assists=None, streaks=None,
+                   respawn=None, respawn_killer=None, defusal=None,
+                   buy_open=False, buy_can=False, spectate_id=None,
+                   spectate_name=None, postmatch=None, winner=None,
+                   death_recap=None, util_state=None, util_sel=0, **_extra):
+        """Unified Noir Tactical HUD: floating top pill, killfeed & split corners.
 
-        Campaign-style KRAP dossier: a roomier top score band, a center
-        clock/team plate, killfeed backing plates, and campaign-matched combat
-        cards at the bottom. Personal rank stays on the full leaderboard.
-        Dead players render dimmed (read from ``world`` entity states).
-
-        ``pickups`` is accepted and ignored here: draw() consumes it for the
-        map itself. It is passed through **hud so that a caller can hand the
-        same dict to draw() without having to strip the key first -- which it
-        otherwise would have to, forever, for every non-HUD field.
+        ``pickups``/``postmatch``/``winner``/``death_recap`` are consumed by
+        draw()/the respawn plate rather than here, so a caller can hand the
+        same HUD dict to draw() without stripping keys first.
         """
-        try:
-            font = _term_font()
-            bold = _term_font_bold()
-        except Exception:
-            return
-        w = surface.get_width()
-        BAR_H = 38
-        pygame.draw.rect(surface, (10, 12, 16), (0, 0, w, BAR_H), 0)
-        pygame.draw.line(surface, (46, 50, 62), (0, BAR_H), (w, BAR_H))
-        # -- left: dossier plate --
-        mode_txt = bold.render(mode, True, (255, 150, 60))
-        rest = "// %s" % map_name.upper()
-        if score_limit:
-            try:
-                rest += " // FIRST TO %d" % int(score_limit)
-            except (TypeError, ValueError):
-                pass
-        rest_txt = font.render(rest, True, (150, 160, 180))
-        surface.blit(mode_txt, (10, 11))
-        surface.blit(rest_txt, (10 + mode_txt.get_width() + 8, 11))
-        pygame.draw.line(surface, (255, 150, 60), (10, 31),
-                         (10 + mode_txt.get_width() + 8 + rest_txt.get_width(),
-                          31), 1)
-        # -- center: LIVE + clock/team plate --
-        center_txt = None
-        if team_scores:
-            a = team_scores.get("0", 0)
-            b = team_scores.get("1", 0)
-            center_txt = bold.render("IPA %d : %d KRAP" % (a, b), True,
-                                     (200, 205, 220))
-        elif clock is not None:
-            secs = max(0, int(clock) // 60)
-            center_txt = bold.render("%d:%02d" % (secs // 60, secs % 60), True,
-                                     (200, 205, 220))
-        if center_txt is not None:
-            cw = center_txt.get_width()
-            plate = pygame.Rect(w // 2 - cw // 2 - 10, 7, cw + 20, 24)
-            pygame.draw.rect(surface, (16, 19, 26), plate)
-            pygame.draw.rect(surface, (46, 50, 62), plate, 1)
-            pygame.draw.line(surface, (255, 150, 60),
-                             (plate.x + 5, plate.bottom - 1),
-                             (plate.right - 5, plate.bottom - 1), 1)
-            surface.blit(center_txt, (w // 2 - cw // 2, 11))
-        self._draw_killfeed(surface, killfeed, local_id, top=BAR_H + 10)
+        from ui import mp_hud as _mphud
+        is_ot = bool(overtime or phase == "overtime")
+        _mphud.draw_top_strip(
+            surface, mode=mode, map_title=AR.map_title(map_name),
+            clock=clock, score_limit=score_limit, team_scores=team_scores,
+            scoreboard=scoreboard, local_id=local_id, overtime=is_ot,
+        )
+        self._draw_killfeed(surface, killfeed, local_id, top=42)
         # Drawn last so it is the last thing on the HUD: while you are dead
         # this is the only thing that matters, and it must never sit under a
         # score chip or a kill-feed row.
-        self._draw_respawn(surface, respawn, local_id, respawn_killer)
+        self._draw_respawn(surface, respawn, local_id, respawn_killer,
+                           death_recap=death_recap)
         self._draw_loadout(surface, local_weapon, local_ammo, local_armour,
-                           world, local_id, local_carry)
+                           world, local_id, local_carry, reserve=local_reserve,
+                           mode=mode)
+        if mode == AR.MODE_DEFUSAL and defusal:
+            from ui import defusal_ui as _dfui
+            me_e = (world or {}).get(local_id)
+            lpos = (me_e[2], me_e[3]) if me_e is not None else None
+            lteam = self._teams.get(str(local_id), -1)
+            ldead = (me_e is None or me_e[6] == P.PS_DEAD
+                     or local_id in (self._respawn_waiting or ()))
+            _dfui.draw_defusal_hud(
+                surface, defusal, local_id, lteam, lpos, self.map_rows,
+                local_dead=ldead, spectate_name=spectate_name,
+                buy_open=buy_open, buy_can=buy_can,
+                local_armour=local_armour or 0,
+            )
+        if isinstance(util_state, dict):
+            bag = (util_state.get("inv") or {}).get(str(local_id), ())
+            if bag:
+                _mphud.draw_utility_belt(surface, bag, selected_idx=util_sel)
+        fb = getattr(self, "_flash_blind", 0.0)
+        if fb > 0.0:
+            _mphud.draw_flash_overlay(surface, min(1.0, fb / 2.2))
 
-    def _draw_respawn(self, surface, respawn, local_id=0, killer=None):
+    def _draw_respawn(self, surface, respawn, local_id=0, killer=None,
+                      death_recap=None):
         """The dead player's waiting plate: a countdown, and who did it.
 
-        Death used to be exactly one dimmed sprite -- no clock, no
-        attribution -- so by the time the player registered the kill it was
-        already over. This is the beat that makes a death legible: how long
-        until you are back, and who to watch for.
-
-        Only the LOCAL plate occupies the screen. Everyone else's countdown
-        rides above their own corpse through _draw_tag, so a corpse stays
-        readable as information without this card covering the fight that is
-        still going on around it.
+        Positioned cleanly above the centered corpse so the player can still
+        see where they went down while waiting to redeploy. An expired timer
+        (or somebody else's) draws nothing at all - see the legibility check.
         """
         if not respawn:
             return
         try:
-            # `not mine` and not `mine > 0` on purpose. A caller that hands us
-            # an expired timer must get no plate at all -- drawing
-            # "ELIMINATED / 1" for a player who is already back is worse than
-            # drawing nothing, because it looks like the game has frozen.
             mine = respawn.get(local_id)
             if not mine or mine <= 0:
                 return
-            bold = _term_font_bold()
-            term = _term_font()
         except Exception:
             return
-        w, h = surface.get_width(), surface.get_height()
-        cx = w // 2
-        # Sits above centre, not on it. The camera follows the local player,
-        # so a dead player's own corpse is dead centre -- and a card centred
-        # on the screen covers the one thing the player may still want to see
-        # (where they died, and who is still walking around down there).
-        cy = h // 2 - 70
-        plate = pygame.Rect(cx - 190, cy - 70, 380, 132)
-        bg = pygame.Surface(plate.size, pygame.SRCALPHA)
-        bg.fill((8, 10, 14, 210))
-        surface.blit(bg, plate.topleft)
-        pygame.draw.rect(surface, (150, 60, 60), plate, 2)
-        head = bold.render(_T("arena.eliminated"), True, (235, 90, 80))
-        surface.blit(head, (cx - head.get_width() // 2, plate.y + 12))
-        # Round UP, and only ever show a whole number: a timer that reads
-        # "respawning in 0" for 300 ms looks stuck.
+        from ui import mp_hud as _mphud
         secs = max(1, int(math.ceil(float(mine) - 0.0001)))
-        num = bold.render(str(secs), True, (255, 205, 110))
-        surface.blit(num, (cx - num.get_width() // 2, plate.y + 36))
-        if killer is not None:
-            sub = term.render("RESPAWNING  ·  TAKEN BY %s"
-                              % _fit(self.name_for(killer), 20),
-                              True, (170, 180, 200))
-            surface.blit(sub, (cx - sub.get_width() // 2, plate.y + 74))
-        hint = term.render(_T("arena.enter_chat"), True, (110, 120, 134))
-        surface.blit(hint, (cx - hint.get_width() // 2, plate.bottom - 22))
+        k_name = self.name_for(killer) if killer is not None else None
+        k_wpn, k_hs, dealt = None, False, 0
+        if isinstance(death_recap, (list, tuple)) and len(death_recap) >= 4:
+            if killer is None or death_recap[0] == killer:
+                k_wpn = AR.weapon_stats(death_recap[1])["name"]
+                k_hs = bool(death_recap[2])
+                dealt = int(death_recap[3] or 0)
+        _mphud.draw_respawn_card(
+            surface, secs=secs, killer_name=k_name, killer_weapon=k_wpn,
+            is_headshot=k_hs, dmg_dealt=dealt,
+        )
 
-    def _draw_weapon_strip(self, surface, x, y, weapon, carry, width):
+    def _draw_weapon_strip(self, surface, x, y, weapon, carry, width, mode="FFA"):
         """Number-key weapon row: which guns you hold and which key arms them.
 
         Three flat plates spanning the loadout panel's width, so the row reads
@@ -1570,7 +1696,12 @@ class ArenaView(object):
             return
         owned = set(carry) if carry is not None else None
         look = self.look_for(self._local_id)
-        slots = ((1, P.WPN_PISTOL), (2, P.WPN_OS12), (3, P.WPN_K9), (4, P.WPN_SHOTGUN))
+        if mode == AR.MODE_DEFUSAL:
+            carried = list(carry or (P.WPN_PISTOL,))
+            slots = tuple((idx + 1, wid) for idx, wid in enumerate(carried[:4]))
+            owned = set(carried)
+        else:
+            slots = ((1, P.WPN_PISTOL), (2, P.WPN_OS12), (3, P.WPN_K9), (4, P.WPN_SHOTGUN))
         gap = 3
         slot_w = (width - gap * (len(slots) - 1)) // len(slots)
         for i, (num, wid) in enumerate(slots):
@@ -1598,132 +1729,60 @@ class ArenaView(object):
                                 y + (WEAPON_STRIP_H - icon.get_height()) // 2))
 
     def _draw_killfeed(self, surface, rows, local_id=0, top=30):
-        """Killfeed rows on backing plates, newest on top.
+        """Killfeed rows on smoked-glass chips with local & headshot badges.
 
-        NAMES, not colour swatches. This row used to be two `##` blocks in the
-        killer's and victim's colours with an orange `>` between, which told a
-        player that a kill had happened and nothing about who was involved --
-        so the feed was decoration. With names it is the fastest way to learn
-        who on the map is dangerous, which is the whole reason it is on
-        screen at all. Weapon tag stays dimmed behind them.
-
-        Names are clipped to KILLFEED_NAME_CHARS so two 16-character handles
-        plus the weapon tag cannot grow a row wider than the screen.
+        Rows are [age, killer, victim, weapon] with an optional 5th headshot
+        flag; 4-tuples from older callers keep working.
         """
-        if not rows:
-            return
-        try:
-            font = _term_font()
-            bold = _term_font_bold()
-        except Exception:
-            return
-        sw = surface.get_width()
-        y = top
-        for row in reversed(list(rows)[-5:]):
-            age, killer, victim, weapon = row[0], row[1], row[2], row[3]
-            # Fade out over the last second so it never just vanishes.
-            alpha = 255 if age < 240 else int(255 * max(0.0, (300 - age) / 60.0))
-            if alpha <= 0:
-                continue
-            wname = P.WPN_NAMES.get(weapon, "")
-            kcol = color_for(killer, local_id)
-            vcol = color_for(victim, local_id)
-            kname = self.name_for(killer)
-            vname = self.name_for(victim)
-            if killer == victim:
-                # Suicide reads as one red name, never as a frag you scored on
-                # somebody. Two identical names with a `>` between them looked
-                # exactly like a legitimate kill.
-                kcol = vcol = (235, 90, 80)
-                vname = "%s (SUICIDE)" % kname
-            ksw = bold.render(_fit(kname, KILLFEED_NAME_CHARS), True, kcol)
-            mid = bold.render(_T("arena.text"), True, (255, 150, 60))
-            vsw = bold.render(_fit(vname, KILLFEED_NAME_CHARS), True, vcol)
-            wtxt = font.render("[%s]" % wname, True, (150, 160, 180))
-            total = (ksw.get_width() + mid.get_width() + vsw.get_width()
-                     + 6 + wtxt.get_width() + 16)
-            chip = pygame.Rect(sw - 10 - total, y, total, 20)
-            bg = pygame.Surface((chip.w, chip.h), pygame.SRCALPHA)
-            bg.fill((10, 12, 16, 200))
-            surface.blit(bg, chip.topleft)
-            pygame.draw.rect(surface, (40, 44, 56), chip, 1)
-            for part in (ksw, mid, vsw, wtxt):
-                part.set_alpha(max(0, min(255, alpha)))
-            cx = chip.x + 8
-            surface.blit(ksw, (cx, y + 3))
-            cx += ksw.get_width()
-            surface.blit(mid, (cx, y + 3))
-            cx += mid.get_width()
-            surface.blit(vsw, (cx, y + 3))
-            cx += vsw.get_width() + 6
-            surface.blit(wtxt, (cx, y + 3))
-            y += 24
+        from ui import mp_hud as _mphud
+        _mphud.draw_killfeed(
+            surface, rows, local_id=local_id, name_fn=self.name_for,
+            color_fn=color_for, wpn_names=P.WPN_NAMES, top=top,
+        )
 
     def _draw_loadout(self, surface, weapon, ammo, armour, world, local_id,
-                      carry=None):
-        """Bottom-left combat cards, matching the campaign's terminal HUD.
-
-        The old arena-only readout was a 176px text strip with a tiny health
-        bar. Reuse the campaign HP widget and the same smoked-glass panel,
-        accent rail, labels, and spacing so the two modes feel like one game.
-        """
-        sw, sh = surface.get_size()
-        theme = _Theme(size=(sw, sh), font_terminal=font_terminal,
-                       font_terminal_small=font_terminal_small,
-                       c_terminal=C_TERMINAL, c_krap_blue=C_KRAP_BLUE)
-        x = 24
-        panel_h = 84
-        panel_y = sh - 40 - panel_h - 2
-        # Keep the pickup-aware weapon row attached to the panel. It shows
-        # which number keys work, without forcing the player to open a menu.
-        panel_w = 480
-        if weapon is not None:
-            self._draw_weapon_strip(surface, x, panel_y - WEAPON_STRIP_H - 4,
-                                    weapon, carry, panel_w)
+                      carry=None, reserve=None, mode="FFA"):
+        """Compact split-corner HP/Armour (left) and Ammo/Slots (right)."""
+        from ui import mp_hud as _mphud
         stats = AR.weapon_stats(weapon) if weapon is not None else None
-        surface.blit(_get_panel_bg(panel_w, panel_h), (x, panel_y))
-        pygame.draw.line(surface, C_KRAP_BLUE, (x, panel_y),
-                         (x, panel_y + panel_h), 3)
-        small = font_terminal_small
-        label = small.render("ACTIVE WEAPON", True, (115, 135, 128))
-        surface.blit(label, (x + 12, panel_y + 7))
-        name = stats["name"] if stats else "UNARMED"
-        name_surf = font_terminal.render(name, True, (205, 225, 213))
-        surface.blit(name_surf, (x + 12, panel_y + 25))
-        pygame.draw.line(surface, (49, 67, 60), (x + 12, panel_y + 53),
-                         (x + 468, panel_y + 53), 1)
-
-        capacity = stats["mag"] if stats else 0
-        try:
-            rounds = max(0, min(capacity, int(ammo or 0)))
-        except (TypeError, ValueError):
-            rounds = 0
-        ammo_color = ((220, 70, 62) if rounds == 0 else
-                      (255, 188, 75) if capacity and rounds <= max(2, capacity // 5)
-                      else C_TERMINAL)
-        ammo_surf = font_terminal.render("%02d / %02d" % (rounds, capacity),
-                                         True, ammo_color)
-        surface.blit(ammo_surf, (x + 198, panel_y + 25))
-        ammo_label = small.render("MAGAZINE", True, (115, 135, 128))
-        surface.blit(ammo_label, (x + 226, panel_y + 7))
-        # A twelve-segment magazine meter is readable at a glance and still
-        # indicates partial magazines without relying on colour alone.
-        meter_x, meter_y = x + 12, panel_y + 63
-        filled = int(round(12 * rounds / max(1, capacity))) if capacity else 0
-        for i in range(12):
-            seg = pygame.Rect(meter_x + i * 10, meter_y, 7, 8)
-            color = ammo_color if i < filled else (39, 48, 45)
-            pygame.draw.rect(surface, color, seg, border_radius=1)
-        if armour:
-            armour_txt = small.render("ARM %d" % int(armour), True,
-                                      (120, 175, 220))
-            surface.blit(armour_txt, (x + 217, panel_y + 59))
-
+        hp = None
+        reloading = False
+        reload_prog = 0.0
         if world and local_id in world:
-            hp = max(0, min(100, world[local_id][5]))
-            _health_bar.draw(surface, theme, hp, 100,
-                             panel_bg=_get_panel_bg, x=x,
-                             panel=(panel_w, 30), bb=(6, 4, panel_w - 12, 14))
+            me = world[local_id]
+            hp = max(0, min(100, me[5]))
+            reloading = (me[6] == P.PS_RELOADING)
+            meta = self._view_meta.get(local_id)
+            if reloading and meta is not None and meta.reload_total > 0:
+                reload_prog = 1.0 - meta.reload / float(meta.reload_total)
+        res_val = (stats.get("reserve", -1) if (stats is not None and reserve is None)
+                   else reserve)
+        look = self.look_for(local_id)
+        if mode == AR.MODE_DEFUSAL:
+            carried = list(carry or (P.WPN_PISTOL,))
+            slots = tuple((idx + 1, wid) for idx, wid in enumerate(carried[:4]))
+            owned_set = set(carried)
+        else:
+            slots = ((1, P.WPN_PISTOL), (2, P.WPN_OS12),
+                     (3, P.WPN_K9), (4, P.WPN_SHOTGUN))
+            owned_set = set(carry) if carry is not None else None
+        _mphud.draw_corner_loadout(
+            surface,
+            hp=hp,
+            armour=armour or 0,
+            weapon_name=(stats["name"] if stats else None),
+            mag=ammo,
+            cap=(stats["mag"] if stats else 0),
+            reserve=res_val,
+            reloading=reloading,
+            reload_prog=reload_prog,
+            slots=slots,
+            current_wid=weapon,
+            owned_set=owned_set,
+            icon_fn=lambda wid, locked, box: _rig_icon(
+                look, rig_for_weapon(wid), locked, box),
+            slot_color_fn=_weapon_slot_color,
+        )
 
     def draw(self, surface, world, local_id, scoreboard=(), **hud):
         """One call draws the whole frame, keeping callers trivial.
@@ -1738,7 +1797,8 @@ class ArenaView(object):
         # draw_players() walks every sprite in y-order and has no business
         # knowing about match rules.
         self._respawn_remote = hud.get("respawn") or {}
-        self.update_camera(world, local_id,
+        cam_id = hud.get("spectate_id")
+        self.update_camera(world, cam_id if cam_id is not None else local_id,
                            surface.get_width(), surface.get_height())
         # Fill the frame before anything else. On a map smaller than the
         # viewport the tiles leave margins, and without this the previous
@@ -1746,6 +1806,73 @@ class ArenaView(object):
         surface.fill(VOID_COLOR)
         self.draw_tiles(surface)
         self.draw_pickups(surface, hud.get("pickups"))
+        # 2D Bomb Defusal dropped/planted SZ-84 charge marker
+        df = hud.get("defusal")
+        if df and df.get("bs") in ("dropped", "planted", "defused"):
+            bx = int(float(df.get("bx", 0.0)) - self.cam_x)
+            by = int(float(df.get("by", 0.0)) - self.cam_y)
+            bcol = ((72, 236, 132) if df["bs"] == "defused" else
+                    (255, 64, 52) if df["bs"] == "planted" else (255, 186, 62))
+            pygame.draw.rect(surface, (36, 42, 34), (bx - 9, by - 6, 18, 12))
+            pygame.draw.rect(surface, bcol, (bx - 9, by - 6, 18, 12), 2)
+            pygame.draw.circle(surface, bcol, (bx, by), 3)
+        # 2D Tactical Utility zones, in-flight canisters & detonation bursts
+        ut = hud.get("util_state") or {}
+        for z in (ut.get("zones") or ()):
+            zx = int(float(z[2]) - self.cam_x)
+            zy = int(float(z[3]) - self.cam_y)
+            zr = max(10, int(z[4]))
+            rem = max(0, int(z[5])) if len(z) > 5 else 9999
+            tot = max(1, int(z[6])) if len(z) > 6 else 9999
+            fade = min(1.0, (tot - rem) / 48.0) * min(1.0, rem / 110.0)
+            if fade <= 0.02:
+                continue
+            phase = (getattr(self, "_anim_t", 0) // 6 + int(z[0])) % 3
+            spr = _util_zone_sprite(int(z[1]), zr, phase)
+            if fade < 0.99:
+                spr = spr.copy()
+                spr.set_alpha(int(255 * fade))
+            surface.blit(spr, (zx - zr, zy - zr))
+        for pr in (ut.get("proj") or ()):
+            gx = int(float(pr[2]) - self.cam_x)
+            gy = int(float(pr[3]) - self.cam_y)
+            pz = max(0.0, float(pr[4]))
+            px, py = gx, gy - int(pz * 14.0)
+            uk = int(pr[1])
+            pygame.draw.ellipse(surface, (30, 32, 36),
+                                (px - 7, gy - 3, 14, 6))
+            if uk == AR.UTIL_SMOKE:
+                pygame.draw.rect(surface, (96, 108, 102), (px - 4, py - 7, 8, 13), border_radius=2)
+                pygame.draw.rect(surface, (120, 210, 224), (px - 4, py - 1, 8, 3))
+                pygame.draw.rect(surface, (60, 64, 64), (px - 2, py - 10, 4, 3))
+            elif uk == AR.UTIL_MOLOTOV:
+                pygame.draw.rect(surface, (132, 88, 38), (px - 3, py - 4, 7, 10), border_radius=2)
+                pygame.draw.rect(surface, (164, 120, 60), (px - 2, py - 8, 4, 5))
+                fl = 2 + (getattr(self, "_anim_t", 0) % 3)
+                pygame.draw.circle(surface, (255, 170, 60), (px, py - 10), fl + 1)
+                pygame.draw.circle(surface, (255, 224, 130), (px, py - 11), fl)
+            else:
+                pygame.draw.rect(surface, (210, 216, 224), (px - 4, py - 7, 8, 13), border_radius=2)
+                pygame.draw.rect(surface, (70, 76, 86), (px - 4, py - 3, 8, 3))
+                pygame.draw.rect(surface, (255, 248, 210), (px - 4, py - 6, 8, 2))
+        for b_t0, bx_px, by_px, b_kind in getattr(self, "_util_bursts", ()):
+            age = getattr(self, "_anim_t", 0) - b_t0
+            if age < 0 or age > 40:
+                continue
+            u = age / 40.0
+            bx = int(bx_px - self.cam_x)
+            by = int(by_px - self.cam_y)
+            if b_kind == AR.UTIL_FLASH:
+                rgb, grow, alpha0 = (250, 248, 230), 170.0, 242
+            elif b_kind == AR.UTIL_MOLOTOV:
+                rgb, grow, alpha0 = (255, 150, 50), 120.0, 210
+            else:
+                rgb, grow, alpha0 = (170, 180, 194), 150.0, 170
+            br = max(6, int(grow * (0.25 + 0.75 * u)))
+            spr = _util_radial_sprite(rgb)
+            spr = pygame.transform.scale(spr, (br * 2, br * 2))
+            spr.set_alpha(int(alpha0 * (1.0 - u)))
+            surface.blit(spr, (bx - br, by - br))
         # Frame the play area so the void margin reads as a deliberate
         # border rather than an unfinished edge.
         pygame.draw.rect(surface, VOID_EDGE,
@@ -1777,7 +1904,8 @@ class ArenaView(object):
         # no aimable anything in it. Input is already refused in those phases;
         # the crosshair was the last thing still pretending otherwise.
         aiming = (me is not None and me[6] != P.PS_DEAD
-                  and not getattr(self, "aim_frozen", False))
+                  and not getattr(self, "aim_frozen", False)
+                  and not getattr(self, "postmatch_active", False))
         if aiming:
             draw_combat_reticle(surface, require_player=False)
         # Shot feedback goes on top of everything, including the HUD and the

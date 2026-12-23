@@ -31,12 +31,13 @@ from collections import deque
 
 from net import protocol as P
 
-# How often the worker tries to (re)connect. Deliberately slow: the master
-# may be down, and we must not spin a reconnect storm against it.
-RECONNECT_INTERVAL = 3.0
+# How often the worker tries to (re)connect. Starts responsive and backs off
+# gently on repeated misses; explicit CONNECT/REFRESH bypasses the wait.
+RECONNECT_INTERVAL = 2.0
 # Query cadence while the browser is open.
-QUERY_INTERVAL = 4.0
-SOCKET_TIMEOUT = 4.0
+QUERY_INTERVAL = 2.0
+SOCKET_TIMEOUT = 1.5
+LOCAL_SOCKET_TIMEOUT = 0.45
 
 # Connection states surfaced to the UI.
 ST_IDLE = "idle"
@@ -49,11 +50,12 @@ class MPRelayClient(object):
     """Background client. Create once, then poll ``state()`` once per frame."""
 
     def __init__(self, host=P.DEFAULT_MASTER_HOST, port=P.DEFAULT_MASTER_PORT,
-                 nickname="operator", chat_enabled=True):
+                 nickname="operator", chat_enabled=True, discover=False):
         self.host = host
         self.port = port
         self.nickname = nickname
         self.chat_enabled = chat_enabled
+        self._discover = bool(discover)
 
         self._lock = threading.Lock()
         self._thread = None
@@ -67,6 +69,7 @@ class MPRelayClient(object):
         self._servers = []          # list of (name, cur, max, ping, rules)
         self._next_query = 0.0
         self._next_connect = 0.0
+        self._fail_count = 0
         # Soft-error notes from the master ("sending too fast"). Deliberately
         # NOT folded into _error: _error is bound to the connection state, and
         # putting a transient note there would make the whole session look
@@ -185,6 +188,19 @@ class MPRelayClient(object):
                 self.nickname,
             )
 
+    def target(self):
+        """Current (host, port) under the lock."""
+        with self._lock:
+            return (self.host, self.port)
+
+    def set_target(self, host, port, discover=False):
+        """Switch relay host/port and reconnect immediately. Non-blocking."""
+        self._outbox.append(("target", (host, int(port), bool(discover))))
+        with self._lock:
+            self._status = ST_CONNECTING
+            self._error = ""
+        return True
+
     def request_connect(self):
         """Ask the worker to (re)connect on its next pass. Non-blocking."""
         self._outbox.append(("connect", None))
@@ -194,10 +210,12 @@ class MPRelayClient(object):
         return True
 
     def refresh(self):
-        """Force an immediate server-list query on the next worker pass."""
+        """Force an immediate query (or reconnect if offline) on the next pass."""
         self._outbox.append(("query", None))
         with self._lock:
             self._next_query = 0.0
+            self._next_connect = 0.0
+            self._fail_count = 0
 
     def send_chat(self, text):
         """Queue a chat line. Returns False if the text is unusable.
@@ -233,7 +251,7 @@ class MPRelayClient(object):
             self._drain_outbox()
             if self._sock is None:
                 if not self._try_connect():
-                    time.sleep(0.25)
+                    time.sleep(0.04)
                     continue
             self._pump()
             time.sleep(0.02)
@@ -252,8 +270,34 @@ class MPRelayClient(object):
             kind, payload = self._outbox.popleft()
             if kind == "connect":
                 self._want_connect = True
+                self._next_connect = 0.0
+                self._fail_count = 0
             elif kind == "query":
                 self._next_query = 0.0
+                if self._sock is None:
+                    self._want_connect = True
+                    self._next_connect = 0.0
+                    self._fail_count = 0
+            elif kind == "target":
+                nh, np, ndisc = payload
+                if self._sock is not None and (nh, np) == (self.host, self.port) and not ndisc:
+                    self._next_query = 0.0
+                    continue
+                if self._sock is not None:
+                    try:
+                        self._sock.close()
+                    except OSError:
+                        pass
+                    self._sock = None
+                    self._buf = b""
+                with self._lock:
+                    self.host = nh
+                    self.port = np
+                    self._servers = []
+                self._discover = ndisc
+                self._want_connect = True
+                self._next_connect = 0.0
+                self._fail_count = 0
             elif kind == "chat":
                 if self._sock is not None:
                     self._send({"t": P.T_CHAT, "user": self.nickname,
@@ -261,24 +305,46 @@ class MPRelayClient(object):
 
     def _try_connect(self):
         """One connection attempt. Blocking, but on the worker thread only."""
+        forced = self._want_connect
         self._want_connect = False
         now = time.monotonic()
-        if now < self._next_connect:
+        if not forced and now < self._next_connect:
             return False
-        self._next_connect = now + RECONNECT_INTERVAL
 
         self._set_status(ST_CONNECTING)
+        if self._discover:
+            self._discover = False
+            try:
+                from net import discovery as _disc
+                found = _disc.discover_master(timeout=0.20)
+                if found:
+                    with self._lock:
+                        self.host, self.port = found
+            except Exception:
+                pass
+
+        host, port = self.target()
+        timeout = (LOCAL_SOCKET_TIMEOUT
+                   if host in ("127.0.0.1", "localhost")
+                   else SOCKET_TIMEOUT)
         try:
-            sock = socket.create_connection((self.host, self.port),
-                                            timeout=SOCKET_TIMEOUT)
+            sock = socket.create_connection((host, port), timeout=timeout)
             sock.settimeout(0.2)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         except OSError as exc:
+            self._fail_count += 1
+            delay = min(
+                RECONNECT_INTERVAL * 3.0,
+                RECONNECT_INTERVAL * (1.0 + 0.5 * (self._fail_count - 1)),
+            )
+            self._next_connect = time.monotonic() + delay
             self._set_status(ST_ERROR, friendly_error(exc))
             return False
 
         self._sock = sock
         self._buf = b""
+        self._fail_count = 0
+        self._next_connect = time.monotonic() + RECONNECT_INTERVAL
         self._set_status(ST_ONLINE)
         self._send({"t": P.T_HELLO, "user": self.nickname,
                     "proto": P.PROTO_VERSION})

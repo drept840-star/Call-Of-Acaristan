@@ -9,21 +9,27 @@
  "nodes": {
   "b1": {
    "speaker": "SYSTEM",
-   "text": "Depot sweep. Two hostiles on the floor.",
+   "text": "ARCHIVE REEL 00 // DEPOT 114. STAMP: Y-6. RECORD EXPUNGED.",
    "next": "b2"
   },
   "b2": {
-   "speaker": "BIRIBEL",
-   "text": "Copy. I go quiet, I leave by the east door.",
+   "speaker": "SYSTEM",
+   "text": "MEDICAL FREIGHT COVER. COLD VAULT, NE WING. DO NOT SIGN. DO NOT LOG.",
    "next": "b3"
   },
   "b3": {
+   "speaker": "BIRIBEL",
+   "text": "Copy. I go quiet, I leave by the east door.",
+   "next": "b4"
+  },
+  "b4": {
    "speaker": "SYSTEM",
-   "text": "Reach the marked exit. Do not be seen if you can help it.",
+   "text": "NO ONE ELSE IS LISTED INSIDE. KEEP YOUR LAMP LOW.",
    "next": null
   }
  },
  "metadata": {
-  "skippable": true
+  "skippable": true,
+  "canon": "Y-6 forged service-record cover-up (pre-KRAP)"
  }
 }

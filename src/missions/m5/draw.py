@@ -1123,9 +1123,11 @@ def _draw_hud(surface, cam_x, cam_y):
     minimap) plus one M5 status plate in the free top strip (convoy / raid).
     Drawn after vignette + scanlines so nothing here gets darkened."""
     from engine.ui import objective_banner as _hud_objective
+    from core import subtitles_i18n as _i18n
     from ui.tactical_hud import HUD_MARGIN, PANEL_GAP, TACTICAL_THEME, place_minimap, tactical_panel_bg
     m = HUD_MARGIN
-    _hud_objective.draw(surface, _m5_maps._objective, TACTICAL_THEME, x=m, y=m + 26 + 8)
+    _hud_objective.draw(surface, _i18n.tr_objective(_m5_maps._objective), TACTICAL_THEME,
+                        x=m, y=m + 26 + 8, label=_i18n.tr_objective_label())
     draw_pinned_radio(surface)
     if not STATE.player:
         return
@@ -1138,7 +1140,7 @@ def _draw_hud(surface, cam_x, cam_y):
                              panel_bg=tactical_panel_bg, x=m, y=hp_y)
         _hud_weapon_panel.draw(surface, TACTICAL_THEME, _hud_weapon_panel.WeaponInfo.from_state(STATE),
                                panel_bg=tactical_panel_bg, mag_icon=_draw_m5_mag_icon,
-                               x=m, y=hp_y - PANEL_GAP + 2)
+                               x=WIDTH - m - 246, y=HEIGHT - m + 2)
 
     # ── Hostiles counter (same box + wording as M4) ──
     _hud_hostiles.draw(surface, TACTICAL_THEME,

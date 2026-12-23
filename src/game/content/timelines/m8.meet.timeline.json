@@ -6,59 +6,45 @@
    "scene": "m8_meet_dawn",
    "speaker": "",
    "text": "Dawn. Route 12. The toll gantry, the burned cars - rebuilt, quiet.",
-   "min_ms": 6000,
+   "min_ms": 6400,
+   "self_graded": true,
    "auto_advance": true,
    "quiet_ui": true,
    "cues": [
     [
-     700,
-     "m7_bird",
-     0.14
+     120,
+     "wind_gust",
+     0.22
     ],
     [
-     1350,
-     "footstep",
-     0.1
+     850,
+     "crt_thunk",
+     0.3
     ],
     [
-     1870,
-     "footstep",
-     0.1
+     900,
+     "braam_downpitch",
+     0.26
     ],
     [
-     2390,
-     "footstep",
-     0.1
+     2150,
+     "m8_horn",
+     0.18
     ],
     [
-     2900,
-     "m7_bird",
-     0.1
+     3550,
+     "rig_impact_crack",
+     0.22
     ],
     [
-     2910,
-     "footstep",
-     0.1
+     4850,
+     "shotgun_pump",
+     0.32
     ],
     [
-     3430,
-     "footstep",
-     0.1
-    ],
-    [
-     3950,
-     "footstep",
-     0.1
-    ],
-    [
-     4470,
-     "footstep",
-     0.1
-    ],
-    [
-     4900,
-     "m7_bird",
-     0.08
+     5380,
+     "m6_rifle_rack",
+     0.28
     ]
    ]
   },
@@ -66,32 +52,63 @@
    "scene": "m8_meet_drive",
    "speaker": "BODI",
    "text": "I'll drive. You think.",
-   "min_ms": 2600,
+   "min_ms": 2800,
+   "self_graded": true,
    "cues": [
     [
-     1450,
-     "m8_cloth_1",
-     0.16
+     220,
+     "rifle_handle",
+     0.24
+    ],
+    [
+     1820,
+     "shell_insert",
+     0.26
+    ],
+    [
+     2020,
+     "shotgun_pump",
+     0.32
     ]
    ]
+  },
+  {
+   "scene": "m8_meet_echo",
+   "speaker": "",
+   "text": "",
+   "min_ms": 4800,
+   "quiet_ui": true,
+   "self_graded": true,
+   "auto_advance": true
   },
   {
    "scene": "m8_meet_gantry",
    "speaker": "",
    "text": "Vasile picked the place. The catwalk where the sniper lay.",
-   "min_ms": 5200,
+   "min_ms": 5400,
+   "self_graded": true,
    "auto_advance": true,
    "quiet_ui": true,
    "cues": [
     [
-     300,
-     "m8_creak",
-     0.2
+     420,
+     "m5_laser_switch",
+     0.3
     ],
     [
-     3300,
+     1780,
+     "m8_creak",
+     0.24
+    ],
+    [
+     2450,
+     "m8_cloth_1",
+     0.18
+    ],
+    [
+     3680,
      "braam_downpitch",
-     0.16
+     0.28
     ]
    ]
   },
@@ -100,83 +117,66 @@
    "speaker": "",
    "text": "",
    "min_ms": 4200,
+   "full_frame": true,
+   "self_graded": true,
+   "cut_to_play": true,
    "auto_advance": true,
    "quiet_ui": true,
    "cues": [
     [
-     150,
-     "footstep",
-     0.1
+     180,
+     "m5_laser_switch",
+     0.24
     ],
     [
-     450,
+     550,
      "footstep",
-     0.1
+     0.18
     ],
     [
-     750,
+     870,
      "footstep",
-     0.1
+     0.18
     ],
     [
-     1050,
+     1190,
      "footstep",
-     0.1
+     0.18
     ],
     [
-     1350,
+     1510,
      "footstep",
-     0.1
+     0.18
     ],
     [
-     1650,
+     1830,
      "footstep",
-     0.1
+     0.18
     ],
     [
-     1800,
-     "m8_cloth_2",
-     0.12
+     2150,
+     "footstep",
+     0.18
     ],
     [
-     1950,
+     2470,
      "footstep",
-     0.1
+     0.18
     ],
     [
-     2250,
+     2790,
      "footstep",
-     0.1
+     0.18
     ],
     [
-     2550,
+     3110,
      "footstep",
-     0.1
+     0.18
     ],
     [
-     2850,
+     3430,
      "footstep",
-     0.1
-    ],
-    [
-     3150,
-     "footstep",
-     0.1
-    ],
-    [
-     3450,
-     "footstep",
-     0.1
-    ],
-    [
-     3750,
-     "footstep",
-     0.1
-    ],
-    [
-     4050,
-     "footstep",
-     0.1
+     0.18
     ]
    ]
   }

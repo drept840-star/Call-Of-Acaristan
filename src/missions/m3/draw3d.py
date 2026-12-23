@@ -60,8 +60,8 @@ SLEEVE_D = (56, 42, 32)
 TUBE = (255, 240, 214)
 VOID = _m1.VOID
 RING_CALM = (200, 92, 70)        # M1's calm ring is lost on the dark cell floor
-AMBIENT = (116, 128, 136)
-NIGHT = dict(_m1.NIGHT, ambient=0.36, diffuse=0.42, tint=(0.95, 1.0, 0.98))
+AMBIENT = (148, 158, 166)
+NIGHT = dict(_m1.NIGHT, ambient=0.48, diffuse=0.44, tint=(0.95, 1.0, 0.98))
 
 PRISONER = dict(jacket=SLEEVE, pants=SLEEVE, vest=None, pouches=False, accent=None,
                 armband=SLEEVE, belt=None, buckle=None, cuff=SLEEVE_D, lapel=None, shirt=None)
@@ -168,19 +168,26 @@ def render_world(surface, v):
     from cutscenes import m6fx3d as _fx
     from cutscenes import m6world3d as _w
     from engine3d import Light
+    from game import perf_governor as _pg
     r, buf = _w.rend(*td.buffer_res(CAM), hdr=True)
-    saved = (r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, getattr(r, "hdr", False))
+    saved = (r.light, r.fog, r.fog_start, r.fog_end, r.light_cap,
+             getattr(r, "light_albedo", False), getattr(r, "light_gain", 1.0),
+             getattr(r, "hdr", False))
     tm = _now_ms()
     try:
+        _pg.apply(r)
         r.light = Light(**NIGHT)
-        r.fog, r.fog_start, r.fog_end = VOID, 32.0, 64.0
+        r.fog, r.fog_start, r.fog_end = VOID, 40.0, 90.0
         r.light_cap = 64
-        r.wetness = 0.16
-        r.height_fog = (0.018, 0.0, 1.3, (12, 16, 20))
+        r.light_albedo = True
+        r.light_gain = 1.1
         v.apply(r)
         if getattr(r, "backend", "") != "gl":
             buf.fill(VOID)
         r.begin()
+        r.wetness = 0.12
+        r.ground_bounce = (0.28, 0.30, 0.34)
+        r.height_fog = (0.014, 0.0, 1.3, (12, 16, 20))
         first = _w.static_scene(r, ("m3_td3d", id(_maps.MISSION3_MAP)))
         ok = False
         try:
@@ -207,6 +214,7 @@ def render_world(surface, v):
                 "bloom": 0.22, "bloom_knee": 1.0,
                 "grade3d": (v, _night_lights() + dyn + wing + _presence(),
                             _wings.AMBIENT.get(_key(), AMBIENT)),
+                "char_lift": 0.85,
             })
             return True
         r.flush(buf, bg=VOID)
@@ -216,7 +224,8 @@ def render_world(surface, v):
         td.disable()                  # next frame is the 2D painter
         return False
     finally:
-        r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, shdr = saved
+        r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, sla, slg, shdr = saved
+        r.light_albedo, r.light_gain = sla, slg
         if hasattr(r, "hdr"):
             r.hdr = shdr
     _fx.present_crisp(buf, surface)

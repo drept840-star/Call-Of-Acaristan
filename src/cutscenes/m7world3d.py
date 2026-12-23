@@ -274,11 +274,14 @@ def house(lit=False, burn=False):
     m.add(box(0.7, 1.8, 0.7, _t("stone", STONE), center=(2.6, H + 1.2, 0.5)))
     m.add(box(0.86, 0.12, 0.86, P.STONE_D, center=(2.6, H + 2.16, 0.5)))
     zf = -D / 2 - 0.04
-    shutter = _t("plank", P.TRACTOR_D, tint=True)
+    trim_col = RUIN_CHAR if burn else TRIM
+    win_lit = lit and not burn
+    win_col = RUIN_SOOT if burn else (WIN_LIT if win_lit else WIN)
+    shutter = _t("plank", RUIN_CHAR) if burn else _t("plank", P.TRACTOR_D, tint=True)
     for x in (-3.0, -0.8, 3.6):
-        m.add(box(1.25, 1.15, 0.06, TRIM, center=(x, 1.75, zf)))
-        m.add(box(0.95, 0.85, 0.06, WIN_LIT if lit else WIN,
-                  center=(x, 1.75, zf - 0.06), emissive=lit))
+        m.add(box(1.25, 1.15, 0.06, trim_col, center=(x, 1.75, zf)))
+        m.add(box(0.95, 0.85, 0.06, win_col,
+                  center=(x, 1.75, zf - 0.06), emissive=win_lit))
         m.add(box(1.4, 0.08, 0.2, plank, center=(x, 1.13, zf - 0.08)))
         for sx in (-0.76, 0.76):
             m.add(box(0.26, 1.15, 0.05, shutter,
@@ -290,6 +293,13 @@ def house(lit=False, burn=False):
     m.add(box(5.0, 0.25, 1.6, plank, center=(1.0, 0.12, -D / 2 - 0.8)))
     for x in (-1.3, 3.3):
         m.add(box(0.14, 2.6, 0.14, plank, center=(x, 1.5, -D / 2 - 1.5)))
+    m.add(box(5.0, 0.10, 0.12, plank, center=(1.0, 2.68, -D / 2 - 1.5)))
+    m.add(box(5.0, 0.10, 0.10, plank, center=(1.0, 2.98, -D / 2 - 0.08)))
+    p_ang = math.degrees(math.atan2(0.4, 1.7))
+    p_len = math.hypot(1.7, 0.4)
+    for x in (-1.3, 1.0, 3.3):
+        m.add(box(0.08, 0.06, p_len, _t("plank", WOOD_D)),
+              rot_x(-p_ang), t=(x, 2.83, -D / 2 - 0.85))
     for x0, x1 in ((-1.3, 0.9), (2.3, 3.3)):
         for yy in (0.95, 0.55):
             m.add(box(x1 - x0, 0.07, 0.07, plank,
@@ -306,7 +316,7 @@ def house(lit=False, burn=False):
         from game.scenery3d import medical_supplies
         m.add(medical_supplies(), rot_y(180), t=(-0.6, 0.66, -D / 2 - 0.35))
     m.add(box(0.05, 0.3, 0.05, P.STEEL_D, center=(2, 2.84, -D / 2 - 0.4)))
-    if lit:
+    if lit and not burn:
         m.add(box(0.16, 0.14, 0.16, P.LAMP_WARM,
                   center=(2, 2.63, -D / 2 - 0.4), emissive=True))
     return m
@@ -664,9 +674,13 @@ def hay(n=3):
 
 def shed():
     m = Mesh()
-    m.add(box(3.4, 2.4, 3.0, _t("plank", WOOD), center=(0, 1.2, 0)))
+    pl = _t("plank", WOOD)
+    m.add(box(3.4, 2.4, 3.0, pl, center=(0, 1.2, 0)))
+    for sx in (-1.7, 1.7):
+        m.face([(sx, 2.4, -1.5), (sx, 2.4, 1.5), (sx, 2.86, 1.5)], pl, 2, True)
+    m.add(box(3.4, 0.46, 0.08, pl, center=(0, 2.63, 1.46)))
     m.face([
-        (-1.9, 2.3, -1.7), (1.9, 2.3, -1.7),
+        (-1.9, 2.34, -1.7), (1.9, 2.34, -1.7),
         (1.9, 2.9, 1.7), (-1.9, 2.9, 1.7)],
         _t("tin", ROOF_METAL), 2, True)
     m.add(box(1.1, 1.9, 0.08, _t("plank", WOOD_D), center=(0.5, 0.95, -1.54)))
@@ -706,17 +720,29 @@ def well_roof():
     return m
 
 
-# the two tin panels, eave to ridge
-WELL_TIN = tuple(((-1, 2.3, z), (1, 2.3, z), (1, 2.8, 0), (-1, 2.8, 0)) for z in (-0.7, 0.7))
+# the two tin panels, eave to ridge (overhanging the timber frame)
+WELL_TIN = tuple(((-1, 2.24, z), (1, 2.24, z), (1, 2.78, 0), (-1, 2.78, 0)) for z in (-0.7, 0.7))
 
 
 def well_frame():
-    """Posts and crossbeam only."""
+    """Posts, crossbeam, rafters, ridge beam and eave purlins."""
     m = Mesh()
     pl = _t("plank", WOOD)
+    dk = _t("plank", WOOD_D)
+    ang = math.degrees(math.atan2(0.54, 0.7))
+    rlen = math.hypot(0.7, 0.54)
     for sx in (-0.78, 0.78):
         m.add(box(0.12, 2.0, 0.12, pl, center=(sx, 1.35, 0)))
+        # gable king-post from the crossbeam up to the ridge beam
+        m.add(box(0.10, 0.34, 0.10, dk, center=(sx, 2.49, 0)))
+        # sloped rafters tucked strictly underneath both roof slopes
+        m.add(box(0.08, 0.06, rlen, dk), rot_x(-ang), t=(sx, 2.45, -0.35))
+        m.add(box(0.08, 0.06, rlen, dk), rot_x(ang), t=(sx, 2.45, 0.35))
     m.add(box(1.8, 0.12, 0.12, pl, center=(0, 2.3, 0)))
+    # ridge beam and eave purlins tucked strictly beneath the corrugated tin
+    m.add(box(1.92, 0.07, 0.07, dk, center=(0, 2.68, 0)))
+    for sz in (-0.54, 0.54):
+        m.add(box(1.92, 0.06, 0.06, pl, center=(0, 2.26, sz)))
     return m
 
 
@@ -2286,7 +2312,7 @@ def build_static(r, look, park=None, well_roof=True):
     add(r, poles())
     add(r, yard_dressing())
     for mesh, pos in (
-        (house(lit=lit, burn=burn), (-12, 0, 10)),
+        (house(lit=lit and not burn, burn=burn), (-12, 0, 10)),
         (barn(burn=burn, lamp=lit and not burn), (13, 0, 12)),
         (shed(), (-11, 0, -9)),
         (well(well_roof), (1, 0, 4)),
@@ -2332,10 +2358,16 @@ def sky(r, buf, t, look, seed=0):
             r, buf, t, p["sky_top"], p["sky_bot"], stars=0, moon=False,
             clouds=0, sodium=p["sodium"], mist=None, seed=seed, gpu=True)
     elif look == "raid":
-        _fx.night_sky(
-            r, buf, t, p["sky_top"], p["sky_bot"], stars=p["stars"], moon=False,
-            clouds=0, sodium=p["sodium"], mist=None, seed=seed)
-        _raid_sky(r, buf, t, p["moon"])
+        if getattr(r, "backend", "") == "gl" and buf is getattr(r, "surface", None):
+            _fx.night_sky(
+                r, buf, t, p["sky_top"], p["sky_bot"], stars=p["stars"],
+                moon=p["moon"], clouds=4, sodium=p["sodium"], mist=(22, 28, 42),
+                seed=seed, gpu=True)
+        else:
+            _fx.night_sky(
+                r, buf, t, p["sky_top"], p["sky_bot"], stars=p["stars"], moon=False,
+                clouds=0, sodium=p["sodium"], mist=None, seed=seed)
+            _raid_sky(r, buf, t, p["moon"])
     else:
         _w.night(
             r, buf, t, top=p["sky_top"], bot=p["sky_bot"], stars=p["stars"],
@@ -2620,11 +2652,25 @@ def stage(look, t, eye, tgt, fov, lights=(), hh=0.006, seed=0, size=None, park=N
     that draws (and drops) it itself."""
     r, buf = _w.rend(*size) if size else _w.rend()
     setup(r, look)
-    r.set_lights(list(lights))
+    try:
+        from game import perf_governor as _pg  # lazy: keep cutscenes acyclic
+        lcap = _pg.light_cap(8)
+    except Exception:
+        lcap = 8
+    r.set_lights(list(lights), cap=lcap)
     _w.cam(r, t, eye, tgt, fov, hh=hh, seed=seed)
     sky(r, r.surface if getattr(r, "backend", "") == "gl" else buf, t, look, seed)
     fresh = _w.static_scene(r, "m7:%s:%s:%d" % (look, park, well_roof))
     r.begin()
+    ld = r.light.dir
+    r.set_sun_shadow((-ld[0], -ld[1], -ld[2]), (tgt[0], 0.0, tgt[2]), 28.0,
+                     k=0.58, col=(0.12, 0.16, 0.26), depth_span=55.0)
+    r.wind_strength = 0.72
+    r.volumetrics = 0.74
+    r.sun_volumetrics = 0.24
+    r.ground_bounce = (0.32, 0.29, 0.26)
+    r.fog_scatter = ((-ld[0], max(0.18, ld[1]), -ld[2]),
+                     (58, 42, 28) if look == "dawn" else (32, 44, 70))
     ok = True
     try:
         if fresh:
@@ -3187,11 +3233,36 @@ def sparks(t, t0, seed=0, n=46, speed=7.0, life=2.6):
     def draw_depth(s, sx, sy, scale, z, occ_depth, limit):
         _render(s, sx, sy, scale, occ_depth, limit)
 
+    def _gl_lines(sx, sy, scale, z):
+        age = (t - t0) / 1000.0
+        if age < 0 or age > life or scale <= 0:
+            return ()
+        out = []
+        for i in range(n):
+            h1 = ((i * 7919 + seed * 104729) % 1000) / 1000.0
+            h2 = ((i * 6007 + seed * 7 + 311) % 997) / 997.0
+            particle_life = life * (0.62 + 0.38 * h1)
+            if age >= particle_life:
+                continue
+            ang = (h1 - 0.5) * 2.2
+            sp = speed * (0.45 + 0.8 * h2)
+            vx, vy = math.sin(ang) * sp * 0.7, math.cos(ang) * sp
+            fade = max(0.0, 1.0 - age / particle_life)
+            x = sx + vx * age * scale
+            y = sy - (vy * age - 3.2 * age * age) * scale
+            colour = (int(150 + 105 * fade), int(48 + 164 * fade), int(12 + 100 * fade * fade))
+            previous = max(0.0, age - 0.025)
+            tx = sx + vx * previous * scale
+            ty = sy - (vy * previous - 3.2 * previous * previous) * scale
+            out.append(((tx, ty), (x, y), colour, 2 if fade > 0.55 and scale > 4 else 1))
+        return out
+
     # Cover the actual ballistic envelope rather than a fixed 40m box.
     extent = abs(speed) * 1.25 * life + 3.2 * life * life + 1
     draw.bounds_m = (extent, extent)
     draw.bounds_cap_px = (500, 500)
     draw.draw_depth = draw_depth
+    draw._gl_lines = _gl_lines
     return draw
 
 

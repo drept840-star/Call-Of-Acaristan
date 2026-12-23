@@ -50,9 +50,9 @@ DOOR_H = _m1.DOOR_H
 WIN_TOP = 2.0                      # lintel of a window site
 VOID = _m1.VOID
 
-ASPHALT = (32, 34, 36)
-WET = (22, 25, 30)
-SIDEWALK = (66, 66, 63)
+ASPHALT = (46, 50, 54)
+WET = (30, 35, 42)
+SIDEWALK = (78, 78, 74)
 CURB = (96, 95, 90)
 LANE = (150, 140, 96)
 FOYER = (64, 54, 44)
@@ -82,10 +82,10 @@ STEEL = (58, 62, 66)
 WOOD = (92, 66, 44)
 PLANK = (112, 84, 54)
 
-NIGHT_STREET = dict(_m1.NIGHT, ambient=0.28, diffuse=0.44, tint=(0.86, 0.94, 1.06))
-NIGHT_STATION = dict(_m1.NIGHT, ambient=0.32, diffuse=0.40, tint=(0.94, 1.02, 0.96))
-AMBIENT_STREET = (104, 120, 154)
-AMBIENT_STATION = (132, 148, 136)
+NIGHT_STREET = dict(_m1.NIGHT, ambient=0.48, diffuse=0.46, tint=(0.92, 0.96, 1.02))
+NIGHT_STATION = dict(_m1.NIGHT, ambient=0.46, diffuse=0.44, tint=(0.96, 1.02, 0.98))
+AMBIENT_STREET = (152, 164, 190)
+AMBIENT_STATION = (162, 174, 166)
 
 WALL_H = {"border": 4.2, "filler": 6.5, "station": 8.2, "cordon": 2.0, "build": 2.9, "weak": 2.9}
 _STYLE = {"row": ("brick", (84, 62, 52), (110, 92, 80)),
@@ -166,20 +166,29 @@ def render_world(surface, v):
     from cutscenes import m6fx3d as _fx
     from cutscenes import m6world3d as _w
     from engine3d import Light
+    from game import perf_governor as _pg
     r, buf = _w.rend(*td.buffer_res(CAM), hdr=True)
-    saved = (r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, getattr(r, "hdr", False))
+    saved = (r.light, r.fog, r.fog_start, r.fog_end, r.light_cap,
+             getattr(r, "light_albedo", False), getattr(r, "light_gain", 1.0),
+             getattr(r, "hdr", False))
     tm = _now_ms()
     station = _station()
     try:
+        _pg.apply(r)
         r.light = Light(**(NIGHT_STATION if station else NIGHT_STREET))
-        r.fog, r.fog_start, r.fog_end = VOID, 32.0, 64.0
+        r.fog, r.fog_start, r.fog_end = VOID, 40.0, 90.0
         r.light_cap = 64
-        r.wetness = 0.08 if station else 0.72
-        r.height_fog = (0.015, 0.0, 1.3, (14, 16, 20)) if station else (0.036, 0.0, 1.6, (14, 18, 28))
+        r.light_albedo = True
+        r.light_gain = 1.1
         v.apply(r)
         if getattr(r, "backend", "") != "gl":
             buf.fill(VOID)
         r.begin()
+        r.wetness = 0.08 if station else 0.56
+        r.rain_ripples = 0.0 if station else 0.65
+        r.lens_rain = 0.0 if station else 0.24
+        r.ground_bounce = (0.30, 0.32, 0.36) if station else (0.28, 0.34, 0.46)
+        r.height_fog = (0.012, 0.0, 1.3, (14, 16, 20)) if station else (0.022, 0.0, 1.4, (14, 18, 28))
         first = _w.static_scene(r, ("m4_td3d", _key(), id(_maps.MISSION4_MAP)))
         ok = False
         try:
@@ -207,6 +216,7 @@ def render_world(surface, v):
             r.flush_to(surface, bg=VOID, post={
                 "bloom": 0.24, "bloom_knee": 0.98,
                 "grade3d": (v, _night_lights() + dyn + cone, AMBIENT_STATION if station else AMBIENT_STREET),
+                "char_lift": 0.85,
             })
             return True
         r.flush(buf, bg=VOID)
@@ -216,7 +226,8 @@ def render_world(surface, v):
         td.disable()                  # next frame is the 2D painter
         return False
     finally:
-        r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, shdr = saved
+        r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, sla, slg, shdr = saved
+        r.light_albedo, r.light_gain = sla, slg
         if hasattr(r, "hdr"):
             r.hdr = shdr
     _fx.present_crisp(buf, surface)
@@ -1663,8 +1674,6 @@ def _night_lights():
         reach = lamp[2] * K * 1.6
         out.append(("pool", (hx, 0.0, hz), lamp[3], reach * 0.72, _POOL_K.get(fam, 0.45)))
         out.append(("glow", (hx, hy, hz), lamp[3], 0.6 if fam != "tube" else 0.8, 0.55))
-        if not station and fam in ("post", "wire", "door"):
-            out.append(("reflect", (hx, 0.0, hz - 0.4), lamp[3], 0.76, 0.48))
     for col, row in _BURNING_CARS[_key()]:
         x, _, z = to3((col + 1) * T, row * T + T / 2.0)
         out.append(("fire", (x, 1.0, z), FIRE, 2.2, 0.55))

@@ -17,6 +17,12 @@ NEUTRAL_FAIL_FLAVOR = "SIGNAL LOST."
 # Flavour lines are written in each mission's voice: who is (or isn't)
 # listening on the other end when Biribel goes down.
 MISSION_META = {
+    "MISSION0": {
+        "operation": "FILE 00 - DEPOT 114",
+        "fail_subtitle": "NO WITNESS RECORDED",
+        "fail_flavor": "TAPE 114: PLAYBACK TERMINATED. ENTRY EXPUNGED FROM Y-6 LEDGER.",
+        "radio_channel": "ARCHIVE // REEL 00",
+    },
     "MISSION1": {
         "operation": "WAREHOUSE RAID - BLACK NOTEBOOK",
         "fail_subtitle": "OPERATION BLACK NOTEBOOK COMPROMISED",

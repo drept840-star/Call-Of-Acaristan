@@ -16,10 +16,38 @@ from engine.core import LEGACY_RNG as _rng_legacy  # RPE6 R6: named 'legacy' rng
 import pygame
 
 from core.config import (WIDTH, HEIGHT, C_TERMINAL, audio, get_scaled_mouse,
-                         letterbox_rect)
+                         letterbox_rect, window_to_canvas)
 from core.state import STATE
 from engine.core import now_ms as _now_ms  # RPE6 B-001 timebase
 from engine.text import T as _T  # RPE6 Phase 4 text table
+
+
+_FONT_CACHE = {}
+
+
+def _font(name, size, bold=False, italic=False):
+    key = (name, size, bold, italic)
+    f = _FONT_CACHE.get(key)
+    if f is None:
+        f = pygame.font.SysFont(name, size, bold=bold, italic=italic)
+        _FONT_CACHE[key] = f
+    return f
+
+
+def _is_mobile_ui():
+    try:
+        from mobile import is_mobile
+        return is_mobile()
+    except Exception:
+        return False
+
+
+def _set_mobile_text_input(active):
+    try:
+        from mobile.platform import set_text_input
+        set_text_input(active)
+    except Exception:
+        pass
 
 
 # ── OS phase constants ───────────────────────────────────────────────
@@ -659,6 +687,7 @@ def start_upload_os(profile=PROFILE_M2):
     global _info_sub, _start_menu_open, _start_submenu
     global _run_dialog_open, _run_dialog_text, _run_cursor_visible
     global _last_click_time, _last_clicked_file, _waveform_bars
+    global _arm_progress, _arm_holding, _arm_lost
     _os_profile = profile
     if profile == PROFILE_M3:
         _install_m3_tables()
@@ -736,6 +765,7 @@ def deactivate_upload_os():
     _os_active = False
     _os_profile = PROFILE_M2
     _restore_tables()
+    _set_mobile_text_input(False)
     audio.play("crt_thunk", volume=0.5)
     pygame.mouse.set_visible(True)
 
@@ -986,27 +1016,11 @@ def _draw_custom_cursor(surface):
 def _canvas_pos(pos):
     """Map a window-space point (``event.pos``) into the 1000x700 canvas.
 
-    The game draws on a fixed 1000x700 canvas that ``present()`` letterboxes
-    into the (usually larger) window, so mouse events arrive in window pixels.
-    Every hit-test in this module is authored in canvas space, so comparing a
-    raw ``event.pos`` against them left the whole desktop unclickable at any
-    window size but exactly 1000x700. ``letterbox_rect`` is the same mapping
-    ``present()`` and ``get_scaled_mouse()`` use, so pointer and picture can
-    never disagree.
+    Delegates to ``core.config.window_to_canvas`` so non-uniform mobile fill
+    modes (WIDE 16:9 / FULL 19.5:9) map X and Y independently with zero drift.
     """
-    try:
-        display = pygame.display.get_surface()
-        dw, dh = display.get_size() if display is not None else (WIDTH, HEIGHT)
-    except Exception:
-        dw, dh = WIDTH, HEIGHT
-    if (dw, dh) == (WIDTH, HEIGHT):
-        return pos
-    ox, oy, sw, sh = letterbox_rect(dw, dh)
-    scale = sw / float(WIDTH) if WIDTH else 0.0
-    if scale <= 0.0:
-        return pos
-    return (max(0, min(WIDTH - 1, int((pos[0] - ox) / scale))),
-            max(0, min(HEIGHT - 1, int((pos[1] - oy) / scale))))
+    cx, cy = window_to_canvas(pos[0], pos[1])
+    return (max(0, min(WIDTH - 1, cx)), max(0, min(HEIGHT - 1, cy)))
 
 
 def handle_upload_os_event(event):
@@ -1029,6 +1043,8 @@ def handle_upload_os_event(event):
 
     # ── BOOT: SPACE to skip ──
     if _os_phase == PHASE_BOOT:
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            return "pause"
         if ((event.type == pygame.KEYDOWN and event.key == pygame.K_SPACE)
                 or (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1)):
             _os_phase = PHASE_LOGIN
@@ -1038,7 +1054,9 @@ def handle_upload_os_event(event):
 
     # ── LOGIN: type password, ENTER to submit (with lockout) ──
     if _os_phase == PHASE_LOGIN:
-        # If locked out, reject all input except ESC (which does nothing but consume).
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            return "pause"
+        # If locked out, reject all input except ESC (which pauses above).
         if _login_lockout_timer > 0:
             return True
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -1077,6 +1095,8 @@ def handle_upload_os_event(event):
 
     # ── UPLOAD: intrusion popup dismissal ──
     if _os_phase == PHASE_UPLOAD and _upload_intrusion_active:
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            return "pause"
         if event.type == pygame.KEYDOWN or (
             event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
         ):
@@ -1084,16 +1104,25 @@ def handle_upload_os_event(event):
             audio.play("menu_click", volume=0.4)
         return True  # consume all events while the popup is up
 
-    # ── ARM: hold [SPACE] to arm the transmitter (M3 only) ──
+    # ── ARM: hold [SPACE] or press-and-hold screen to arm transmitter (M3 only) ──
     if _os_phase == PHASE_ARM:
-        if event.type == pygame.KEYDOWN and event.key in (
-                pygame.K_SPACE, pygame.K_RETURN, pygame.K_KP_ENTER):
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            _arm_holding = False
+            return "pause"
+        if (
+            (event.type == pygame.KEYDOWN and event.key in (
+                pygame.K_SPACE, pygame.K_RETURN, pygame.K_KP_ENTER))
+            or (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1)
+        ):
             if not _arm_holding:
                 _arm_lost = False
             _arm_holding = True
             return True
-        if event.type == pygame.KEYUP and event.key in (
-                pygame.K_SPACE, pygame.K_RETURN, pygame.K_KP_ENTER):
+        if (
+            (event.type == pygame.KEYUP and event.key in (
+                pygame.K_SPACE, pygame.K_RETURN, pygame.K_KP_ENTER))
+            or (event.type == pygame.MOUSEBUTTONUP and event.button == 1)
+        ):
             _arm_holding = False
             _arm_lost = True
             return True
@@ -1114,6 +1143,7 @@ def handle_upload_os_event(event):
             cancel_rect = pygame.Rect(body_right - 90, body_bottom - 32, 80, 24)
             if ok_rect.collidepoint(mx, my):
                 _run_dialog_open = False
+                _set_mobile_text_input(False)
                 if _run_dialog_text.strip():
                     _os_phase = PHASE_BROWSER
                     _browser_url = _run_dialog_text.strip()
@@ -1125,12 +1155,14 @@ def handle_upload_os_event(event):
                 return True
             if cancel_rect.collidepoint(mx, my):
                 _run_dialog_open = False
+                _set_mobile_text_input(False)
                 _run_dialog_text = ""
                 audio.play("empty_click", volume=0.2)
                 return True
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_RETURN or event.key == pygame.K_KP_ENTER:
                 _run_dialog_open = False
+                _set_mobile_text_input(False)
                 if _run_dialog_text.strip():
                     _os_phase = PHASE_BROWSER
                     _browser_url = _run_dialog_text.strip()
@@ -1142,6 +1174,7 @@ def handle_upload_os_event(event):
                 return True
             elif event.key == pygame.K_ESCAPE:
                 _run_dialog_open = False
+                _set_mobile_text_input(False)
                 _run_dialog_text = ""
                 audio.play("empty_click", volume=0.2)
                 return True
@@ -1201,6 +1234,7 @@ def handle_upload_os_event(event):
                         _start_submenu = None
                         _run_dialog_open = True
                         _run_dialog_text = ""
+                        _set_mobile_text_input(True)
                         audio.play("menu_click", volume=0.4)
                     elif item_id == "shutdown":
                         _start_menu_open = False
@@ -1270,6 +1304,8 @@ def handle_upload_os_event(event):
 
     # ── DESKTOP: click icons + Start button ──
     if _os_phase == PHASE_DESKTOP:
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            return "pause"
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             mx, my = _canvas_pos(event.pos)
             # Start button (bottom-left, in the taskbar).
@@ -1351,8 +1387,8 @@ def handle_upload_os_event(event):
                     row_rect = pygame.Rect(list_x, ry, win_w - 170, 32)
                     if row_rect.collidepoint(mx, my):
                         now = _now_ms()
-                        # Double-click detection: same file, within 500ms.
-                        if (_last_clicked_file == i and now - _last_click_time < 500):
+                        # Mobile opens on single tap; PC keeps 500ms double-click.
+                        if _is_mobile_ui() or (_last_clicked_file == i and now - _last_click_time < 500):
                             _info_sub = did  # open the document viewer
                             audio.play("menu_click", volume=0.4)
                         else:
@@ -1395,15 +1431,28 @@ def handle_upload_os_event(event):
     if _os_phase == PHASE_BROWSER:
         # ── URL bar editing (keyboard input when _url_editing is True) ──
         if _url_editing:
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                mx, my = _canvas_pos(event.pos)
+                win_x = WIDTH // 2 - 360
+                win_y = 60
+                url_rect = pygame.Rect(win_x + 2 + 178, win_y + 30 + 8, 720 - 188, 24)
+                if url_rect.collidepoint(mx, my):
+                    return True
+                _url_editing = False
+                _set_mobile_text_input(False)
+                _browser_url = BROWSER_PAGES.get(_browser_page, {}).get("url", "acarizwork.net")
+                # Fall through so the tap outside the URL bar activates its target.
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_RETURN or event.key == pygame.K_KP_ENTER:
                     # Navigate to the typed URL.
                     _url_editing = False
+                    _set_mobile_text_input(False)
                     _navigate_to_url(_browser_url)
                     audio.play("menu_click", volume=0.4)
                     return True
                 elif event.key == pygame.K_ESCAPE:
                     _url_editing = False
+                    _set_mobile_text_input(False)
                     _browser_url = BROWSER_PAGES.get(_browser_page, {}).get("url", "acarizwork.net")
                     audio.play("empty_click", volume=0.2)
                     return True
@@ -1415,7 +1464,8 @@ def handle_upload_os_event(event):
                     _browser_url += event.unicode
                     audio.play("type_tick", volume=0.1)
                     return True
-            return True  # consume all events while editing
+            if _url_editing:
+                return True  # consume remaining non-outside-click events while editing
 
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             mx, my = _canvas_pos(event.pos)
@@ -1429,6 +1479,7 @@ def handle_upload_os_event(event):
             url_rect = pygame.Rect(body_x + 178, tb_y, 720 - 188, 24)
             if url_rect.collidepoint(mx, my):
                 _url_editing = True
+                _set_mobile_text_input(True)
                 audio.play("type_tick", volume=0.15)
                 return True
             # ── Toolbar buttons: Back / Forward / Home ──
@@ -1543,10 +1594,14 @@ def handle_upload_os_event(event):
 
     # ── UPLOAD: no input (auto-progress) ──
     if _os_phase == PHASE_UPLOAD:
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            return "pause"
         return True
 
     # ── DONE: any key/click to continue (after minimum hold) ──
     if _os_phase == PHASE_DONE:
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            return "pause"
         # After a short minimum hold (so the player can read the success
         # message), any click or keypress force-completes the upload and
         # hands off to gameplay. Without this the "[CLICK] to continue"
@@ -1684,13 +1739,13 @@ def _draw_ipa_wallpaper(surface):
         star_pts.append((logo_cx + math.cos(angle) * r, logo_cy + math.sin(angle) * r))
     pygame.draw.polygon(surface, (8, 35, 18), star_pts)
     pygame.draw.polygon(surface, (15, 50, 25), star_pts, 1)
-    ipa_font = pygame.font.SysFont("Arial Black", 28, bold=True)
+    ipa_font = _font("Arial Black", 28, bold=True)
     ipa_text = ipa_font.render(_T("os.ipa"), True, (15, 55, 28))
     surface.blit(ipa_text, (logo_cx - ipa_text.get_width() // 2, logo_cy - ipa_text.get_height() // 2))
-    slogan_font = pygame.font.SysFont("Arial", 13, bold=True)
+    slogan_font = _font("Arial", 13, bold=True)
     slogan = slogan_font.render(_T("os.security_through_vigilance"), True, (8, 35, 18))
     surface.blit(slogan, (WIDTH // 2 - slogan.get_width() // 2, HEIGHT - 50))
-    sub_font = pygame.font.SysFont("Arial", 10)
+    sub_font = _font("Arial", 10)
     sub = sub_font.render(_T("os.state_computing_division_acarist"), True, (5, 25, 12))
     surface.blit(sub, (WIDTH // 2 - sub.get_width() // 2, HEIGHT - 32))
 
@@ -1809,7 +1864,7 @@ def _draw_boot(surface):
     # is opaque and revealed as it fades.
     # Each line starts bright (PHOS_BRIGHT) when it first appears, then
     # fades to its normal color over ~10 frames - mimics phosphor decay.
-    font = pygame.font.SysFont("Consolas", 16)
+    font = _font("Consolas", 16)
     y = 60
     for i in range(_boot_lines_shown):
         line = _boot_lines()[i]
@@ -1834,16 +1889,16 @@ def _draw_boot(surface):
 
     # Skip hint at the bottom (appears after the warm-up finishes).
     if _os_timer > 30:
-        skip_font = pygame.font.SysFont("Consolas", 13)
+        skip_font = _font("Consolas", 13)
         skip_txt = skip_font.render(_T("os.space_skip"), True, CRT_DIM_GREEN)
         surface.blit(skip_txt, (WIDTH - skip_txt.get_width() - 20, HEIGHT - 30))
 
 
 def _draw_login(surface):
     """Phase 2: Login screen with username + password."""
-    font_big = pygame.font.SysFont("Consolas", 28, bold=True)
-    font = pygame.font.SysFont("Consolas", 18)
-    font_small = pygame.font.SysFont("Consolas", 14)
+    font_big = _font("Consolas", 28, bold=True)
+    font = _font("Consolas", 18)
+    font_small = _font("Consolas", 14)
 
     # Title (with chromatic aberration - it's the brightest text on screen).
     _draw_chromatic_text(surface, font_big, "IPA OS v3.7.2 - LOGIN",
@@ -1915,7 +1970,8 @@ def _draw_login(surface):
     surface.blit(t2, (WIDTH // 2 - t2.get_width() // 2, 514))
 
     # Enter hint.
-    enter_hint = font.render(_T("os.enter_login"), True, CRT_DIM_GREEN)
+    enter_txt = "[TAP SCREEN] LOGIN" if _is_mobile_ui() else _T("os.enter_login")
+    enter_hint = font.render(enter_txt, True, CRT_BRIGHT if _is_mobile_ui() else CRT_DIM_GREEN)
     surface.blit(enter_hint, (WIDTH // 2 - enter_hint.get_width() // 2, 580))
 
 
@@ -1939,9 +1995,9 @@ def _draw_arm(surface):
     state address is the whole point of this slice, so the M3 run opens with
     an explicit, losable hold: release the key and the bar bleeds back down.
     """
-    font_big = pygame.font.SysFont("Consolas", 26, bold=True)
-    font = pygame.font.SysFont("Consolas", 17)
-    font_small = pygame.font.SysFont("Consolas", 13)
+    font_big = _font("Consolas", 26, bold=True)
+    font = _font("Consolas", 17)
+    font_small = _font("Consolas", 13)
 
     title = "ARM THE STUDIO UPLINK"
     t = font_big.render(title, True, CRT_BRIGHT)
@@ -1975,8 +2031,7 @@ def _draw_arm(surface):
     pct = font_small.render("%d%%" % int(_arm_progress * 100), True, CRT_BRIGHT)
     surface.blit(pct, (WIDTH // 2 - pct.get_width() // 2, by + bar_h + 10))
 
-    prompt = ("[HOLD SPACE]  ARM" if not _arm_lost or _arm_progress > 0
-              else "[HOLD SPACE]  ARM")
+    prompt = "[HOLD SCREEN]  ARM" if _is_mobile_ui() else "[HOLD SPACE]  ARM"
     p = font.render(prompt, True, CRT_BRIGHT if _arm_holding else CRT_DIM_GREEN)
     surface.blit(p, (WIDTH // 2 - p.get_width() // 2, 400))
     warn = font_small.render(_T("os.release_and_the_arm_bleeds_back"),
@@ -1990,8 +2045,8 @@ def _draw_arm(surface):
 
 def _draw_desktop(surface):
     """Phase 3: Win XP-style desktop (green-phosphor) with taskbar + icons."""
-    font = pygame.font.SysFont("Arial", 13, bold=True)
-    font_small = pygame.font.SysFont("Arial", 11)
+    font = _font("Arial", 13, bold=True)
+    font_small = _font("Arial", 11)
     _draw_ipa_wallpaper(surface)
     mouse_pos = get_scaled_mouse()
     icon_rects = _get_desktop_icon_click_rects()
@@ -2061,7 +2116,7 @@ def _draw_start_menu(surface, font, font_small):
     sidebar_w = 28
     _draw_rounded_rect(surface, (15, 55, 28), (sm_x + 2, sm_y + 2, sidebar_w, sm_h - 4), radius=3)
     # Vertical "IPA OS" text.
-    sidebar_font = pygame.font.SysFont("Arial Black", 14, bold=True)
+    sidebar_font = _font("Arial Black", 14, bold=True)
     sb_text = sidebar_font.render(_T("os.ipa"), True, CRT_BRIGHT)
     sb_rot = pygame.transform.rotate(sb_text, 90)
     surface.blit(sb_rot, (sm_x + 8, sm_y + sm_h // 2 - sb_rot.get_height() // 2))
@@ -2163,9 +2218,9 @@ def _draw_run_dialog(surface, font, font_small):
 
 def _draw_browser(surface):
     """Phase 4: Acarizwork browser in a Win XP-style window."""
-    font_big = pygame.font.SysFont("Arial", 18, bold=True)
-    font = pygame.font.SysFont("Arial", 14)
-    font_small = pygame.font.SysFont("Arial", 12)
+    font_big = _font("Arial", 18, bold=True)
+    font = _font("Arial", 14)
+    font_small = _font("Arial", 12)
     _draw_ipa_wallpaper(surface)
     win_rect = pygame.Rect(WIDTH // 2 - 360, 60, 720, 520)
     body_rect = _draw_xp_window(surface, win_rect, "Acarizwork Browser", font, font_small)
@@ -2301,9 +2356,9 @@ def _draw_browser_generic_page(surface, rect, font_big, font, font_small):
 
 def _draw_file_picker(surface):
     """Phase 5: File picker in a Win XP-style window."""
-    font_big = pygame.font.SysFont("Arial", 16, bold=True)
-    font = pygame.font.SysFont("Arial", 14)
-    font_small = pygame.font.SysFont("Arial", 12)
+    font_big = _font("Arial", 16, bold=True)
+    font = _font("Arial", 14)
+    font_small = _font("Arial", 12)
     _draw_ipa_wallpaper(surface)
     win_rect = pygame.Rect(WIDTH // 2 - 340, 60, 680, 440)
     body_rect = _draw_xp_window(surface, win_rect,
@@ -2355,9 +2410,9 @@ def _draw_file_picker(surface):
 
 def _draw_upload(surface):
     """Phase 6: Upload progress with rotating status messages + intrusion popups."""
-    font_big = pygame.font.SysFont("Consolas", 24, bold=True)
-    font = pygame.font.SysFont("Consolas", 18)
-    font_small = pygame.font.SysFont("Consolas", 14)
+    font_big = _font("Consolas", 24, bold=True)
+    font = _font("Consolas", 18)
+    font_small = _font("Consolas", 14)
 
     # Title (chromatic aberration - brightest text).
     _transmit_title = _prof("TRANSMITTING EVIDENCE", "CUTTING INTO LIVE FEED")
@@ -2463,9 +2518,9 @@ def _draw_upload(surface):
 
 def _draw_done(surface):
     """Phase 7: Upload complete - the payoff."""
-    font_huge = pygame.font.SysFont("Consolas", 36, bold=True)
-    font = pygame.font.SysFont("Consolas", 18)
-    font_small = pygame.font.SysFont("Consolas", 14)
+    font_huge = _font("Consolas", 36, bold=True)
+    font = _font("Consolas", 18)
+    font_small = _font("Consolas", 14)
 
     # Big "UPLOAD COMPLETE" text (fades in, with chromatic aberration).
     fade = min(1.0, _done_timer / 30.0)
@@ -2525,9 +2580,9 @@ def _draw_info(surface):
         _os_phase = PHASE_DESKTOP
         return
 
-    font_big = pygame.font.SysFont("Arial", 16, bold=True)
-    font = pygame.font.SysFont("Consolas", 14)
-    font_small = pygame.font.SysFont("Arial", 12)
+    font_big = _font("Arial", 16, bold=True)
+    font = _font("Consolas", 14)
+    font_small = _font("Arial", 12)
 
     # Draw the desktop wallpaper behind the window.
     _draw_ipa_wallpaper(surface)

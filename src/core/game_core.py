@@ -249,9 +249,9 @@ def start_mission7_raid(preps=(), cp=0):
     return m7.start_m7_dev_raid(preps, cp)
 
 
-def start_mission7_outro():
-    """Dev jump straight to the Mission 7 outro film."""
-    return m7.start_m7_dev_outro()
+def start_mission7_outro(route=None):
+    """Dev jump straight to the Mission 7 ending-choice flashback film."""
+    return m7.start_m7_dev_outro(route=route)
 
 
 def start_mission8(preserve_timer=False):

@@ -54,7 +54,7 @@ __all__ = ["GLRenderer", "Renderer", "gl_available", "gl_info"]
 # Depth layering: layer L (0..7) maps to [(7-L)/8, (8-L)/8). Higher = nearer.
 _LAYER_SLOTS = 8.0
 _VERT_FLOATS = 21          # pos3 col3 nrm3 flags4(shade,fog,double,layer) dbias1 tint4 uv2 tex1
-_RIG_FLOATS = 15           # pos3 col3 nrm3 flags4 fb1 slot1
+_RIG_FLOATS = 19           # pos3 col3 nrm3 flags4 fb1 slot1 uv2 tex1 ao1
 _N_SLOTS = len(SLOTS)
 _TEX_UNIT = 7              # engine3d.textures layers (texture array); unit 0 is the colour target
 _SH_UNIT = 6               # sun shadow map (set_sun_shadow)
@@ -64,8 +64,12 @@ _EXTRA0_UNIT = 10          # per-stage extra texture 0 (M6 top map)
 _EXTRA1_UNIT = 11          # per-stage extra texture 1 (M6 ground map)
 _EXTRA2_UNIT = 12          # per-stage extra texture 2 (M6 props atlas)
 _PL_UNIT = 13              # (64, 4) RGBA32F packed local lights data texture
+_MAT_LUT_UNIT = 14         # (64, 2) RGBA32F material params (glit, refl, bump, spec; row 1 wind)
+_MAT_TEX_UNIT = 15         # paired (Height, Roughness, AO) texture array (textures.mat_stack)
 MAX_LIGHTS = 64
+MAX_MAT_LAYERS = 64
 SPOT_MAP = 512
+SPOT_MAP_HI = 768
 SPRITE_REACH_M = 3.5       # how far (metres) a sprite callback may paint from its anchor
 # Light callbacks (fn.light) are world objects at their lamp's depth, not
 # painter-layer decals: they encode against the world layer so walls, the
@@ -113,6 +117,101 @@ def _now_ms():
     except Exception:
         return 0
 
+
+def _upgrade_enabled():
+    return os.environ.get("ACA_SHADER_UPGRADE", "1").strip().lower() not in ("0", "false", "off")
+
+
+def _char_tex_enabled():
+    return _upgrade_enabled() and os.environ.get("ACA_CHAR_TEX", "1").strip().lower() not in ("0", "false", "off")
+
+
+def _mobile_3d_fast():
+    """True when the mobile low-overhead 3D path is active (Android/GLES)."""
+    env = os.environ.get("ACA_MOBILE_3D_FAST", "").strip().lower()
+    if env in ("0", "false", "off"):
+        return False
+    if env in ("1", "true", "on"):
+        return True
+    return bool(
+        sys.platform == "android"
+        or os.environ.get("ANDROID_ARGUMENT")
+        or os.environ.get("ANDROID_PRIVATE")
+        or os.environ.get("P4A_BOOTSTRAP")
+    )
+
+
+def _gles_shadows_enabled():
+    return os.environ.get("ACA_GLES_SHADOWS", "0").strip().lower() in ("1", "true", "on")
+
+
+def _mobile_cap_size(w, h, *, is_gl=True):
+    """Cap oversized 3D internal buffers on mobile without breaking aspect ratio."""
+    w, h = int(w), int(h)
+    if not _mobile_3d_fast():
+        return w, h
+    if os.environ.get("ACA_FREEZE", "") == "1":
+        return w, h
+    if os.environ.get("ACA_M6_RES", "").strip():
+        return w, h
+    cap_w = 480 if is_gl else 360
+    try:
+        from mobile import mobile_cap_width as _mob_cap_w
+        hw_cap = int(_mob_cap_w())
+        cap_w = hw_cap if is_gl else min(360, hw_cap)
+    except Exception:
+        pass
+    if w <= cap_w:
+        return w, h
+    scale = cap_w / float(w)
+    nw = max(160, (int(round(w * scale)) // 2) * 2)
+    nh = max(90, (int(round(h * scale)) // 2) * 2)
+    return nw, nh
+
+
+def _quality_3d():
+    try:
+        from core.user_settings import SETTINGS
+        return int(SETTINGS.quality_3d)
+    except Exception:
+        return 2
+
+
+def _shader_upgrade_scales(hdr):
+    """Return (bump_k, spec_k) gated by HDR mode, quality_3d, and ACA_SHADER_UPGRADE."""
+    if not hdr or not _upgrade_enabled():
+        return 0.0, 0.0
+    q = _quality_3d()
+    if q <= 0:
+        return 0.0, 0.0
+    if q == 1:
+        return 0.65, 0.70
+    return 1.0, 1.0
+
+
+def _shadows_enabled():
+    try:
+        from core.user_settings import SETTINGS
+        return bool(getattr(SETTINGS, "gfx_shadows", True))
+    except Exception:
+        return True
+
+
+def _pcf_taps(q_cap=3):
+    """Return rotated Vogel-disk PCF tap count for sun/spot shadows."""
+    if not _upgrade_enabled():
+        return 1
+    q = min(_quality_3d(), int(q_cap))
+    if q <= 0:
+        return 1
+    return 8 if q >= 2 else 4
+
+
+def _spot_map_size():
+    if _upgrade_enabled() and _quality_3d() >= 2:
+        return SPOT_MAP_HI
+    return SPOT_MAP
+
 _VERT_COMMON = """
 uniform vec3 u_cam, u_right, u_up, u_fwd;
 uniform float u_focal, u_hw, u_hh, u_near, u_far;
@@ -123,12 +222,15 @@ uniform float u_uvs;               // texel scale this frame (tex_scale): < 1 = 
 out vec3 v_world;
 out float v_z;
 flat out vec3 v_col;
-flat out vec3 v_nrm;
+out vec3 v_nrm;
+out vec3 v_lpos;
 flat out vec4 v_flags;
 flat out float v_dbias;
 flat out vec4 v_tint;
 out vec2 v_uv;             // texture tiles, world-space (textures.py)
 flat out float v_tex;      // texture layer, < 0 = untextured
+flat out float v_rslot;    // rig bone slot (>= 0 on rigs, -1 on world)
+out float v_ao;            // baked bind-pose part AO (1.0 on world)
 
 vec4 project(vec3 w) {
     vec3 d = w - u_cam;
@@ -150,23 +252,40 @@ vec4 project(vec3 w) {
 VERT_WORLD = "#version 330\n" + _VERT_COMMON + """
 in vec3 in_pos; in vec3 in_col; in vec3 in_nrm; in vec4 in_flags; in float in_dbias; in vec4 in_tint;
 in vec2 in_uv; in float in_tex;
+uniform sampler2D u_mat_lut;
+uniform int u_mat_n;
+uniform float u_time, u_wind_k;
+uniform vec2 u_wind_dir;
 void main() {
-    v_col = in_col; v_nrm = in_nrm; v_flags = in_flags; v_dbias = in_dbias; v_tint = in_tint;
-    v_uv = (in_tex < -1.5) ? in_uv : (in_uv * u_uvs); v_tex = in_tex;
-    gl_Position = project(in_pos);
+    vec3 p = in_pos;
+    if (in_tex >= 0.0 && u_wind_k > 0.001 && u_mat_n > 0) {
+        int idx = clamp(int(in_tex + 0.5), 0, u_mat_n - 1);
+        float wgt = texelFetch(u_mat_lut, ivec2(idx, 1), 0).x;
+        if (wgt > 0.01) {
+            float h_k = clamp((p.y - 0.35) * 0.28, 0.0, 1.25);
+            float ph = u_time * 1.9 + p.x * 0.62 + p.z * 0.51;
+            float sway = (sin(ph) * 0.7 + sin(ph * 2.3 + 1.1) * 0.3) * 0.065 * u_wind_k * wgt * h_k;
+            p.x += u_wind_dir.x * sway;
+            p.z += u_wind_dir.y * sway;
+        }
+    }
+    v_col = in_col; v_nrm = in_nrm; v_lpos = vec3(0.0); v_flags = in_flags; v_dbias = in_dbias; v_tint = in_tint;
+    v_uv = (in_tex < -1.5) ? in_uv : (in_uv * u_uvs); v_tex = in_tex; v_rslot = -1.0; v_ao = 1.0;
+    gl_Position = project(p);
 }
 """
 
 VERT_RIG = "#version 330\n" + _VERT_COMMON + """
 in vec3 in_pos; in vec3 in_col; in vec3 in_nrm; in vec4 in_flags; in float in_fb; in float in_slot;
+in vec2 in_uv; in float in_tex; in float in_ao;
 uniform mat4 u_bones[%d];
 uniform vec4 u_rtint;
 uniform float u_rbias;
 void main() {
     mat4 B = u_bones[int(in_slot + 0.5)];
     vec3 w = (B * vec4(in_pos, 1.0)).xyz;
-    v_col = in_col; v_flags = in_flags; v_tint = u_rtint;
-    v_uv = vec2(0.0); v_tex = -1.0;      // characters stay flat
+    v_col = in_col; v_flags = in_flags; v_tint = u_rtint; v_lpos = in_pos;
+    v_uv = in_uv; v_tex = in_tex; v_rslot = in_slot; v_ao = in_ao;  // slot 16 = rifle
     v_nrm = normalize(mat3(B) * in_nrm);   // bones may carry Humanoid scale
     v_dbias = u_rbias - in_fb;
     gl_Position = project(w);
@@ -177,13 +296,17 @@ FRAG = """#version 330
 in vec3 v_world;
 in float v_z;
 flat in vec3 v_col;
-flat in vec3 v_nrm;
+in vec3 v_nrm;
+in vec3 v_lpos;
 flat in vec4 v_flags;     // shade, fog, double_sided, layer
 flat in float v_dbias;
 flat in vec4 v_tint;
 in vec2 v_uv;
 flat in float v_tex;
-uniform sampler2DArray u_tex;   // texel / the texture's mean (textures.py)
+flat in float v_rslot;
+in float v_ao;
+uniform sampler2DArray u_tex;     // texel / the texture's mean (textures.py)
+uniform sampler2DArray u_mat_tex; // paired (Height, Roughness, AO) per texture layer
 uniform sampler2D u_extra0, u_extra1, u_extra2;
 uniform sampler2D u_pl_tex;     // (64, 4) RGBA32F local lights
 uniform vec3 u_cam;
@@ -194,6 +317,9 @@ uniform float u_char;      // 1 = rigged character: wrapped key, camera fill, ri
 uniform float u_cpop;      // top-down readability: top light + stronger rim on rigs (char_pop)
 uniform vec3 u_fog;
 uniform float u_fog_start, u_fog_end, u_far;
+uniform float u_fog_exp;         // 1 = smooth exponential-squared fog, 0 = legacy linear
+uniform vec3 u_scatter_dir;      // directional fog in-scattering vector (unit)
+uniform vec3 u_scatter_col;      // additive scatter colour (0-255, 0 = off)
 uniform int u_split_mode;  // 0 all, 1 far only, 2 near only
 uniform float u_split;
 uniform bool u_dither;
@@ -209,18 +335,26 @@ uniform vec4 u_pool_pos[32];  // lamp pools (set_pools): lamp head xyz + radius
 uniform vec4 u_pool_col[32];  // rim rgb (0-255) + intensity
 uniform vec3 u_pool_hot[32];  // rgb (0-255) at the pool's centre
 uniform int u_pool_n;
-uniform float u_glit[32];     // glitter per texture layer (textures.glitter)
-uniform float u_glit_k;       // the scene's glitter, 0 = none
-uniform float u_refl[32];     // surface reflectivity per texture layer
+uniform sampler2D u_mat_lut;   // (64, 2) RGBA32F: row 0 (glit, refl, bump, spec), row 1 (wind)
+uniform int u_mat_n;
+uniform float u_glit_k;        // the scene's glitter, 0 = none
+uniform float u_bump_k;        // global micro-bump scale (0 = off)
+uniform float u_spec_k;        // global specular scale (0 = off)
+uniform float u_macro_k;       // world-space macro-weathering strength (0 = off)
+uniform float u_snow_accum;    // upward-facing winter frost/snow accumulation (0..1)
+uniform float u_viewmodel;     // 1 = first-person weapon overlay (gunmetal env reflection)
+uniform vec3 u_ground_col;     // hemisphere ground-bounce tint (0..1, negative x = disabled)
 uniform float u_wet, u_marble;
-uniform float u_depth_alpha;  // 1 = pack physical depth into alpha (opaque target)
-uniform bool u_sh_pass;       // writing the sun shadow map: depth only
-uniform bool u_sh_on;         // receiving the sun shadow (set_sun_shadow)
+uniform float u_depth_alpha;   // 1 = pack physical depth into alpha (opaque target)
+uniform bool u_sh_pass;        // writing the sun shadow map: depth only
+uniform bool u_sh_on;          // receiving the sun shadow (set_sun_shadow)
 uniform sampler2DShadow u_sh_tex;
 uniform vec3 u_sh_cam, u_sh_right, u_sh_up, u_sh_fwd;
-uniform float u_sh_half, u_sh_far, u_sh_k, u_sh_texel;
-uniform vec3 u_sh_col;        // multiplier at full shadow
-uniform float u_hdr_emissive; // > 1.0 in HDR mode for bright emissives/flashes
+uniform float u_sh_half, u_sh_far, u_sh_k, u_sh_texel, u_sh_inv;
+uniform int u_pcf_taps;        // 1 = legacy 2x2 HW PCF, 4/8 = rotated Vogel PCF
+uniform float u_spot_texel;    // 1.0 / spot shadow map size
+uniform vec3 u_sh_col;         // multiplier at full shadow
+uniform float u_hdr_emissive;  // > 1.0 in HDR mode for bright emissives/flashes
 layout(location = 0) out vec4 f_color;
 layout(location = 1) out vec4 f_aux;
 layout(location = 2) out float f_pdepth;
@@ -228,29 +362,88 @@ layout(location = 2) out float f_pdepth;
 const float BAYER[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
 const float TEX_SIZE = 64.0;  // textures.SIZE
 
+vec4 mat_params(float layer) {
+    int idx = clamp(int(layer + 0.5), 0, max(0, u_mat_n - 1));
+    return texelFetch(u_mat_lut, ivec2(idx, 0), 0);
+}
+
 float hash12(vec2 p) {
     vec3 p3 = fract(p.xyx * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
     return fract((p3.x + p3.y) * p3.z);
 }
 
+float vnoise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash12(i);
+    float b = hash12(i + vec2(1.0, 0.0));
+    float c = hash12(i + vec2(0.0, 1.0));
+    float d = hash12(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float ign_angle(vec2 px) {
+    float n = fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715))));
+    return n * 6.2831853;
+}
+
 float spot_shadow(int slot, vec3 wpos, vec3 n2) {
-    vec3 d = wpos + n2 * 0.05 - u_spot_cam[slot];
-    float z = dot(d, u_spot_fwd[slot]);
-    float N = u_spot_near[slot], F = u_spot_far[slot];
+    vec3 sc = (slot == 0) ? u_spot_cam[0] : u_spot_cam[1];
+    vec3 sf = (slot == 0) ? u_spot_fwd[0] : u_spot_fwd[1];
+    vec3 sr = (slot == 0) ? u_spot_right[0] : u_spot_right[1];
+    vec3 su = (slot == 0) ? u_spot_up[0] : u_spot_up[1];
+    float stan = (slot == 0) ? u_spot_tan[0] : u_spot_tan[1];
+    float N = (slot == 0) ? u_spot_near[0] : u_spot_near[1];
+    float F = (slot == 0) ? u_spot_far[0] : u_spot_far[1];
+    vec3 d0 = wpos - sc;
+    float z0 = dot(d0, sf);
+    if (z0 <= N || z0 >= F) return 1.0;
+    float nl = max(0.0, dot(n2, -sf));
+    float nbias = mix(0.08, 0.035, nl);
+    vec3 d = wpos + n2 * nbias - sc;
+    float z = dot(d, sf);
     if (z <= N || z >= F) return 1.0;
-    float t = u_spot_tan[slot] * z;
-    vec2 uv = vec2(dot(d, u_spot_right[slot]), dot(d, u_spot_up[slot])) / t * 0.5 + 0.5;
+    float t = stan * z;
+    vec2 uv = vec2(dot(d, sr), dot(d, su)) / t * 0.5 + 0.5;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 1.0;
-    float zb = max(N + 0.001, z - 0.06);
+    float zb = max(N + 0.001, z - mix(0.09, 0.04, nl));
     float ref = 0.5 + 0.5 * ((F + N) - 2.0 * F * N / zb) / (F - N);
-    return (slot == 0) ? texture(u_spot_tex0, vec3(uv, ref)) : texture(u_spot_tex1, vec3(uv, ref));
+    if (u_pcf_taps <= 1) {
+        return (slot == 0) ? texture(u_spot_tex0, vec3(uv, ref)) : texture(u_spot_tex1, vec3(uv, ref));
+    }
+    float rot = ign_angle(gl_FragCoord.xy);
+    float rad = u_spot_texel * 1.85;
+    float acc = 0.0;
+    for (int i = 0; i < 4; i++) {
+        float r = sqrt((float(i) + 0.5) * 0.25) * rad;
+        float a = float(i) * 2.399963 + rot;
+        vec2 suv = clamp(uv + vec2(cos(a), sin(a)) * r, vec2(0.001), vec2(0.999));
+        acc += (slot == 0) ? texture(u_spot_tex0, vec3(suv, ref)) : texture(u_spot_tex1, vec3(suv, ref));
+    }
+    return acc * 0.25;
 }
 
 void main() {
     // sampled before any discard or branch so the mip choice has its derivatives
     // (a half-mip bias toward the sharper level: PS2-crisp, still no sparkle)
-    vec3 texel = texture(u_tex, vec3(v_uv, max(v_tex, 0.0)), -0.5).rgb;
+    float b_layer = max(v_tex, 0.0);
+    vec3 texel = texture(u_tex, vec3(v_uv, b_layer), -0.5).rgb;
+    vec3 mat_s = vec3(0.5, 0.78, 1.0);
+    float h_dx = 0.5;
+    float h_dy = 0.5;
+    if (u_bump_k > 0.001 || u_spec_k > 0.001) {
+        mat_s = texture(u_mat_tex, vec3(v_uv, b_layer), -0.5).rgb;
+        if (u_bump_k > 0.001) {
+            h_dx = texture(u_mat_tex, vec3(v_uv + vec2(1.0 / TEX_SIZE, 0.0), b_layer), -0.5).r;
+            h_dy = texture(u_mat_tex, vec3(v_uv + vec2(0.0, 1.0 / TEX_SIZE), b_layer), -0.5).r;
+        }
+    }
+    vec3 dp1 = dFdx(v_world);
+    vec3 dp2 = dFdy(v_world);
+    vec2 duv1 = dFdx(v_uv);
+    vec2 duv2 = dFdy(v_uv);
     vec3 ex0 = texture(u_extra0, v_uv).rgb;
     vec3 ex1 = texture(u_extra1, v_uv).rgb;
     vec3 ex2 = texture(u_extra2, v_uv).rgb;
@@ -267,7 +460,7 @@ void main() {
     float layer = v_flags.w;
     if (u_split_mode == 1 && !(v_z > u_split || layer < 0.5)) discard;
     if (u_split_mode == 2 &&  (v_z > u_split || layer < 0.5)) discard;
-    vec3 n = v_nrm;
+    vec3 n = normalize(v_nrm);
     float facing = dot(n, u_cam - v_world);
     if (facing <= 0.0 && v_flags.z < 0.5) discard;
     vec3 alb = v_col;
@@ -277,54 +470,192 @@ void main() {
     } else if (v_tex >= 0.0) {
         alb = v_col * texel;
     }
-    vec3 col = alb;
+    if (u_char > 0.5 && v_flags.y > 0.5) {
+        alb *= v_ao;
+    }
     vec3 n2 = facing > 0.0 ? n : -n;
-    float hdr_cap = u_hdr_emissive > 1.01 ? 420.0 : 255.0;
-    if (v_flags.x > 0.5) {                      // per-frame flat lighting (dynamic meshes)
-        float k = u_amb + u_dif * max(0.0, dot(n2, u_ldir)) + u_sky * n2.y;
-        float rim = 0.0;
-        if (u_char > 0.5) {
-            float ndv = max(0.0, dot(n2, normalize(u_cam - v_world)));
-            k = u_amb + u_dif * 1.12 * max(0.0, (dot(n2, u_ldir) + 0.2) / 1.2) + u_sky * n2.y + 0.12 * ndv;
-            rim = 0.7 * (1.0 + u_cpop) * pow(1.0 - ndv, 3.0);
-            k += u_cpop * 0.32 * max(0.0, n2.y);
+    vec3 cv = u_cam - v_world;
+    float cvl = length(cv);
+    vec3 Vcam = cvl > 1e-5 ? (cv / cvl) : vec3(0.0, 0.0, -1.0);
+    bool is_hdr = u_hdr_emissive > 1.01;
+    float hdr_cap = is_hdr ? 1020.0 : 255.0;
+
+    // World-space macro-weathering, wall-base dampness, cavity AO & winter snow dusting.
+    if (v_tex >= 0.0 && v_flags.y > 0.5) {
+        if (u_bump_k > 0.001) {
+            float ao_mul = mix(1.0, mat_s.b, (u_char > 0.5 ? 0.30 : 0.36) * u_bump_k);
+            alb *= ao_mul;
         }
-        col = min(vec3(255.0), floor(col * (k + rim) * u_ltint));
-    } else if (v_flags.y > 0.5 && (u_pool_n > 0 || u_glit_k > 0.0)) {
-        // Baked faces: lamp pools and snow glitter. A pool warms by the
-        // surface's brightness, not its hue, so blue-white snow under a
-        // sodium lamp goes cream at the centre and amber at the rim.
-        vec3 V = normalize(u_cam - v_world);
-        float lum = dot(alb, vec3(0.299, 0.587, 0.114)) / 255.0;
-        // Glitter: a few texels hold a tilted facet that flashes when it
-        // mirrors the key or a lamp into the lens. One or two pixels at the
-        // texel's centre, world-locked, gone where a pixel spans a texel.
-        vec3 fac = vec3(0.0);
-        float g = v_tex >= 0.0 ? u_glit[int(v_tex + 0.5)] * u_glit_k : 0.0;
-        if (g > 0.0 && n2.y > 0.5) {
-            vec2 cell = floor(tc);
-            if (hash12(cell) < 0.10 * g) {
-                vec2 sub = abs(fract(tc) - 0.5) / max(tpp, 1e-4);
-                float pt = step(max(sub.x, sub.y), 0.7) * clamp(2.2 - 1.6 * tpp, 0.0, 1.0);
-                fac = normalize(vec3(hash12(cell + 7.31) - 0.5, 0.6,
-                                     hash12(cell + 13.7) - 0.5)) * pt;
+        if (u_macro_k > 0.001 && u_char < 0.5) {
+            float m1 = vnoise2(v_world.xz * 0.14 + vec2(v_world.y * 0.09, -v_world.y * 0.07));
+            float m2 = vnoise2(v_world.xz * 0.41 + vec2(7.3, 19.1));
+            float macro = (m1 * 0.65 + m2 * 0.35) - 0.5;
+            alb *= (1.0 + macro * 0.16 * u_macro_k);
+            // Vertical wall-base grime / rising damp near y = 0..0.85 m
+            if (abs(n2.y) < 0.38 && v_world.y >= -0.05 && v_world.y < 0.90) {
+                float damp = (1.0 - smoothstep(0.0, 0.85, v_world.y)) * (0.72 + 0.28 * m2);
+                alb *= (1.0 - (0.11 + 0.14 * u_wet) * damp * u_macro_k);
+            }
+            // Optional winter snow/frost dusting on upward-facing surfaces
+            if (u_snow_accum > 0.01 && n2.y > 0.62) {
+                float sn_m = smoothstep(0.62, 0.92, n2.y) * smoothstep(0.28, 0.72, m1 * 0.7 + mat_s.r * 0.3);
+                float sn_w = clamp(sn_m * u_snow_accum * 0.42, 0.0, 0.52);
+                alb = mix(alb, vec3(212.0, 222.0, 236.0), sn_w);
+            }
+        } else if (u_char > 0.5 && u_snow_accum > 0.01 && n2.y > 0.72) {
+            // Subtle winter frost/snow dusting on upward-facing shoulders & headgear
+            float sn_m = smoothstep(0.72, 0.96, n2.y) * smoothstep(0.30, 0.78, mat_s.r);
+            alb = mix(alb, vec3(212.0, 222.0, 236.0), clamp(sn_m * u_snow_accum * 0.26, 0.0, 0.32));
+        }
+    }
+
+    // Bind-pose fabric weave fallback when character textures are disabled (ACA_CHAR_TEX=0).
+    int rslot_i = int(v_rslot + 0.5);
+    bool is_skin_slot = (u_char > 0.5) && (rslot_i == 2 || rslot_i == 3 || rslot_i == 18);
+    bool is_gear_slot = (u_char > 0.5) && (rslot_i == 5 || rslot_i == 9 || rslot_i == 15 || rslot_i == 17 || rslot_i == 19 || rslot_i == 20);
+    bool is_gun_slot  = (u_char > 0.5) && (rslot_i == 16);
+    bool is_cloth_slot = (u_char > 0.5) && !is_skin_slot && !is_gear_slot && !is_gun_slot;
+    if (is_cloth_slot && v_tex < -0.5 && u_bump_k > 0.001 && v_flags.y > 0.5) {
+        float wfade = smoothstep(18.0, 2.5, v_z);
+        if (wfade > 0.01) {
+            float wv = vnoise2(v_lpos.xy * 34.0 + v_lpos.z * 22.0) - 0.5;
+            alb *= (1.0 + wv * 0.095 * wfade * u_bump_k);
+        }
+    }
+    vec3 col = alb;
+
+    // True height-map micro-normal bump (from paired assets/tex3d/<name>_m.png).
+    vec4 mpar = (v_tex >= 0.0 && u_mat_n > 0) ? mat_params(v_tex) : vec4(0.0);
+    vec3 nb = n2;
+    float bump_str = (v_tex >= 0.0 && u_bump_k > 0.001) ? mpar.z * u_bump_k : 0.0;
+    if (bump_str > 0.001 && v_flags.y > 0.5) {
+        float bfade = smoothstep(2.2, 0.35, tpp);
+        if (bfade > 0.001) {
+            float h0 = mat_s.r;
+            float hx = h_dx - h0;
+            float hy = h_dy - h0;
+            float det = duv1.x * duv2.y - duv1.y * duv2.x;
+            if (abs(det) > 1e-8) {
+                float inv_det = 1.0 / det;
+                vec3 T = (dp1 * duv2.y - dp2 * duv1.y) * inv_det;
+                vec3 B = (dp2 * duv1.x - dp1 * duv2.x) * inv_det;
+                float tl = length(T), bl = length(B);
+                if (tl > 1e-5 && bl > 1e-5) {
+                    T /= tl; B /= bl;
+                    float bscale = clamp(bump_str * bfade * 1.35, 0.0, 0.92);
+                    vec3 pert = clamp(hx, -0.50, 0.50) * T + clamp(hy, -0.50, 0.50) * B;
+                    nb = normalize(n2 - pert * bscale);
+                }
             }
         }
-        vec3 add = 200.0 * u_ltint * smoothstep(0.975, 0.995, dot(fac, normalize(u_ldir + V)));
-        for (int i = 0; i < 32; i++) {
-            if (i >= u_pool_n) break;
-            vec3 dv = u_pool_pos[i].xyz - v_world;
-            float f = 1.0 - length(dv.xz) / u_pool_pos[i].w;
-            if (f <= 0.0 || dv.y <= 0.0) continue;
-            vec3 L = normalize(dv);
-            float nd = dot(n2, L);
-            if (nd <= 0.0) continue;
-            float k = f * f * u_pool_col[i].w;
-            vec3 pc = mix(u_pool_col[i].rgb, u_pool_hot[i], f * f);
-            add += pc * (lum * k * nd);
-            add += pc * (min(1.0, 2.0 * k) * smoothstep(0.975, 0.995, dot(fac, normalize(L + V))));
+    }
+
+    // Per-material specular strength + shininess (paired roughness, rig slots, FP viewmodels).
+    float spec_str = 0.0;
+    float spec_pow = 28.0;
+    if (u_spec_k > 0.001 && v_flags.y > 0.5) {
+        if (u_viewmodel > 0.5) {
+            spec_str = 0.48 * u_spec_k;
+            spec_pow = 46.0;
+        } else if (u_char > 0.5) {
+            float rough = (v_tex >= 0.0) ? clamp(mat_s.g, 0.16, 0.98) : 0.72;
+            if (is_gun_slot) {
+                spec_str = 0.58 * mix(1.25, 0.45, rough) * u_spec_k;
+                spec_pow = mix(64.0, 24.0, rough);
+            } else if (is_gear_slot) {
+                spec_str = 0.28 * mix(1.30, 0.36, rough) * u_spec_k;
+                spec_pow = mix(42.0, 16.0, rough);
+            } else if (is_skin_slot) {
+                spec_str = 0.14 * u_spec_k;
+                spec_pow = 24.0;
+            } else {
+                spec_str = 0.06 * mix(1.20, 0.50, rough) * u_spec_k;
+                spec_pow = 14.0;
+            }
+        } else if (v_tex >= 0.0) {
+            float rough = clamp(mat_s.g, 0.12, 0.98);
+            float sbase = mpar.w;
+            spec_str = sbase * mix(1.40, 0.28, rough) * u_spec_k;
+            spec_pow = mix(78.0, 14.0, rough);
+        } else if (v_flags.x > 0.5 && v_tex > -1.5) {
+            spec_str = 0.22 * u_spec_k;
+            spec_pow = 32.0;
         }
-        col = min(vec3(hdr_cap), col + add);
+    }
+    float spec_fres = 0.0;
+    if (spec_str > 0.001) {
+        float f1 = clamp(1.0 - max(0.0, dot(nb, Vcam)), 0.0, 1.0);
+        spec_fres = 0.25 + 0.75 * (f1 * f1 * f1);
+    }
+
+    if (v_flags.x > 0.5) {                      // per-frame lighting (dynamic meshes & rigs)
+        float ndl0 = dot(nb, u_ldir);
+        float k = u_amb + u_dif * max(0.0, ndl0) + u_sky * nb.y;
+        float rim = 0.0;
+        vec3 extra_rgb = vec3(0.0);
+        if (u_char > 0.5) {
+            float ndv = max(0.0, dot(nb, Vcam));
+            k = u_amb + u_dif * 1.12 * max(0.0, (ndl0 + 0.2) / 1.2) + u_sky * nb.y + 0.12 * ndv;
+            rim = (is_cloth_slot ? 0.56 : 0.72) * (1.0 + u_cpop) * pow(1.0 - ndv, 3.0);
+            k += u_cpop * 0.32 * max(0.0, nb.y);
+            // Subtle warm subsurface wrap on skin/face terminator
+            if (is_skin_slot && u_spec_k > 0.001) {
+                float wrap = smoothstep(-0.25, 0.35, ndl0) * (1.0 - smoothstep(0.10, 0.75, ndl0));
+                extra_rgb += alb * vec3(0.11, 0.045, 0.022) * wrap * u_dif;
+            }
+        }
+        // Hemisphere ground-bounce fill (snow/mud/asphalt reflected upward onto undersides)
+        if (u_ground_col.x >= 0.0) {
+            float down_w = clamp(-nb.y * 0.5 + 0.5, 0.0, 1.0);
+            extra_rgb += alb * u_ground_col * (down_w * down_w * 0.22);
+        }
+        // Gunmetal environment reflection on FP viewmodels & held rifles
+        if ((u_viewmodel > 0.5 || is_gun_slot) && u_spec_k > 0.001) {
+            vec3 Renv = reflect(-Vcam, nb);
+            float sky_f = smoothstep(-0.15, 0.65, Renv.y);
+            vec3 env_c = mix(u_fog * 0.45, u_ltint * 190.0 + u_fog * 0.4, sky_f);
+            float glint_k = pow(max(0.0, dot(Renv, normalize(u_ldir + vec3(0.0, 0.35, 0.0)))), 14.0);
+            extra_rgb += (env_c * 0.24 + u_ltint * 115.0 * glint_k) * spec_fres * spec_str;
+        }
+        vec3 lit_c = col * (k + rim) * u_ltint + extra_rgb;
+        col = is_hdr ? min(vec3(hdr_cap), lit_c) : min(vec3(255.0), floor(lit_c));
+    } else if (v_flags.y > 0.5) {
+        // Baked static faces: subtle delta-diffuse relief from micro-bump (mean-preserving).
+        if (bump_str > 0.001) {
+            float nd0 = max(0.0, dot(n2, u_ldir));
+            float ndb = max(0.0, dot(nb, u_ldir));
+            float bmod = 1.0 + (ndb - nd0) * (u_dif / max(0.35, u_amb + u_dif * nd0)) * 0.65;
+            col = min(vec3(hdr_cap), col * clamp(bmod, 0.68, 1.38));
+        }
+        if (u_pool_n > 0 || u_glit_k > 0.0) {
+            float lum = dot(alb, vec3(0.299, 0.587, 0.114)) / 255.0;
+            vec3 fac = vec3(0.0);
+            float g = v_tex >= 0.0 ? mpar.x * u_glit_k : 0.0;
+            if (g > 0.0 && n2.y > 0.5) {
+                vec2 cell = floor(tc);
+                if (hash12(cell) < 0.10 * g) {
+                    vec2 sub = abs(fract(tc) - 0.5) / max(tpp, 1e-4);
+                    float pt = step(max(sub.x, sub.y), 0.7) * clamp(2.2 - 1.6 * tpp, 0.0, 1.0);
+                    fac = normalize(vec3(hash12(cell + 7.31) - 0.5, 0.6,
+                                         hash12(cell + 13.7) - 0.5)) * pt;
+                }
+            }
+            vec3 add = 200.0 * u_ltint * smoothstep(0.975, 0.995, dot(fac, normalize(u_ldir + Vcam)));
+            for (int i = 0; i < 32; i++) {
+                if (i >= u_pool_n) break;
+                vec3 dv = u_pool_pos[i].xyz - v_world;
+                float f = 1.0 - length(dv.xz) / u_pool_pos[i].w;
+                if (f <= 0.0 || dv.y <= 0.0) continue;
+                vec3 L = normalize(dv);
+                float nd = dot(nb, L);
+                if (nd <= 0.0) continue;
+                float k = f * f * u_pool_col[i].w;
+                vec3 pc = mix(u_pool_col[i].rgb, u_pool_hot[i], f * f);
+                add += pc * (lum * k * nd);
+                add += pc * (min(1.0, 2.0 * k) * smoothstep(0.975, 0.995, dot(fac, normalize(L + Vcam))));
+            }
+            col = min(vec3(hdr_cap), col + add);
+        }
     }
     if (v_flags.y > 0.5 && u_pl_n > 0) {
         ivec2 tile = clamp(ivec2(gl_FragCoord.xy * u_tile_inv), ivec2(0), ivec2(11, 7));
@@ -353,7 +684,8 @@ void main() {
                     if (ca <= d0.w) continue;
                     fall *= min(1.0, (ca - d0.w) / 0.12);
                 }
-                float nd = dot(n2, dv / d);
+                vec3 Ldir = dv / d;
+                float nd = dot(nb, Ldir);
                 if (nd <= 0.0) continue;
                 int sh = int(floor(s0.x + 0.5));
                 float lit_s = (sh == 0) ? spot_shadow(0, v_world, n2)
@@ -363,27 +695,85 @@ void main() {
                     ladd += alb * (c0.rgb / 255.0) * (fall * nd * lgain * lit_s);
                 else
                     ladd += c0.rgb * (fall * nd * lit_s);
+                if (spec_str > 0.001) {
+                    vec3 hv = Ldir + Vcam;
+                    float hl = length(hv);
+                    if (hl > 1e-4) {
+                        float nh = dot(nb, hv / hl);
+                        if (nh > 0.0) {
+                            float sp = pow(nh, spec_pow);
+                            ladd += c0.rgb * (sp * fall * lit_s * spec_str * spec_fres * 1.15);
+                        }
+                    }
+                }
             }
         }
         col = min(vec3(hdr_cap), col + ladd);
     }
     if (v_flags.y > 0.5) {                      // not emissive
-        // Sun shadow map, hardware 2x2 PCF. Only faces turned to the sun
-        // receive: the rest keep the key light (top-down suns sit behind the
-        // set, so camera-facing walls and fronts would all go dark).
+        // Sun shadow map: rotated Vogel-disk Poisson PCF + slope-scaled bias + border fade.
         float nl = dot(n2, -u_sh_fwd);
+        float sun_lit = 1.0;
         if (u_sh_on && nl > 0.0) {
-            vec3 d = v_world + n2 * (1.5 * u_sh_texel) - u_sh_cam;
+            float nbias = (1.35 + 1.65 * (1.0 - nl)) * u_sh_texel;
+            vec3 d = v_world + n2 * nbias - u_sh_cam;
             vec2 uv = vec2(dot(d, u_sh_right), dot(d, u_sh_up)) / u_sh_half * 0.5 + 0.5;
             if (all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) {
-                float lit = texture(u_sh_tex, vec3(uv, (dot(d, u_sh_fwd) - 0.02) / u_sh_far));
-                col = floor(col * mix(vec3(1.0), u_sh_col, u_sh_k * (1.0 - lit) * smoothstep(0.0, 0.25, nl)));
+                float ref = (dot(d, u_sh_fwd) - mix(0.045, 0.016, nl)) / u_sh_far;
+                float lit;
+                if (u_pcf_taps <= 1) {
+                    lit = texture(u_sh_tex, vec3(uv, ref));
+                } else {
+                    int taps = min(8, u_pcf_taps);
+                    float rot = ign_angle(gl_FragCoord.xy);
+                    float rad = u_sh_inv * (taps >= 8 ? 2.15 : 1.65);
+                    float acc = 0.0;
+                    for (int i = 0; i < 8; i++) {
+                        if (i >= taps) break;
+                        float r = sqrt((float(i) + 0.5) / float(taps)) * rad;
+                        float a = float(i) * 2.399963 + rot;
+                        vec2 suv = clamp(uv + vec2(cos(a), sin(a)) * r, vec2(0.001), vec2(0.999));
+                        acc += texture(u_sh_tex, vec3(suv, ref));
+                    }
+                    lit = acc / float(taps);
+                }
+                float edge = smoothstep(0.0, 0.04, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+                sun_lit = mix(1.0, lit, edge);
+                vec3 sh_c = col * mix(vec3(1.0), u_sh_col, u_sh_k * (1.0 - sun_lit) * smoothstep(0.0, 0.25, nl));
+                col = is_hdr ? sh_c : floor(sh_c);
             }
         }
-        if (v_tint.w > 0.0) col = floor(col + (v_tint.rgb - col) * v_tint.w);
+        if (spec_str > 0.001) {
+            float ndl = max(0.0, dot(nb, u_ldir));
+            if (ndl > 0.0) {
+                vec3 hkv = u_ldir + Vcam;
+                float hkl = length(hkv);
+                if (hkl > 1e-4) {
+                    float nhk = dot(nb, hkv / hkl);
+                    if (nhk > 0.0) {
+                        float spk = pow(nhk, spec_pow);
+                        col = min(vec3(hdr_cap), col + u_ltint * (220.0 * spk * spec_str * spec_fres * sun_lit * smoothstep(0.0, 0.15, ndl)));
+                    }
+                }
+            }
+        }
+        if (v_tint.w > 0.0) {
+            vec3 tc_out = col + (v_tint.rgb - col) * v_tint.w;
+            col = is_hdr ? tc_out : floor(tc_out);
+        }
         if (v_z > u_fog_start) {
-            float k = min(1.0, (v_z - u_fog_start) / (u_fog_end - u_fog_start));
-            col = floor(col + (u_fog - col) * k);
+            float span = max(1.0, u_fog_end - u_fog_start);
+            float t_f = clamp((v_z - u_fog_start) / span, 0.0, 1.6);
+            float k = (u_fog_exp > 0.5)
+                ? clamp(1.0 - exp(-pow(t_f, 1.42) * 2.35), 0.0, 1.0)
+                : min(1.0, t_f);
+            vec3 fcol = u_fog;
+            if (u_scatter_col.x + u_scatter_col.y + u_scatter_col.z > 0.5) {
+                float sc = pow(max(0.0, dot(-Vcam, u_scatter_dir)), 5.0);
+                fcol = min(vec3(hdr_cap), fcol + u_scatter_col * sc);
+            }
+            vec3 fc_out = col + (fcol - col) * k;
+            col = is_hdr ? fc_out : floor(fc_out);
         }
     }
     if (u_dither) {                             // PS1 15-bit colour + ordered dither
@@ -406,10 +796,164 @@ void main() {
     } else if (u_char > 0.5) {
         mat_id = 0.75;
     } else if (n2.y > 0.80) {
-        float rtex = v_tex >= 0.0 ? u_refl[int(v_tex + 0.5)] : (v_tex < -1.5 ? 0.55 : 0.25);
+        float rtex = v_tex >= 0.0 ? mpar.y : (v_tex < -1.5 ? 0.55 : 0.25);
         if (u_marble > 0.05 || (u_wet > 0.02 && rtex > 0.05)) mat_id = 0.50;
     }
     f_aux = vec4(vn * 0.5 + 0.5, mat_id);
+    f_pdepth = max(0.0, v_z + v_dbias);
+}
+"""
+
+# Lean mobile/GLES 3.0 world vertex + fragment shader (no shadow PCF, no
+# height-map bump fetches, no macro-weathering vnoise2, no f_aux MRT output,
+# mediump color/lighting ALU, direct <=8 light loop without 96-tile binning).
+VERT_WORLD_MOBILE = "#version 330\n" + _VERT_COMMON + """
+in vec3 in_pos; in vec3 in_col; in vec3 in_nrm; in vec4 in_flags; in float in_dbias; in vec4 in_tint;
+in vec2 in_uv; in float in_tex;
+void main() {
+    v_col = in_col; v_nrm = in_nrm; v_lpos = vec3(0.0); v_flags = in_flags; v_dbias = in_dbias; v_tint = in_tint;
+    v_uv = (in_tex < -1.5) ? in_uv : (in_uv * u_uvs); v_tex = in_tex; v_rslot = -1.0; v_ao = 1.0;
+    gl_Position = project(in_pos);
+}
+"""
+
+FRAG_MOBILE = """#version 330
+in highp vec3 v_world;
+in highp float v_z;
+flat in vec3 v_col;
+in vec3 v_nrm;
+in vec3 v_lpos;
+flat in vec4 v_flags;
+flat in highp float v_dbias;
+flat in vec4 v_tint;
+in highp vec2 v_uv;
+flat in float v_tex;
+flat in float v_rslot;
+in float v_ao;
+uniform sampler2DArray u_tex;
+uniform sampler2D u_extra0, u_extra1, u_extra2;
+uniform float u_has_extra;
+uniform highp vec3 u_cam;
+uniform vec3 u_ldir, u_ltint;
+uniform float u_amb, u_dif, u_sky;
+uniform float u_char, u_cpop;
+uniform vec3 u_fog;
+uniform highp float u_fog_start, u_fog_end, u_far;
+uniform int u_split_mode;
+uniform highp float u_split;
+uniform highp vec4 u_pl_pos[8];   // xyz + range
+uniform vec4 u_pl_col[8];         // rgb (0-255) + intensity
+uniform vec4 u_pl_dir[8];         // dir.xyz + cone (< -0.5 = point)
+uniform int u_pl_n;
+uniform float u_pl_mod, u_pl_gain;
+uniform highp vec4 u_pool_pos[8]; // xyz + range
+uniform vec4 u_pool_col[8];       // rim rgb + intensity
+uniform vec3 u_pool_hot[8];       // center rgb
+uniform int u_pool_n;
+layout(location = 0) out vec4 f_color;
+layout(location = 1) out highp float f_pdepth;
+
+void main() {
+    float layer = v_flags.w;
+    if (u_split_mode == 1 && !(v_z > u_split || layer < 0.5)) discard;
+    if (u_split_mode == 2 &&  (v_z > u_split || layer < 0.5)) discard;
+    vec3 n = normalize(v_nrm);
+    highp vec3 cv = u_cam - v_world;
+    float facing = dot(n, cv);
+    if (facing <= 0.0 && v_flags.z < 0.5) discard;
+
+    vec3 alb = v_col;
+    if (v_tex >= 0.0) {
+        alb = v_col * texture(u_tex, vec3(v_uv, v_tex), -0.5).rgb;
+    } else if (u_has_extra > 0.5 && v_tex < -1.5) {
+        int eslot = int(-v_tex - 1.25);
+        vec3 ex = (eslot == 0) ? texture(u_extra0, v_uv).rgb
+                : ((eslot == 1) ? texture(u_extra1, v_uv).rgb : texture(u_extra2, v_uv).rgb);
+        alb = ex * 255.0;
+    }
+    if (u_char > 0.5 && v_flags.y > 0.5) {
+        alb *= v_ao;
+    }
+    vec3 n2 = facing > 0.0 ? n : -n;
+    vec3 col = alb;
+
+    if (v_flags.x > 0.5) {
+        float ndl0 = dot(n2, u_ldir);
+        float k = u_amb + u_dif * max(0.0, ndl0) + u_sky * n2.y;
+        float rim = 0.0;
+        if (u_char > 0.5) {
+            vec3 Vcam = normalize(cv);
+            float ndv = max(0.0, dot(n2, Vcam));
+            float inv_ndv = 1.0 - ndv;
+            k = u_amb + u_dif * 1.12 * max(0.0, (ndl0 + 0.2) / 1.2) + u_sky * n2.y + 0.12 * ndv;
+            rim = 0.62 * (1.0 + u_cpop) * (inv_ndv * inv_ndv * inv_ndv);
+            k += u_cpop * 0.32 * max(0.0, n2.y);
+        }
+        col = min(vec3(255.0), col * (k + rim) * u_ltint);
+    } else if (v_flags.y > 0.5 && u_pool_n > 0) {
+        float lum = dot(alb, vec3(0.299, 0.587, 0.114)) / 255.0;
+        vec3 add = vec3(0.0);
+        for (int i = 0; i < 8; i++) {
+            if (i >= u_pool_n) break;
+            highp vec3 dv = u_pool_pos[i].xyz - v_world;
+            float f = 1.0 - length(dv.xz) / u_pool_pos[i].w;
+            if (f <= 0.0 || dv.y <= 0.0) continue;
+            float nd = dot(n2, normalize(dv));
+            if (nd <= 0.0) continue;
+            float f2 = f * f;
+            vec3 pc = mix(u_pool_col[i].rgb, u_pool_hot[i], f2);
+            add += pc * (lum * f2 * u_pool_col[i].w * nd);
+        }
+        col = min(vec3(255.0), col + add);
+    }
+
+    if (v_flags.y > 0.5 && u_pl_n > 0) {
+        vec3 ladd = vec3(0.0);
+        bool use_mod = (u_pl_mod > 0.5) || (v_flags.x < 0.5);
+        float lgain = (v_flags.x < 0.5 && u_pl_mod <= 0.5) ? 1.15 : u_pl_gain;
+        for (int i = 0; i < 8; i++) {
+            if (i >= u_pl_n) break;
+            highp vec3 dv = u_pl_pos[i].xyz - v_world;
+            float rng = u_pl_pos[i].w;
+            float d2 = dot(dv, dv);
+            if (d2 >= rng * rng || d2 < 0.000001) continue;
+            float d = sqrt(d2);
+            float t_f = 1.0 - d / rng;
+            float fall = t_f * t_f * u_pl_col[i].w;
+            vec3 Ldir = dv / d;
+            if (u_pl_dir[i].w > -0.5) {
+                float ca = dot(-Ldir, u_pl_dir[i].xyz);
+                if (ca <= u_pl_dir[i].w) continue;
+                fall *= min(1.0, (ca - u_pl_dir[i].w) / 0.12);
+            }
+            float nd = dot(n2, Ldir);
+            if (nd <= 0.0) continue;
+            if (use_mod)
+                ladd += alb * (u_pl_col[i].rgb / 255.0) * (fall * nd * lgain);
+            else
+                ladd += u_pl_col[i].rgb * (fall * nd);
+        }
+        col = min(vec3(255.0), col + ladd);
+    }
+
+    if (v_flags.y > 0.5) {
+        if (v_tint.w > 0.0) {
+            col = col + (v_tint.rgb - col) * v_tint.w;
+        }
+        if (v_z > u_fog_start) {
+            float span = max(1.0, u_fog_end - u_fog_start);
+            float k = min(1.0, (v_z - u_fog_start) / span);
+            col = col + (u_fog - col) * k;
+        }
+    }
+
+    highp float lin = clamp((v_z + v_dbias) / u_far, 0.0, 1.0) * 0.999;
+    highp float slot = clamp(floor(layer + 0.5), 0.0, 7.0);
+    gl_FragDepth = ((7.0 - slot) + lin) / 8.0;
+    // Pack character-lift mask (0.75) into alpha so 2.5D grade3d keeps bright
+    // character readability without a 4 B/px _aux MRT attachment.
+    float char_a = (u_char > 0.5 && v_flags.y > 0.5) ? 0.75 : 1.0;
+    f_color = vec4(col / 255.0, char_a);
     f_pdepth = max(0.0, v_z + v_dbias);
 }
 """
@@ -420,19 +964,42 @@ _CTX_ERR = None
 
 
 def _context():
-    """One hidden GL 3.3 context per process, created on first use."""
+    """One hidden GL 3.3 (or Android GLES 3.0) context per process, created on first use."""
     global _CTX, _CTX_ERR
     if _CTX is not None or _CTX_ERR is not None:
         return _CTX
     try:
         import moderngl
-        try:
-            _CTX = moderngl.create_standalone_context(require=330)
-        except Exception:
-            if not sys.platform.startswith("linux"):
-                raise
-            _CTX = moderngl.create_standalone_context(require=330, backend="egl")
+        _android = (
+            sys.platform == "android"
+            or bool(os.environ.get("ANDROID_PRIVATE") or os.environ.get("P4A_BOOTSTRAP"))
+        )
+        if _android:
+            try:
+                _CTX = moderngl.create_standalone_context(require=300, backend="egl")
+            except Exception:
+                _CTX = moderngl.create_context(require=300)
+        else:
+            try:
+                _CTX = moderngl.create_standalone_context(require=330)
+            except Exception:
+                if not sys.platform.startswith("linux"):
+                    raise
+                try:
+                    _CTX = moderngl.create_standalone_context(require=330, backend="egl")
+                except Exception:
+                    _CTX = moderngl.create_standalone_context(require=300, backend="egl")
+        if _CTX is not None:
+            from . import gles as _gles
+            if _gles.is_gles_context(_CTX):
+                _gles.register_context(_CTX)
+                _gles.gles_caps(_CTX)
     except Exception as e:  # no driver / too old / moderngl missing
+        if (sys.platform == "android"
+                or os.environ.get("ANDROID_PRIVATE")
+                or os.environ.get("P4A_BOOTSTRAP")):
+            import traceback
+            traceback.print_exc()
         _CTX_ERR = e
         _CTX = None
     return _CTX
@@ -463,11 +1030,52 @@ class _Programs:
 
     def __init__(self, ctx):
         self.ctx = ctx
-        self.world = ctx.program(vertex_shader=VERT_WORLD, fragment_shader=FRAG)
-        self.rig = ctx.program(vertex_shader=VERT_RIG, fragment_shader=FRAG)
+        self._world = None
+        self._rig = None
+        self._world_mob = None
+        self._rig_mob = None
         self._atlas = None
         self._atlas_ver = -1
+        self._mat_lut = None
+        self._mat_lut_ver = -1
+        self._mat_lut_n = 0
+        self._mat_tex = None
+        self._mat_tex_ver = -1
         self._uni = {}
+
+    @property
+    def world(self):
+        if self._world is None:
+            from .gles import compile_program as _compile_program
+            self._world = _compile_program(self.ctx, vertex_shader=VERT_WORLD, fragment_shader=FRAG)
+        return self._world
+
+    @property
+    def rig(self):
+        if self._rig is None:
+            from .gles import compile_program as _compile_program
+            self._rig = _compile_program(self.ctx, vertex_shader=VERT_RIG, fragment_shader=FRAG)
+        return self._rig
+
+    @property
+    def world_mob(self):
+        if self._world_mob is None:
+            from .gles import compile_program as _compile_program
+            self._world_mob = _compile_program(
+                self.ctx, vertex_shader=VERT_WORLD_MOBILE, fragment_shader=FRAG_MOBILE,
+                mobile_mediump=True,
+            )
+        return self._world_mob
+
+    @property
+    def rig_mob(self):
+        if self._rig_mob is None:
+            from .gles import compile_program as _compile_program
+            self._rig_mob = _compile_program(
+                self.ctx, vertex_shader=VERT_RIG, fragment_shader=FRAG_MOBILE,
+                mobile_mediump=True,
+            )
+        return self._rig_mob
 
     def uniforms(self, prog):
         """``{name: [Uniform, last value]}`` for one program, built once:
@@ -501,13 +1109,77 @@ class _Programs:
             if self._atlas is not None:
                 self._atlas.release()
             n, h, w, _ = rgba.shape
+            from . import gles as _gles
+            caps = _gles.gles_caps(self.ctx)
             # GL_RGBA16F is OpenGL 3.3 color-renderable; GL_RGB16F is not, which
             # can cause glGenerateMipmap to leave mip levels >= 1 black.
             t = self.ctx.texture_array((w, h, n), 4, rgba.tobytes(), dtype="f2")
-            t.build_mipmaps()
-            t.filter = (moderngl.NEAREST_MIPMAP_NEAREST, moderngl.NEAREST)
+            if caps["f16_mipmap"]:
+                t.build_mipmaps()
+                t.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.NEAREST)
+            else:
+                t.filter = (moderngl.LINEAR, moderngl.NEAREST)
+            try:
+                max_aniso = float(getattr(self.ctx, "max_anisotropy", 1.0))
+                if max_aniso > 1.0:
+                    t.anisotropy = min(8.0, max_aniso)
+            except Exception:
+                pass
             self._atlas, self._atlas_ver = t, ver
         return self._atlas
+
+    def mat_lut(self):
+        """(MAX_MAT_LAYERS, 2) RGBA32F material table: row 0=(glit,refl,bump,spec), row 1=(wind)."""
+        ver = _tex.version()
+        if self._mat_lut is None or self._mat_lut_ver != ver:
+            import moderngl
+            glit = _tex.glitter()
+            refl = _tex.reflectivity()
+            bump = _tex.bump()
+            spec = _tex.specular()
+            wind = _tex.wind()
+            n = min(MAX_MAT_LAYERS, len(glit))
+            buf = np.zeros((2, MAX_MAT_LAYERS, 4), dtype=np.float32)
+            for i in range(n):
+                buf[0, i] = (float(glit[i]), float(refl[i]), float(bump[i]), float(spec[i]))
+                buf[1, i, 0] = float(wind[i]) if i < len(wind) else 0.0
+            if self._mat_lut is None:
+                t = self.ctx.texture((MAX_MAT_LAYERS, 2), 4, buf.tobytes(), dtype="f4")
+                t.filter = (moderngl.NEAREST, moderngl.NEAREST)
+                t.repeat_x = t.repeat_y = False
+                self._mat_lut = t
+            else:
+                self._mat_lut.write(buf.tobytes())
+            self._mat_lut_n = n
+            self._mat_lut_ver = ver
+        return self._mat_lut, self._mat_lut_n
+
+    def mat_tex(self):
+        """Paired (Height, Roughness, AO) RGBA8 texture array synced to textures.version()."""
+        ver = _tex.version()
+        if self._mat_tex is None or self._mat_tex_ver != ver:
+            import moderngl
+            arr = _tex.mat_stack()
+            if arr is None:
+                rgba = np.array([[[[128, 200, 255, 255]]]], dtype=np.uint8)
+            else:
+                n, h, w, _ = arr.shape
+                rgba = np.full((n, h, w, 4), 255, dtype=np.uint8)
+                rgba[..., :3] = arr
+            if self._mat_tex is not None:
+                self._mat_tex.release()
+            n, h, w, _ = rgba.shape
+            t = self.ctx.texture_array((w, h, n), 4, rgba.tobytes())
+            t.build_mipmaps()
+            t.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
+            try:
+                max_aniso = float(getattr(self.ctx, "max_anisotropy", 1.0))
+                if max_aniso > 1.0:
+                    t.anisotropy = min(8.0, max_aniso)
+            except Exception:
+                pass
+            self._mat_tex, self._mat_tex_ver = t, ver
+        return self._mat_tex
 
 
 # ── geometry packing ────────────────────────────────────────────────────
@@ -529,7 +1201,48 @@ def _unit(a):
     return a
 
 
-def _pack_faces(verts, faces, prelit, bias=0.0, tint=None):
+def _crease_normals(V, tri_idx, f_nrm, rep, crease_deg):
+    """Compute per-corner crease-angle smooth normals (smooth below ``crease_deg``)."""
+    cos_thr = math.cos(math.radians(float(crease_deg)))
+    n_c = len(tri_idx)
+    pts = V[tri_idx]
+    q = np.rint(pts * 2000.0).astype(np.int64)  # 0.5 mm weld tolerance
+    buckets = {}
+    fn_list = f_nrm.tolist()
+    rep_list = rep.tolist()
+    q_list = q.tolist()
+    for ci in range(n_c):
+        k = (q_list[ci][0], q_list[ci][1], q_list[ci][2])
+        fn = fn_list[rep_list[ci]]
+        lst = buckets.get(k)
+        if lst is None:
+            buckets[k] = [(ci, fn)]
+        else:
+            lst.append((ci, fn))
+    out = f_nrm[rep].copy()
+    for lst in buckets.values():
+        m = len(lst)
+        if m <= 1:
+            continue
+        for i in range(m):
+            ci, n0 = lst[i]
+            nx, ny, nz = n0
+            sx, sy, sz = nx, ny, nz
+            for j in range(m):
+                if i == j:
+                    continue
+                n1 = lst[j][1]
+                if nx * n1[0] + ny * n1[1] + nz * n1[2] >= cos_thr:
+                    sx += n1[0]; sy += n1[1]; sz += n1[2]
+            ln = math.sqrt(sx * sx + sy * sy + sz * sz)
+            if ln > 1e-6:
+                out[ci, 0] = sx / ln
+                out[ci, 1] = sy / ln
+                out[ci, 2] = sz / ln
+    return out
+
+
+def _pack_faces(verts, faces, prelit, bias=0.0, tint=None, smooth_deg=0.0):
     """(verts, faces) in engine3d format -> float32 [n_tri*3, _VERT_FLOATS].
 
     faces: (idx, col, layer, double, nrm|None, emissive[, fb]).
@@ -587,10 +1300,14 @@ def _pack_faces(verts, faces, prelit, bias=0.0, tint=None):
         cr = _unit(_cross3(b - a, c - a))
         f_nrm[~has_n] = cr[~has_n]
     rep = np.repeat(np.arange(nf), f_ntri * 3)
+    tri_arr = np.asarray(tri, dtype=np.int64)
     out = np.empty((len(tri), _VERT_FLOATS), dtype=np.float32)
-    out[:, 0:3] = V[np.asarray(tri, dtype=np.int64)]
+    out[:, 0:3] = V[tri_arr]
     out[:, 3:6] = f_col[rep]
-    out[:, 6:9] = f_nrm[rep]
+    if smooth_deg > 1.0 and _upgrade_enabled():
+        out[:, 6:9] = _crease_normals(V, tri_arr, f_nrm, rep, smooth_deg)
+    else:
+        out[:, 6:9] = f_nrm[rep]
     out[:, 9:13] = f_flags[rep]
     out[:, 13] = f_db[rep]
     if tint is not None:
@@ -609,7 +1326,7 @@ def _pack_faces(verts, faces, prelit, bias=0.0, tint=None):
         T, B = _tex_frame(V, f_i3, f_nrm, sel)
         rows = sel[rep]
         fr = rep[rows]
-        P = V[np.asarray(tri, dtype=np.int64)[rows]]
+        P = V[tri_arr[rows]]
         k = f_uvk[fr]
         out[rows, 18] = np.einsum("ij,ij->i", P, T[fr]) * k
         out[rows, 19] = -np.einsum("ij,ij->i", P, B[fr]) * k   # image top = up the wall
@@ -647,9 +1364,143 @@ def _tex_frame(V, f_i3, f_nrm, sel):
     return T, B
 
 
+def _col_near(c1, c2, thr=48):
+    if c1 is None or c2 is None:
+        return False
+    return (abs(c1[0] - c2[0]) + abs(c1[1] - c2[1]) + abs(c1[2] - c2[2])) <= thr
+
+
+def _char_tex_layers():
+    """Lazily resolve the 5 monochrome-tinted pixel-art character textures."""
+    out = {}
+    for name in ("char_cloth", "char_gear", "char_metal", "char_hair", "char_skin"):
+        t = _tex.tex(name, like=(128, 128, 128), tint=True)
+        if isinstance(t, Tex):
+            out[name] = (float(t.tex), float(t.uvk))
+        else:
+            out[name] = (-1.0, 0.0)
+    return out
+
+
+def _rig_face_material(spec, key, col, em, mats):
+    """Choose (tex_layer, uvk) for one bind-pose Humanoid face."""
+    if em or key in ("face", "face2"):
+        return -1.0, 0.0
+    if isinstance(col, Tex):
+        return float(col.tex), float(col.uvk)
+    skin = spec.get("skin")
+    hair = spec.get("hair")
+    boots = spec.get("boots")
+    belt = spec.get("belt")
+    vest = spec.get("vest")
+    helmet = spec.get("helmet")
+    kp = spec.get("kneepads")
+    if key == "rifle":
+        # Warm wood rifle furniture vs dark metal receiver/barrel
+        if col[0] > col[2] + 24 and col[0] > 72:
+            return mats["char_gear"]
+        return mats["char_metal"]
+    if key == "head":
+        if _col_near(col, skin, 54):
+            return mats["char_skin"]
+        if helmet and _col_near(col, helmet, 52):
+            return mats["char_metal"]
+        if spec.get("hood") and _col_near(col, spec.get("hood"), 52):
+            return mats["char_cloth"]
+        if spec.get("balaclava") and _col_near(col, spec.get("balaclava"), 52):
+            return mats["char_cloth"]
+        if spec.get("cap") and _col_near(col, spec.get("cap"), 52):
+            return mats["char_cloth"]
+        if spec.get("beret") and _col_near(col, spec.get("beret"), 52):
+            return mats["char_cloth"]
+        if spec.get("goggle_lenses") or spec.get("glasses"):
+            if col[0] > 180 and col[1] > 180 and col[2] > 180:
+                return mats["char_metal"]
+        if _col_near(col, hair, 58):
+            return mats["char_hair"]
+        return mats["char_gear"]
+    if key in ("foot", "chest", "chest2", "chest3"):
+        if key == "chest" and spec.get("tie") and _col_near(col, spec.get("tie"), 36):
+            return mats["char_cloth"]
+        return mats["char_gear"]
+    if key == "uarm_acc":
+        return mats["char_cloth"]
+    # Limbs, torso & pelvis: distinguish skin/glove/boot/belt/kneepad sub-boxes from fabric
+    if _col_near(col, skin, 46):
+        return mats["char_skin"]
+    if boots and _col_near(col, boots, 38):
+        return mats["char_gear"]
+    if belt and _col_near(col, belt, 34):
+        return mats["char_gear"]
+    if vest and _col_near(col, vest, 34):
+        return mats["char_gear"]
+    if kp and _col_near(col, kp, 36):
+        return mats["char_gear"]
+    if key == "farm" and spec.get("gloves") and _col_near(col, spec.get("gloves"), 38):
+        return mats["char_gear"]
+    return mats["char_cloth"]
+
+
+def _rig_vert_ao(key, v, fn):
+    """Baked bind-pose part cavity AO & garment hem shading (zero animation swim)."""
+    vx, vy, vz = v
+    ao = 1.0
+    if key == "torso":
+        # Waist/beltline crease & underarm shadow; gentle shoulder top lift
+        if vy < 0.10:
+            ao *= 0.84 + 0.16 * max(0.0, vy / 0.10)
+        elif vy > 0.46:
+            ao *= 1.0 + 0.05 * min(1.0, (vy - 0.46) / 0.14)
+        if abs(vx) > 0.16 and vy < 0.44:
+            ao *= 0.91
+    elif key == "pelvis":
+        if vy < -0.02:
+            ao *= 0.85
+    elif key == "thigh":
+        # Upper hip crease & lower knee crease
+        if vy > -0.09:
+            ao *= 0.86 + 0.14 * max(0.0, (-0.09 - vy) / -0.09) if vy < 0.0 else 0.86
+        if vy < -0.35:
+            ao *= 0.90
+    elif key == "shin":
+        # Knee fold at top, subtle boot-cuff / road grime gradient near bottom
+        if vy > -0.08:
+            ao *= 0.90
+        elif vy < -0.30:
+            t = min(1.0, (-0.30 - vy) / 0.15)
+            ao *= (1.0 - 0.18 * t)
+    elif key == "uarm":
+        if vy > -0.08:
+            ao *= 0.86
+        elif vy < -0.23:
+            ao *= 0.91
+    elif key == "farm":
+        if vy > -0.06:
+            ao *= 0.90
+        elif vy < -0.24:
+            ao *= 0.88
+    elif key == "foot":
+        if vy < -0.065:
+            ao *= 0.80
+    elif key == "head":
+        if vy < 0.055 and fn[1] < -0.15:
+            ao *= 0.84
+    elif key in ("chest", "chest2", "chest3"):
+        if fn[1] < -0.4:
+            ao *= 0.84
+    # Subtle underside cavity relief so layered collars/vests/pockets separate cleanly
+    if fn[1] < -0.55 and key not in ("face", "face2", "head"):
+        ao *= 0.90
+    return max(0.68, min(1.06, ao))
+
+
 def _rig_template(hum):
     """Bind-pose vertex buffer for one Humanoid: every slot's part mesh."""
     rows = []
+    use_smooth = _upgrade_enabled()
+    use_ctex = _char_tex_enabled()
+    mats = _char_tex_layers() if use_ctex else None
+    cos_thr = math.cos(math.radians(44.0))
     for slot, key in enumerate(SLOTS):
         if key is None:
             continue
@@ -662,16 +1513,63 @@ def _rig_template(hum):
             verts, f0 = hum._parts[key]
             fb = PART_FB.get(key, 0.0)
             faces = [(i, c, l, d, e, fb) for i, c, l, d, e in f0]
-        for idx, col, layer, ds, em, fb in faces:
+        smooth_part = use_smooth and key not in ("face", "face2")
+        part_nrms = []
+        buckets = {} if smooth_part else None
+        for fi, (idx, col, layer, ds, em, fb) in enumerate(faces):
             a, b, c = verts[idx[0]], verts[idx[1]], verts[idx[2]]
             u = (b[0] - a[0], b[1] - a[1], b[2] - a[2]); w = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
             nx, ny, nz = u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]
             ln = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
             nrm = (nx / ln, ny / ln, nz / ln)
+            part_nrms.append(nrm)
+            if smooth_part:
+                for vi in idx:
+                    v = verts[vi]
+                    vk = (int(round(v[0] * 2000.0)), int(round(v[1] * 2000.0)), int(round(v[2] * 2000.0)))
+                    lst = buckets.get(vk)
+                    if lst is None:
+                        buckets[vk] = [nrm]
+                    else:
+                        lst.append(nrm)
+        # Per-slot deterministic UV offset so left/right limbs don't mirror identically
+        u_off = (slot * 0.173) % 1.0
+        v_off = (slot * 0.291) % 1.0
+        for fi, (idx, col, layer, ds, em, fb) in enumerate(faces):
+            fn = part_nrms[fi]
             flags = (0.0 if em else 1.0, 0.0 if em else 1.0, 1.0 if ds else 0.0, float(layer))
+            if use_ctex:
+                t_layer, uvk = _rig_face_material(hum.spec, key, col, em, mats)
+            else:
+                t_layer, uvk = -1.0, 0.0
+            ax, ay, az = abs(fn[0]), abs(fn[1]), abs(fn[2])
             for j in range(1, len(idx) - 1):
                 for vi in (idx[0], idx[j], idx[j + 1]):
-                    rows.append((*verts[vi], *col, *nrm, *flags, fb, float(slot)))
+                    v = verts[vi]
+                    nrm = fn
+                    if smooth_part:
+                        vk = (int(round(v[0] * 2000.0)), int(round(v[1] * 2000.0)), int(round(v[2] * 2000.0)))
+                        lst = buckets.get(vk)
+                        if lst and len(lst) > 1:
+                            nx, ny, nz = fn
+                            sx, sy, sz = 0.0, 0.0, 0.0
+                            for o in lst:
+                                if nx * o[0] + ny * o[1] + nz * o[2] >= cos_thr:
+                                    sx += o[0]; sy += o[1]; sz += o[2]
+                            ln2 = math.sqrt(sx * sx + sy * sy + sz * sz)
+                            if ln2 > 1e-6:
+                                nrm = (sx / ln2, sy / ln2, sz / ln2)
+                    if t_layer >= 0.0:
+                        if ay >= ax and ay >= az:
+                            uu, vv = v[0] * uvk + u_off, v[2] * uvk + v_off
+                        elif ax >= az:
+                            uu, vv = v[2] * uvk + u_off, v[1] * uvk + v_off
+                        else:
+                            uu, vv = v[0] * uvk + u_off, v[1] * uvk + v_off
+                    else:
+                        uu, vv = 0.0, 0.0
+                    ao = _rig_vert_ao(key, v, fn) if (use_ctex and not em) else 1.0
+                    rows.append((*v, *col, *nrm, *flags, fb, float(slot), uu, vv, t_layer, ao))
     return np.asarray(rows, dtype=np.float32)
 
 
@@ -685,36 +1583,100 @@ class GLRenderer(SoftwareRenderer):
         self.ctx = _context()
         if self.ctx is None:
             raise RuntimeError("OpenGL 3.3 unavailable: %r" % (_CTX_ERR,))
+        from . import gles as _gles
+        if _gles.is_gles_context(self.ctx):
+            _gles.ensure_acquired()
+        caps = _gles.gles_caps(self.ctx)
+        self._is_gles = bool(caps["gles"])
+        self._mobile_fast = bool(self._is_gles or _mobile_3d_fast())
+        self._requested_size = (int(w), int(h))
+        if self._mobile_fast:
+            w, h = _mobile_cap_size(w, h, is_gl=True)
         self.progs = _Programs.get(self.ctx)
+        self._world_prog = self.progs.world_mob if self._mobile_fast else self.progs.world
+        self._rig_prog = self.progs.rig_mob if self._mobile_fast else self.progs.rig
         super().__init__(w, h, fog=fog, fog_start=fog_start, fog_end=fog_end)
         self.ps1_snap = ps1_snap          # PS1 vertex jitter (off = matches software)
         self.dither = dither              # PS1 15-bit dither (off = matches software)
         self.hdr = False                  # HDR emissives + bloom enabled by 3D/2.5D hosts
+        self.post_quality_cap = 3
+        self.bloom_cap = 3
+        self.ssr_cap = 12
+        self.ssao_taps_cap = 12
+        self.vol_cap = 16
+        self.aa_cap = 1
+        self._mobile_light_cap = 8
+        self._mobile_pool_cap = 8
+        self._mob_lights = (
+            [(0.0, 0.0, 0.0, 1.0)] * 8,
+            [(0.0, 0.0, 0.0, 0.0)] * 8,
+            [(0.0, 0.0, 0.0, -1.0)] * 8,
+            0,
+        )
+        self._spot_map_sz = [0, 0]
+        self._base_w, self._base_h = int(w), int(h)
+        self._tex_w, self._tex_h = int(w), int(h)
+        self._uv_scale = (1.0, 1.0)
+        self._sub_surfs = {(int(w), int(h)): self.surface}
         ctx = self.ctx
-        self._color = ctx.texture((w, h), 4, dtype="f2")
-        self._aux = ctx.texture((w, h), 4)
-        self._aux.filter = (self.ctx.NEAREST, self.ctx.NEAREST)
-        self._aux.repeat_x = self._aux.repeat_y = False
-        self._pdepth = ctx.texture((w, h), 1, dtype="f2")
+        if self._mobile_fast:
+            self.post_quality_cap = 0
+            self.bloom_cap = 0
+            self.ssr_cap = 0
+            self.ssao_taps_cap = 0
+            self.vol_cap = 0
+            self.aa_cap = 0
+            self.aa_enabled = False
+            self.cam_fx_cap = 0
+            self.shadow_cap = 1 if _gles_shadows_enabled() else 0
+            self.light_cap = min(int(self.light_cap), 8)
+            self._color_dtype = caps.get("mobile_color_dtype", "f1")
+            self._pdepth_spec = caps.get("mobile_pdepth_spec")
+            self._color = ctx.texture((w, h), 4, dtype=self._color_dtype)
+            self._aux = None
+            if self._pdepth_spec is not None:
+                pd_c, pd_d = self._pdepth_spec
+                self._pdepth = ctx.texture((w, h), pd_c, dtype=pd_d)
+                mrt_atts = [self._color, self._pdepth]
+            else:
+                self._pdepth = ctx.texture(
+                    (1, 1), 4, np.array((1000.0, 0.0, 0.0, 1.0), dtype=np.float32).tobytes(), dtype="f4"
+                )
+                mrt_atts = [self._color]
+        else:
+            self._color_dtype = caps["color_dtype"]
+            self._pdepth_spec = caps["pdepth_spec"]
+            self._color = ctx.texture((w, h), 4, dtype=self._color_dtype)
+            self._aux = ctx.texture((w, h), 4)
+            self._aux.filter = (self.ctx.NEAREST, self.ctx.NEAREST)
+            self._aux.repeat_x = self._aux.repeat_y = False
+            if self._pdepth_spec is not None:
+                pd_c, pd_d = self._pdepth_spec
+                self._pdepth = ctx.texture((w, h), pd_c, dtype=pd_d)
+                mrt_atts = [self._color, self._aux, self._pdepth]
+            else:
+                self._pdepth = ctx.texture(
+                    (1, 1), 4, np.array((1000.0, 0.0, 0.0, 1.0), dtype=np.float32).tobytes(), dtype="f4"
+                )
+                mrt_atts = [self._color, self._aux]
         self._pdepth.filter = (self.ctx.NEAREST, self.ctx.NEAREST)
         self._pdepth.repeat_x = self._pdepth.repeat_y = False
         self._depth = ctx.depth_texture((w, h))
-        self._fbo = ctx.framebuffer(color_attachments=[self._color, self._aux, self._pdepth],
-                                    depth_attachment=self._depth)
+        self._fbo = ctx.framebuffer(color_attachments=mrt_atts, depth_attachment=self._depth)
         self._color_fbo = ctx.framebuffer(color_attachments=[self._color],
                                           depth_attachment=self._depth)
-        self._sky = SkyPass(ctx)
+        self._sky = SkyPass(ctx, mobile_fast=self._mobile_fast)
         self._sprites = SpriteBatch(ctx)
         self._part_batch = ParticlePass(ctx)
         self._decals_batch = DecalPass(ctx)
-        self._post = PostPipeline(ctx)
+        self._post = PostPipeline(ctx, mobile_fast=self._mobile_fast)
         self._static_vbo = None
         self._static_vao = None
         self._static_sig = None
         self._static_ranges = []
         self._static_runs = None
         self._dyn_vbo = ctx.buffer(reserve=1 << 20, dynamic=True)
-        self._dyn_vao = self._vao(self.progs.world, self._dyn_vbo, rig=False)
+        self._dyn_vao = self._vao(self._world_prog, self._dyn_vbo, rig=False)
         self._dyn_cat = None              # staging array for _draw_dyn
         self._dyn_bounds = []
         self._rigs = {}                   # spec key -> (hum, vbo, vao, n)
@@ -743,17 +1705,60 @@ class GLRenderer(SoftwareRenderer):
 
     def _vao(self, prog, vbo, rig):
         if rig:
-            fmt = "3f 3f 3f 4f 1f 1f"
-            names = ["in_pos", "in_col", "in_nrm", "in_flags", "in_fb", "in_slot"]
+            fmt = "3f 3f 3f 4f 1f 1f 2f 1f 1f"
+            names = ["in_pos", "in_col", "in_nrm", "in_flags", "in_fb", "in_slot",
+                     "in_uv", "in_tex", "in_ao"]
         else:
             fmt = "3f 3f 3f 4f 1f 4f 2f 1f"
             names = ["in_pos", "in_col", "in_nrm", "in_flags", "in_dbias", "in_tint", "in_uv", "in_tex"]
         return self.ctx.vertex_array(prog, [(vbo, fmt, *names)])
 
     # scene --------------------------------------------------------------
+    def _acquire_ctx(self):
+        if self._is_gles:
+            from . import gles as _gles
+            _gles.ensure_acquired()
+
+    def _auto_mobile_govern(self):
+        """Ensure every 3D/2.5D/cutscene host on mobile gets automatic DRS."""
+        if not self._mobile_fast or self._overlay_deferred:
+            return
+        try:
+            from game import perf_governor as _pg
+            _pg.apply(self, resize=True)
+        except Exception:
+            pass
+
     def invalidate_static(self):
         """Call after editing baked objects' geometry in place."""
         self._static_sig = None
+        if getattr(self, "_post", None) is not None:
+            self._post.invalidate_pbo()
+
+    def reset_pbo(self):
+        """Flush async PBO readback pipeline on scene cuts / pauses."""
+        if getattr(self, "_post", None) is not None:
+            self._post.invalidate_pbo()
+
+    def set_active_scale(self, scale):
+        """Adjust active render resolution inside the existing FBO without GPU reallocation."""
+        s = max(0.34, min(1.0, float(scale)))
+        aw = max(64, min(self._tex_w, (int(self._base_w * s) // 2) * 2))
+        ah = max(64, min(self._tex_h, (int(self._base_h * s) // 2) * 2))
+        if aw == self.w and ah == self.h:
+            return False
+        self.w, self.h = aw, ah
+        self._uv_scale = (aw / float(self._tex_w), ah / float(self._tex_h))
+        surf = self._sub_surfs.get((aw, ah))
+        if surf is None:
+            surf = self._sub_surfs[(aw, ah)] = pygame.Surface((aw, ah))
+        self.surface = surf
+        fov = getattr(self, "fov", None)
+        if fov:
+            self.focal = (aw / 2.0) / math.tan(math.radians(fov) / 2.0)
+            self.tan_h = (aw / 2.0) / self.focal
+            self.tan_v = (ah / 2.0) / self.focal
+        return True
 
     def resize(self, w, h):
         """Re-target the off-screen frame without touching the scene.
@@ -765,21 +1770,54 @@ class GLRenderer(SoftwareRenderer):
         the whole set (~150 ms) and risks the ``id()``-keyed bake caches.
         """
         w, h = int(w), int(h)
+        if self._mobile_fast:
+            if (w, h) == getattr(self, "_requested_size", None):
+                return False
+            self._requested_size = (w, h)
+            w, h = _mobile_cap_size(w, h, is_gl=True)
+        if w == getattr(self, "_tex_w", self.w) and h == getattr(self, "_tex_h", self.h):
+            if not self._mobile_fast and (self.w != w or self.h != h):
+                self.set_active_scale(1.0)
+            return False
+        self._acquire_ctx()
         if not super().resize(w, h):
             return False
+        self._base_w, self._base_h = w, h
+        self._tex_w, self._tex_h = w, h
+        self._uv_scale = (1.0, 1.0)
+        self._sub_surfs[(w, h)] = self.surface
         old = (getattr(self, "_fbo", None), getattr(self, "_color_fbo", None),
                getattr(self, "_color", None), getattr(self, "_aux", None),
                getattr(self, "_pdepth", None), getattr(self, "_depth", None))
-        self._color = self.ctx.texture((w, h), 4, dtype="f2")
-        self._aux = self.ctx.texture((w, h), 4)
-        self._aux.filter = (self.ctx.NEAREST, self.ctx.NEAREST)
-        self._aux.repeat_x = self._aux.repeat_y = False
-        self._pdepth = self.ctx.texture((w, h), 1, dtype="f2")
+        self._color = self.ctx.texture((w, h), 4, dtype=self._color_dtype)
+        if self._mobile_fast:
+            self._aux = None
+            if self._pdepth_spec is not None:
+                pd_c, pd_d = self._pdepth_spec
+                self._pdepth = self.ctx.texture((w, h), pd_c, dtype=pd_d)
+                mrt_atts = [self._color, self._pdepth]
+            else:
+                self._pdepth = self.ctx.texture(
+                    (1, 1), 4, np.array((1000.0, 0.0, 0.0, 1.0), dtype=np.float32).tobytes(), dtype="f4"
+                )
+                mrt_atts = [self._color]
+        else:
+            self._aux = self.ctx.texture((w, h), 4)
+            self._aux.filter = (self.ctx.NEAREST, self.ctx.NEAREST)
+            self._aux.repeat_x = self._aux.repeat_y = False
+            if self._pdepth_spec is not None:
+                pd_c, pd_d = self._pdepth_spec
+                self._pdepth = self.ctx.texture((w, h), pd_c, dtype=pd_d)
+                mrt_atts = [self._color, self._aux, self._pdepth]
+            else:
+                self._pdepth = self.ctx.texture(
+                    (1, 1), 4, np.array((1000.0, 0.0, 0.0, 1.0), dtype=np.float32).tobytes(), dtype="f4"
+                )
+                mrt_atts = [self._color, self._aux]
         self._pdepth.filter = (self.ctx.NEAREST, self.ctx.NEAREST)
         self._pdepth.repeat_x = self._pdepth.repeat_y = False
         self._depth = self.ctx.depth_texture((w, h))
-        self._fbo = self.ctx.framebuffer(color_attachments=[self._color, self._aux, self._pdepth],
-                                         depth_attachment=self._depth)
+        self._fbo = self.ctx.framebuffer(color_attachments=mrt_atts, depth_attachment=self._depth)
         self._color_fbo = self.ctx.framebuffer(color_attachments=[self._color],
                                                depth_attachment=self._depth)
         for obj in old:          # release explicitly: no driver-side churn
@@ -793,6 +1831,8 @@ class GLRenderer(SoftwareRenderer):
         self._light_tmp_s = None
         self._light_mask_s = None
         self._comp_buf = None
+        if getattr(self, "_post", None) is not None:
+            self._post.invalidate_pbo()
         return True
 
     def _sync_static(self):
@@ -839,13 +1879,15 @@ class GLRenderer(SoftwareRenderer):
             chunks.append(arr)
             first += n
         if self._static_vbo is not None:
+            self._acquire_ctx()
             self._static_vao.release()
             self._static_vbo.release()
             self._static_vbo = self._static_vao = None
         if chunks:
+            self._acquire_ctx()
             data = np.concatenate(chunks)
             self._static_vbo = self.ctx.buffer(data.tobytes())
-            self._static_vao = self._vao(self.progs.world, self._static_vbo, rig=False)
+            self._static_vao = self._vao(self._world_prog, self._static_vbo, rig=False)
         self._static_ranges = ranges
         self._sc_starts = np.asarray([a for a, _ in ranges], dtype=np.int64)
         self._sc_counts = np.asarray([n for _, n in ranges], dtype=np.int64)
@@ -865,6 +1907,20 @@ class GLRenderer(SoftwareRenderer):
         self.wetness = 0.0
         self.marble_refl = 0.0
         self.height_fog = None
+        self.volumetrics = 0.0
+        self.sun_volumetrics = 0.0
+        self.wind_strength = 0.0
+        self.snow_accum = 0.0
+        self.fog_scatter = None
+        self.viewmodel_mode = False
+        self.ground_bounce = None
+        self.rain_ripples = 0.0
+        self.macro_weather = 1.0
+        self.lens_rain = 0.0
+        self.lens_frost = 0.0
+        self.heat_sources = []
+        self.dof_strength = 0.0
+        self.dof_focus = 0.0
         self.actor_log = []       # humanoid positions this frame (shared cast shadows)
         self._items = []          # sprites + lines: (key, kind, data)
         self._dyn = []            # packed float32 chunks
@@ -886,6 +1942,7 @@ class GLRenderer(SoftwareRenderer):
     def set_extra_textures(self, *entries):
         """Upload up to 3 ``(key, surface)`` RGB textures for ``v_tex = -2..-4``."""
         import moderngl
+        self._acquire_ctx()
         for i in range(min(3, len(entries))):
             item = entries[i]
             if item is None:
@@ -908,16 +1965,20 @@ class GLRenderer(SoftwareRenderer):
 
     SUN_MAP = 2048
 
-    def set_sun_shadow(self, travel, center, half, k=0.6, col=(0.12, 0.15, 0.32)):
+    def set_sun_shadow(self, travel, center, half, k=0.6, col=(0.12, 0.15, 0.32),
+                       depth_span=40.0):
         """Real cast shadows for this frame: everything queued (set, props,
         rigs) is drawn into a SUN_MAP depth map from a sun shining along
         ``travel`` over a ``2*half`` metre square round ``center``, and every
         lit face under it is scaled toward ``col`` by ``k``. Cleared by
         ``begin``. Returns True (the software renderer returns False)."""
+        if self._mobile_fast:
+            self._sun = None
+            return True
         f = v_norm(travel)
         rt = v_norm(v_cross(f, (0.0, 0.0, 1.0)))
         up = v_cross(rt, f)
-        D = 40.0
+        D = float(depth_span)
         tx = 2.0 * half / self.SUN_MAP
         # snap the square to whole texels so edges do not crawl as the camera moves
         a = math.floor((center[0] * rt[0] + center[1] * rt[1] + center[2] * rt[2]) / tx) * tx
@@ -926,10 +1987,11 @@ class GLRenderer(SoftwareRenderer):
         o = tuple(rt[i] * a + up[i] * b + f[i] * (c - D) for i in range(3))
         self._sun = {"u_sh_cam": o, "u_sh_right": rt, "u_sh_up": up, "u_sh_fwd": f,
                      "u_sh_half": float(half), "u_sh_far": 2.0 * D, "u_sh_texel": tx,
+                     "u_sh_inv": 1.0 / float(self.SUN_MAP),
                      "u_sh_k": float(k), "u_sh_col": tuple(float(x) for x in col)}
         return True
 
-    def add_dynamic(self, wverts, faces, bias=0.0, tint=None, bounds=None):
+    def add_dynamic(self, wverts, faces, bias=0.0, tint=None, bounds=None, smooth_deg=0.0):
         if bounds is None and getattr(self, "frustum_cull", True) and len(wverts) >= 12:
             xs = [v[0] for v in wverts]
             ys = [v[1] for v in wverts]
@@ -937,7 +1999,7 @@ class GLRenderer(SoftwareRenderer):
             cx, cy, cz = (min(xs) + max(xs)) * 0.5, (min(ys) + max(ys)) * 0.5, (min(zs) + max(zs)) * 0.5
             rad = math.sqrt(max((v[0] - cx) ** 2 + (v[1] - cy) ** 2 + (v[2] - cz) ** 2 for v in wverts))
             bounds = ((cx, cy, cz), rad)
-        arr = _pack_faces(wverts, faces, prelit=False, bias=bias, tint=tint)
+        arr = _pack_faces(wverts, faces, prelit=False, bias=bias, tint=tint, smooth_deg=smooth_deg)
         if arr is not None:
             self._dyn.append(arr)
             self._dyn_bounds.append(bounds)
@@ -971,8 +2033,9 @@ class GLRenderer(SoftwareRenderer):
                 rad = float(math.sqrt(float((d * d).sum(axis=1).max())))
             else:
                 cc, rad = bounds
+            self._acquire_ctx()
             vbo = self.ctx.buffer(np.ascontiguousarray(arr, dtype=np.float32))
-            ent = (arr, vbo, self._vao(self.progs.world, vbo, rig=False), len(arr), cc, rad)
+            ent = (arr, vbo, self._vao(self._world_prog, vbo, rig=False), len(arr), cc, rad)
             self._res[key] = ent
             live = {id(e[0]) for e in self._res_draw} | {key}
             if len(self._res) > 128:
@@ -986,10 +2049,33 @@ class GLRenderer(SoftwareRenderer):
         self._res_draw.append(ent)
 
     @staticmethod
-    def pack(wverts, faces, bias=0.0, tint=None):
+    def pack(wverts, faces, bias=0.0, tint=None, smooth_deg=0.0):
         """``add_dynamic``'s packing step on its own -> float32 rows or None.
-        Columns 0:3 are positions, 6:9 the (unit) face normals."""
-        return _pack_faces(wverts, faces, prelit=False, bias=bias, tint=tint)
+        Columns 0:3 are positions, 6:9 the (unit) vertex normals."""
+        return _pack_faces(wverts, faces, prelit=False, bias=bias, tint=tint, smooth_deg=smooth_deg)
+
+    def warm_rigs(self, hums, expressions=("neutral",)):
+        """Eagerly build and upload GPU templates for actor rigs."""
+        self._acquire_ctx()
+        for hum in hums:
+            if hum is None:
+                continue
+            spec_key = getattr(hum, "_gl_spec_key", None)
+            if spec_key is None:
+                spec_key = hum._gl_spec_key = repr(sorted(hum.spec.items()))
+            keep = getattr(hum, "_expression", "neutral")
+            try:
+                ctex = _char_tex_enabled()
+                for expr in expressions:
+                    key = (spec_key, expr, ctex)
+                    if key in self._rigs:
+                        continue
+                    hum._expression = expr
+                    data = _rig_template(hum)
+                    vbo = self.ctx.buffer(data.tobytes())
+                    self._rigs[key] = (hum, vbo, self._vao(self._rig_prog, vbo, rig=True), len(data))
+            finally:
+                hum._expression = keep
 
     def add_humanoid(self, hum, pose, pos, yaw, rifle_on=True, bias=0.0, tint=None,
                      shadow=None):
@@ -1001,12 +2087,13 @@ class GLRenderer(SoftwareRenderer):
         # The face decal is baked into the rig template, so a mid-scene
         # expression change needs its own template.  Mouth motion is left out
         # of the key on purpose: talking would rebuild the VBO every frame.
-        key = (spec_key, getattr(hum, "_expression", "neutral"))
+        key = (spec_key, getattr(hum, "_expression", "neutral"), _char_tex_enabled())
         entry = self._rigs.get(key)
         if entry is None:
+            self._acquire_ctx()
             data = _rig_template(hum)
             vbo = self.ctx.buffer(data.tobytes())
-            entry = (hum, vbo, self._vao(self.progs.rig, vbo, rig=True), len(data))
+            entry = (hum, vbo, self._vao(self._rig_prog, vbo, rig=True), len(data))
             self._rigs[key] = entry
         bones = getattr(self, "_bones_buf", None)
         if bones is None:
@@ -1165,6 +2252,25 @@ class GLRenderer(SoftwareRenderer):
             self._cull_stats["lights"] += len(lights) - len(vis_lights)
         else:
             vis_lights = lights
+        if self._mobile_fast:
+            mcap = max(1, min(8, int(getattr(self, "_mobile_light_cap", 8)), int(getattr(self, "light_cap", 8))))
+            ls = vis_lights[:mcap]
+            n = len(ls)
+            self._spot_active = []
+            self._n_pl_cur = n
+            pl_pos = [(0.0, 0.0, 0.0, 1.0)] * 8
+            pl_col = [(0.0, 0.0, 0.0, 0.0)] * 8
+            pl_dir = [(0.0, 0.0, 0.0, -1.0)] * 8
+            for i, L in enumerate(ls):
+                p = L["pos"]
+                c = L["color"]
+                pl_pos[i] = (float(p[0]), float(p[1]), float(p[2]), float(L.get("range", 6.0)))
+                pl_col[i] = (float(c[0]), float(c[1]), float(c[2]), float(L.get("intensity", 1.0)))
+                if L.get("kind") == "spot":
+                    d = L["dir"]
+                    pl_dir[i] = (float(d[0]), float(d[1]), float(d[2]), float(L.get("cone", 0.7)))
+            self._mob_lights = (pl_pos, pl_col, pl_dir, n)
+            return
         cap = max(1, min(MAX_LIGHTS, int(getattr(self, "light_cap", MAX_LIGHTS))))
         ls = vis_lights[:cap]
         n = len(ls)
@@ -1255,6 +2361,45 @@ class GLRenderer(SoftwareRenderer):
 
     def _set_uniforms(self, prog, split_mode, split):
         L = self.light
+        if self._mobile_fast:
+            pl_pos, pl_col, pl_dir, n_pl = self._mob_lights
+            pcap = max(0, min(8, int(getattr(self, "_mobile_pool_cap", 8))))
+            raw_pools = self.pools
+            if pcap > 0 and raw_pools:
+                if getattr(self, "frustum_cull", True):
+                    pools = [P for P in raw_pools if self.visible_sphere(P["pos"], float(P.get("range", 6.0)))][:pcap]
+                else:
+                    pools = raw_pools[:pcap]
+            else:
+                pools = ()
+            n_po = len(pools)
+            u = {
+                "u_cam": self.cam, "u_right": self.right, "u_up": self.up, "u_fwd": self.fwd,
+                "u_focal": self.focal, "u_hw": self.w / 2, "u_hh": self.h / 2,
+                "u_near": self.NEAR, "u_far": self._far, "u_snap": bool(self.ps1_snap),
+                "u_ortho": False, "u_ohw": 1.0, "u_ohh": 1.0,
+                "u_uvs": float(self.tex_scale),
+                "u_ldir": L.dir, "u_ltint": L.tint, "u_amb": L.ambient, "u_dif": L.diffuse,
+                "u_sky": L.sky, "u_fog": self.fog, "u_fog_start": self.fog_start,
+                "u_fog_end": self.fog_end, "u_split_mode": split_mode, "u_split": float(split),
+                "u_tex": _TEX_UNIT,
+                "u_extra0": _EXTRA0_UNIT, "u_extra1": _EXTRA1_UNIT, "u_extra2": _EXTRA2_UNIT,
+                "u_has_extra": 1.0 if any(e is not None for e in self._extra) else 0.0,
+                "u_pl_pos": pl_pos, "u_pl_col": pl_col, "u_pl_dir": pl_dir,
+                "u_pl_n": n_pl,
+                "u_pl_mod": 1.0 if getattr(self, "light_albedo", False) else 0.0,
+                "u_pl_gain": float(getattr(self, "light_gain", 1.0)),
+                "u_pool_n": n_po,
+                "u_pool_pos": [tuple(P["pos"]) + (float(P.get("range", 6.0)),) for P in pools]
+                              + [(0.0, 0.0, 0.0, 1.0)] * (8 - n_po),
+                "u_pool_col": [tuple(float(c) for c in P["color"]) + (float(P.get("intensity", 1.0)),)
+                               for P in pools] + [(0.0, 0.0, 0.0, 0.0)] * (8 - n_po),
+                "u_pool_hot": [tuple(float(c) for c in P.get("hot", P["color"])) for P in pools]
+                              + [(0.0, 0.0, 0.0)] * (8 - n_po),
+                "u_cpop": float(self.char_pop),
+            }
+            self._put(prog, u)
+            return
         n_pl = getattr(self, "_n_pl_cur", 0)
         raw_pools = self.pools
         if getattr(self, "frustum_cull", True) and raw_pools:
@@ -1284,14 +2429,38 @@ class GLRenderer(SoftwareRenderer):
                            for P in pools] + [(0.0, 0.0, 0.0, 0.0)] * (32 - n_po),
             "u_pool_hot": [tuple(float(c) for c in P.get("hot", P["color"])) for P in pools]
                           + [(0.0, 0.0, 0.0)] * (32 - n_po),
-            "u_glit": (list(_tex.glitter()) + [0.0] * 32)[:32],
+            "u_mat_lut": _MAT_LUT_UNIT,
+            "u_mat_tex": _MAT_TEX_UNIT,
+            "u_mat_n": int(getattr(self.progs, "_mat_lut_n", 0)),
             "u_glit_k": float(self.glitter),
-            "u_refl": (list(_tex.reflectivity()) + [0.0] * 32)[:32],
+            "u_bump_k": _shader_upgrade_scales(getattr(self, "hdr", False))[0],
+            "u_spec_k": _shader_upgrade_scales(getattr(self, "hdr", False))[1],
+            "u_macro_k": (float(getattr(self, "macro_weather", 1.0))
+                          if (_upgrade_enabled() and _quality_3d() >= 1 and getattr(self, "hdr", False)) else 0.0),
+            "u_snow_accum": (float(getattr(self, "snow_accum", 0.0)) if _upgrade_enabled() else 0.0),
+            "u_viewmodel": 1.0 if getattr(self, "viewmodel_mode", False) else 0.0,
+            "u_ground_col": (tuple(float(x) for x in self.ground_bounce)
+                             if (getattr(self, "ground_bounce", None) is not None and _upgrade_enabled())
+                             else (-1.0, 0.0, 0.0)),
+            "u_fog_exp": (1.0 if (getattr(self, "fog_exp", True) and _upgrade_enabled()
+                                  and _quality_3d() >= 1 and getattr(self, "hdr", False)) else 0.0),
+            "u_scatter_dir": (tuple(float(x) for x in self.fog_scatter[0])
+                              if (getattr(self, "fog_scatter", None) is not None and _upgrade_enabled())
+                              else (0.0, 1.0, 0.0)),
+            "u_scatter_col": (tuple(float(x) for x in self.fog_scatter[1])
+                              if (getattr(self, "fog_scatter", None) is not None and _upgrade_enabled())
+                              else (0.0, 0.0, 0.0)),
+            "u_time": float(_now_ms()) * 0.001,
+            "u_wind_k": (float(getattr(self, "wind_strength", 0.0)) if _upgrade_enabled() else 0.0),
+            "u_wind_dir": tuple(float(x) for x in getattr(self, "wind_dir", (0.85, 0.52))),
             "u_wet": float(getattr(self, "wetness", 0.0)),
             "u_marble": float(getattr(self, "marble_refl", 0.0)),
             "u_depth_alpha": float(getattr(self, "_depth_alpha", 0.0)),
             "u_ortho": False, "u_ohw": 1.0, "u_ohh": 1.0, "u_sh_pass": False,
             "u_sh_on": self._sun is not None, "u_sh_tex": _SH_UNIT,
+            "u_sh_inv": 1.0 / float(self.SUN_MAP),
+            "u_pcf_taps": _pcf_taps(getattr(self, "post_quality_cap", 2)),
+            "u_spot_texel": 1.0 / float(max(SPOT_MAP, self._spot_map_sz[0] if self._spot_map_sz[0] else _spot_map_size())),
             "u_spot_tex0": _SPOT0_UNIT, "u_spot_tex1": _SPOT1_UNIT,
             "u_cpop": float(self.char_pop),
             "u_right": tuple(self.right), "u_up": tuple(self.up), "u_fwd": tuple(self.fwd),
@@ -1390,7 +2559,7 @@ class GLRenderer(SoftwareRenderer):
             self._dyn_vao.release()
             self._dyn_vbo.release()
             self._dyn_vbo = self.ctx.buffer(reserve=grow, dynamic=True)
-            self._dyn_vao = self._vao(self.progs.world, self._dyn_vbo, rig=False)
+            self._dyn_vao = self._vao(self._world_prog, self._dyn_vbo, rig=False)
         self._dyn_vbo.write(data)          # moderngl takes the array itself
         self._dyn_n = len(data)
         self._dyn_vao.render(moderngl.TRIANGLES, vertices=len(data))
@@ -1412,7 +2581,7 @@ class GLRenderer(SoftwareRenderer):
         if not self._rig_draws:
             return 0
         import moderngl
-        rig = self.progs.rig
+        rig = self._rig_prog
         self._set_uniforms(rig, split_mode, split)
         if over:
             self._put(rig, over)
@@ -1527,22 +2696,26 @@ class GLRenderer(SoftwareRenderer):
                 "u_ohw": sun["u_sh_half"], "u_ohh": sun["u_sh_half"], "u_snap": False,
                 "u_sh_pass": True, "u_sh_on": False}
         self._sh_fbo.use()
+        self.ctx.viewport = (0, 0, S, S)
         self._sh_fbo.clear(depth=1.0)
-        world = self.progs.world
+        world = self._world_prog
         self._set_uniforms(world, 0, 0.0)
         self._put(world, over)
         self._draw_geometry(upload=True, over=over, pass_kind="sun")
 
     def _spot_pass(self, slot, upload):
         import moderngl
-        S = SPOT_MAP
-        if self._spot_fbo[slot] is None:
+        S = _spot_map_size()
+        if self._spot_fbo[slot] is None or self._spot_map_sz[slot] != S:
+            if self._spot_fbo[slot] is not None:
+                self._spot_fbo[slot].release()
             self._spot_tex[slot].release()
             t = self._spot_tex[slot] = self.ctx.depth_texture((S, S))
             t.filter = (moderngl.LINEAR, moderngl.LINEAR)
             t.repeat_x = t.repeat_y = False
             self._spot_fbo[slot] = self.ctx.framebuffer(depth_attachment=t)
             t.use(location=_SPOT0_UNIT + slot)
+            self._spot_map_sz[slot] = S
         su = self._spot_uniforms
         focal = (S * 0.5) / max(0.05, su["u_spot_tan"][slot])
         over = {
@@ -1553,8 +2726,9 @@ class GLRenderer(SoftwareRenderer):
             "u_ortho": False, "u_snap": False, "u_sh_pass": True, "u_sh_on": False,
         }
         self._spot_fbo[slot].use()
+        self.ctx.viewport = (0, 0, S, S)
         self._spot_fbo[slot].clear(depth=1.0)
-        world = self.progs.world
+        world = self._world_prog
         self._set_uniforms(world, 0, 0.0)
         self._put(world, over)
         self._draw_geometry(upload=upload, over=over, pass_kind="spot", spot_slot=slot)
@@ -1563,11 +2737,13 @@ class GLRenderer(SoftwareRenderer):
         """Render sky/bg, sun shadow, geometry, and GPU sprites/lines into _fbo.
         Returns (ntri, cpu_items, alpha)."""
         import moderngl
+        self._acquire_ctx()
         ctx = self.ctx
         self._static_runs = None
         w, h = self.w, self.h
         if surface.get_size() != (w, h):
             raise ValueError("GLRenderer target must be %dx%d" % (w, h))
+        ctx.viewport = (0, 0, w, h)
         alpha = bool(surface.get_flags() & pygame.SRCALPHA)
         self._depth_alpha = 0.0 if alpha else 1.0
         self._upload_lights(self.lights)
@@ -1587,14 +2763,30 @@ class GLRenderer(SoftwareRenderer):
         ctx.depth_func = "<"
         ctx.enable(moderngl.DEPTH_TEST)
         self.progs.atlas().use(location=_TEX_UNIT)
-        self._sh_tex.use(location=_SH_UNIT)
-        self._spot_tex[0].use(location=_SPOT0_UNIT)
-        self._spot_tex[1].use(location=_SPOT1_UNIT)
+        if not self._mobile_fast:
+            self.progs.mat_lut()[0].use(location=_MAT_LUT_UNIT)
+            self.progs.mat_tex().use(location=_MAT_TEX_UNIT)
+            self._sh_tex.use(location=_SH_UNIT)
+            self._spot_tex[0].use(location=_SPOT0_UNIT)
+            self._spot_tex[1].use(location=_SPOT1_UNIT)
+            self._pl_tex.use(location=_PL_UNIT)
         for i, unit in enumerate((_EXTRA0_UNIT, _EXTRA1_UNIT, _EXTRA2_UNIT)):
             ent = self._extra[i]
             (ent[1] if ent is not None else self._dummy1).use(location=unit)
-        self._pl_tex.use(location=_PL_UNIT)
         ctx.disable(moderngl.CULL_FACE | moderngl.BLEND)
+        sh_on = _shadows_enabled()
+        if self._mobile_fast and not _gles_shadows_enabled():
+            sh_on = False
+        if not sh_on:
+            self._sun = None
+            self._spot_active = []
+        else:
+            sh_cap = getattr(self, "shadow_cap", 2)
+            if sh_cap <= 0:
+                self._sun = None
+                self._spot_active = []
+            elif sh_cap == 1:
+                self._spot_active = []
         uploaded = False
         if self._sun is not None:
             self._sun_pass()
@@ -1604,12 +2796,13 @@ class GLRenderer(SoftwareRenderer):
             uploaded = True
         self._fbo.use()
         ctx.viewport = (0, 0, w, h)
-        world = self.progs.world
+        world = self._world_prog
         self._set_uniforms(world, split_mode, split)
         ntri = self._draw_geometry(split_mode, split, upload=not uploaded)
         if self._decals:
             self._decals_batch.render(self, self._color_fbo, self._pdepth, self._decals)
             self._fbo.use()
+            ctx.viewport = (0, 0, w, h)
         atmos_used = (not alpha and split_mode == 0 and self._post.apply_atmos(self, self._n_pl_cur))
         self._active_color_fbo = self._post._atmos_fbo if atmos_used else self._color_fbo
         self._active_color_tex = self._post._atmos_tex if atmos_used else self._color
@@ -1620,8 +2813,10 @@ class GLRenderer(SoftwareRenderer):
         if self._particles:
             self._part_batch.render(self, self._active_color_fbo, self._pdepth, self._particles)
         self._fbo.use()
+        ctx.viewport = (0, 0, w, h)
         self.stats = {
             "tris": ntri, "items": len(items), "actors": len(self._rig_draws),
+            "cpu_sprites": len(cpu_items),
             "culled_static": self._cull_stats["static"],
             "culled_res": self._cull_stats["res"],
             "culled_rigs": self._cull_stats["rigs"],
@@ -1630,14 +2825,65 @@ class GLRenderer(SoftwareRenderer):
         }
         return ntri, cpu_items, alpha
 
+    def _read_depth(self):
+        if self._is_gles:
+            return self._post.read_depth_f32(self)
+        tw, th = int(getattr(self, "_tex_w", self.w)), int(getattr(self, "_tex_h", self.h))
+        return np.frombuffer(self._depth.read(alignment=1), dtype=np.float32).reshape(th, tw)[:self.h, :self.w][::-1]
+
+    def _read_phys8(self):
+        if self._is_gles:
+            return self._post.read_pdepth_u8(self)
+        tw, th = int(getattr(self, "_tex_w", self.w)), int(getattr(self, "_tex_h", self.h))
+        arr = _phys8(self._pdepth.read(alignment=1), th, tw)
+        return arr if (tw == self.w and th == self.h) else arr[th - self.h:, :self.w]
+
+    @staticmethod
+    def _composite_painter(surface, items, kx=1.0, ky=1.0):
+        """Fast mobile/GLES sprite composite in painter order (zero depth readbacks)."""
+        if not items:
+            return
+        scale_xy = (abs(kx - 1.0) > 1e-4 or abs(ky - 1.0) > 1e-4)
+        for _key, kind, d in sorted(items, key=lambda it: it[0]):
+            if kind == "sprite":
+                fn, sx, sy, scale, z = d[:5]
+                if scale_xy:
+                    fn(surface, sx * kx, sy * ky, scale * kx, z)
+                else:
+                    fn(surface, sx, sy, scale, z)
+            elif kind == "line":
+                col, width, scr, _layer = d
+                if len(scr) >= 2:
+                    if scale_xy:
+                        pygame.draw.line(surface, col,
+                                         (scr[0][0] * kx, scr[0][1] * ky),
+                                         (scr[1][0] * kx, scr[1][1] * ky), width)
+                    else:
+                        pygame.draw.line(surface, col, scr[0], scr[1], width)
+            elif kind == "lines":
+                for p0, p1, col, width in d[0]:
+                    if scale_xy:
+                        pygame.draw.line(surface, col,
+                                         (p0[0] * kx, p0[1] * ky),
+                                         (p1[0] * kx, p1[1] * ky), width)
+                    else:
+                        pygame.draw.line(surface, col, p0, p1, width)
+
     def _render(self, surface, split_mode=0, split=0.0, items=None, bg=None):
         """Render the frame into the HDR FBO, resolve through GPU post, then
         composite any unbatched Python callbacks onto the target surface."""
         w, h = self.w, self.h
         _ntri, cpu_items, alpha = self._render_into_fbo(surface, split_mode, split, items, bg)
-        post = {"bloom": 0.20, "bloom_knee": 1.02} if (getattr(self, "hdr", False) and not alpha) else None
+        post = (
+            {"bloom": 0.20, "bloom_knee": 1.02}
+            if (getattr(self, "hdr", False) and not alpha and not self._mobile_fast)
+            else None
+        )
         self._post.render_to(self, surface, post=post, read_size=(w, h))
         if cpu_items:
+            if self._mobile_fast:
+                self._composite_painter(surface, cpu_items)
+                return
             need_depth = alpha
             if not need_depth:
                 for _k, kind, d in cpu_items:
@@ -1648,21 +2894,31 @@ class GLRenderer(SoftwareRenderer):
                     elif kind != "sprite" or (not getattr(d[0], "light", False) and not getattr(d[0], "phys_occ", False)) or d[6] >= 60.0:
                         need_depth = True
                         break
-            depth = (np.frombuffer(self._depth.read(alignment=1), dtype=np.float32).reshape(h, w)[::-1]
-                     if need_depth else None)
-            phys8 = None
-            if not alpha:
-                phys8 = _phys8(self._pdepth.read(alignment=1), h, w)
+            depth = self._read_depth() if need_depth else None
+            phys8 = None if alpha else self._read_phys8()
             self._composite(surface, cpu_items, depth, alpha, phys8)
 
     def flush_to(self, target_surface, *, bg=None, post=None, resolve=True):
         """Render into the HDR FBO and optionally run full GPU post + crisp
         upscale with one single readback into ``target_surface``."""
+        self._auto_mobile_govern()
         w, h = self.w, self.h
         self._deferred_overlay = None
         _ntri, cpu_items, _alpha = self._render_into_fbo(self.surface, 0, 0.0, None, bg)
         if not resolve and not cpu_items:
             self._overlay_deferred = True
+            self.begin()
+            return
+        if cpu_items and self._mobile_fast:
+            if not resolve:
+                self._deferred_overlay = cpu_items
+                self._overlay_deferred = True
+                self.begin()
+                return
+            self._post.render_to(self, target_surface, post=post)
+            kx = target_surface.get_width() / float(max(1, w))
+            ky = target_surface.get_height() / float(max(1, h))
+            self._composite_painter(target_surface, cpu_items, kx=kx, ky=ky)
             self.begin()
             return
         if cpu_items:
@@ -1673,9 +2929,8 @@ class GLRenderer(SoftwareRenderer):
                 )
                 for _k, kind, d in cpu_items
             )
-            depth = (np.frombuffer(self._depth.read(alignment=1), dtype=np.float32).reshape(h, w)[::-1]
-                     if need_depth else None)
-            phys8 = _phys8(self._pdepth.read(alignment=1), h, w)
+            depth = self._read_depth() if need_depth else None
+            phys8 = self._read_phys8()
             self._composite(self.surface, cpu_items, depth, False, phys8)
             self._post.upload_bg(self._fbo, self.surface)
             self._active_color_fbo = self._color_fbo
@@ -1691,6 +2946,7 @@ class GLRenderer(SoftwareRenderer):
 
     def present_to(self, target_surface, *, post=None):
         """Resolve the live HDR FBO through GPU post-FX + crisp upscale."""
+        self._acquire_ctx()
         self._post.render_to(self, target_surface, post=post)
         deferred = getattr(self, "_deferred_overlay", None)
         if deferred:
@@ -1721,26 +2977,33 @@ class GLRenderer(SoftwareRenderer):
         ``present_to`` resolve; the legacy path reads only ``bounds`` back.
         """
         import moderngl
+        self._acquire_ctx()
         w, h = self.w, self.h
         ctx = self.ctx
         self._depth_alpha = 0.0       # overlay alpha is real transparency
         if into_fbo:
             target_fbo = getattr(self, "_active_color_fbo", self._color_fbo)
+            ctx.viewport = (0, 0, w, h)
             self._post.clear_depth(self._fbo)
             target_fbo.use()
+            ctx.viewport = (0, 0, w, h)
             ctx.color_mask = (True, True, True, True)
             ctx.depth_mask = True
             ctx.depth_func = "<"
             ctx.enable(moderngl.DEPTH_TEST)
             self.progs.atlas().use(location=_TEX_UNIT)
-            self._pl_tex.use(location=_PL_UNIT)
+            if not self._mobile_fast:
+                self.progs.mat_lut()[0].use(location=_MAT_LUT_UNIT)
+                self.progs.mat_tex().use(location=_MAT_TEX_UNIT)
+                self._pl_tex.use(location=_PL_UNIT)
             ctx.disable(moderngl.CULL_FACE | moderngl.BLEND)
-            self._set_uniforms(self.progs.world, 0, 0.0)
+            self._set_uniforms(self._world_prog, 0, 0.0)
             ntri = self._draw_dyn() + self._draw_rigs()
             gpu_items, cpu_items = self._sprites.partition(self._items)
             if gpu_items:
                 self._sprites.render(self, target_fbo, self._pdepth, gpu_items, overlay=True)
                 target_fbo.use()
+                ctx.viewport = (0, 0, w, h)
             # Python callbacks cannot paint inside the HDR FBO: defer them to
             # present_to, which draws them onto the resolved target surface.
             self._deferred_overlay = cpu_items
@@ -1748,11 +3011,15 @@ class GLRenderer(SoftwareRenderer):
             self.begin()
             return None, None
 
+        ctx.viewport = (0, 0, w, h)
         self._post.clear_mrt(self._fbo, (0.0, 0.0, 0.0, 0.0))
         ctx.enable(moderngl.DEPTH_TEST)
         self.progs.atlas().use(location=_TEX_UNIT)
+        if not self._mobile_fast:
+            self.progs.mat_lut()[0].use(location=_MAT_LUT_UNIT)
+            self.progs.mat_tex().use(location=_MAT_TEX_UNIT)
         ctx.disable(moderngl.CULL_FACE | moderngl.BLEND)
-        self._set_uniforms(self.progs.world, 0, 0.0)
+        self._set_uniforms(self._world_prog, 0, 0.0)
         ntri = self._draw_dyn() + self._draw_rigs()
         rect = self._clamp_rect(bounds, w, h)
         if rect is None:
@@ -1760,10 +3027,14 @@ class GLRenderer(SoftwareRenderer):
         else:
             x, y, rw, rh = rect
         # Read only the requested viewport from the RGBA16F colour attachment.
-        raw = self._color_fbo.read(viewport=(x, h - y - rh, rw, rh),
-                                   components=4, alignment=1, dtype="f2")
-        f16 = np.frombuffer(raw, dtype=np.float16).reshape(rh, rw, 4)
-        px = np.clip(np.round(f16.astype(np.float32) * 255.0), 0, 255).astype(np.uint8).tobytes()
+        if self._color_dtype == "f2" and not self._is_gles:
+            raw = self._color_fbo.read(viewport=(x, h - y - rh, rw, rh),
+                                       components=4, alignment=1, dtype="f2")
+            f16 = np.frombuffer(raw, dtype=np.float16).reshape(rh, rw, 4)
+            px = np.clip(np.round(f16.astype(np.float32) * 255.0), 0, 255).astype(np.uint8).tobytes()
+        else:
+            px = self._color_fbo.read(viewport=(x, h - y - rh, rw, rh),
+                                      components=4, alignment=1, dtype="f1")
         image = pygame.image.frombytes(px, (rw, rh), "RGBA", True)
         cover = self._alpha_cover(px, rw, rh, x, y)
         surface.blit(image, (x, y))
@@ -2116,7 +3387,17 @@ class GLRenderer(SoftwareRenderer):
         self.stats["light_scaled"] = n_scale
 
     def flush(self, surface=None, bg=None):
+        self._auto_mobile_govern()
         self._deferred_overlay = None
+        if surface is not None and surface.get_size() != (self.w, self.h) and (
+            self._mobile_fast or (self.w, self.h) != (self._tex_w, self._tex_h)
+        ):
+            if getattr(self, "_sky_spec", None) is None and bg is None and not (surface.get_flags() & pygame.SRCALPHA):
+                pygame.transform.scale(surface, (self.w, self.h), self.surface)
+            self._render(self.surface, bg=bg)
+            pygame.transform.scale(self.surface, surface.get_size(), surface)
+            self.begin()
+            return
         surface = surface or self.surface
         self._render(surface, bg=bg)
         self.begin()
@@ -2134,6 +3415,19 @@ class GLRenderer(SoftwareRenderer):
         return far, near
 
     def flush_split(self, surface, split_depth, mid_fn):
+        self._auto_mobile_govern()
+        if surface is not None and surface.get_size() != (self.w, self.h) and (
+            self._mobile_fast or (self.w, self.h) != (self._tex_w, self._tex_h)
+        ):
+            if getattr(self, "_sky_spec", None) is None and not (surface.get_flags() & pygame.SRCALPHA):
+                pygame.transform.scale(surface, (self.w, self.h), self.surface)
+            far, near = self._split_items(split_depth)
+            self._render(self.surface, 1, split_depth, far)
+            mid_fn(self.surface)
+            self._render(self.surface, 2, split_depth, near)
+            pygame.transform.scale(self.surface, surface.get_size(), surface)
+            self.begin()
+            return
         far, near = self._split_items(split_depth)
         self._render(surface, 1, split_depth, far)
         mid_fn(surface)
@@ -2141,6 +3435,21 @@ class GLRenderer(SoftwareRenderer):
         self.begin()
 
     def flush_near_blur(self, surface, split_depth, blur_fn):
+        self._auto_mobile_govern()
+        if surface is not None and surface.get_size() != (self.w, self.h) and (
+            self._mobile_fast or (self.w, self.h) != (self._tex_w, self._tex_h)
+        ):
+            if getattr(self, "_sky_spec", None) is None and not (surface.get_flags() & pygame.SRCALPHA):
+                pygame.transform.scale(surface, (self.w, self.h), self.surface)
+            far, near = self._split_items(split_depth)
+            self._render(self.surface, 1, split_depth, far)
+            tmp = pygame.Surface(self.surface.get_size(), pygame.SRCALPHA)
+            tmp.fill((0, 0, 0, 0))
+            self._render(tmp, 2, split_depth, near)
+            self.surface.blit(blur_fn(tmp), (0, 0))
+            pygame.transform.scale(self.surface, surface.get_size(), surface)
+            self.begin()
+            return
         far, near = self._split_items(split_depth)
         self._render(surface, 1, split_depth, far)
         tmp = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
@@ -2150,6 +3459,7 @@ class GLRenderer(SoftwareRenderer):
         self.begin()
 
     def release(self):
+        self._acquire_ctx()
         for _h, vbo, vao, _n in self._rigs.values():
             vao.release(); vbo.release()
         self._rigs.clear()
@@ -2192,4 +3502,5 @@ def Renderer(w, h, fog=(96, 98, 104), fog_start=18.0, fog_end=210.0, **kw):
                 print("engine3d: GPU renderer unavailable, using software (%s)" % (e,))
                 _WARNED = True
     kw.pop("ps1_snap", None); kw.pop("dither", None)
-    return SoftwareRenderer(w, h, fog=fog, fog_start=fog_start, fog_end=fog_end)
+    sw_w, sw_h = _mobile_cap_size(w, h, is_gl=False)
+    return SoftwareRenderer(sw_w, sw_h, fog=fog, fog_start=fog_start, fog_end=fog_end)

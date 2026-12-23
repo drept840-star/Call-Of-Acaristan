@@ -68,10 +68,16 @@ class Player:
     story_outfit = None   # outfit role set by the M5 draw ("coat", ...); None = default look
     _outfit_rk = None     # cache: ((look_key, outfit), roles) for the current outfit overlay
 
-    def __init__(self, x, y, max_hp=100, appearance=None):
+    def __init__(self, x, y, max_hp=100, appearance=None, scale_mobile=True):
         self.rect = pygame.Rect(x, y, 32, 32)
         self.speed = 5
         self.angle = 0
+        if scale_mobile:
+            try:
+                from mobile import scale_campaign_hp as _scale_hp
+                max_hp = _scale_hp(max_hp)
+            except Exception:
+                pass
         self.hp = max_hp
         self.max_hp = max_hp
         self.breathing = 0
@@ -179,7 +185,7 @@ class Player:
         else:
             self.visible = True
 
-    def move(self, dx, dy, walls):
+    def move(self, dx, dy, walls, play_steps=True):
         ox, oy = self.rect.centerx, self.rect.centery
         self.rect.x += dx
         for wall in walls:
@@ -196,14 +202,15 @@ class Player:
                 if dy < 0:
                     self.rect.top = wall.bottom
         # ── Footsteps: distance-based cadence, material-aware timbre ──
+        if not play_steps:
+            return
         moved = math.hypot(self.rect.centerx - ox, self.rect.centery - oy)
         if moved > 0.5:
             self._step_timer -= moved
             if self._step_timer <= 0:
                 mat = material_at(self.rect.centerx, self.rect.centery,
                                   getattr(STATE, "active_mission", "MISSION1"))
-                prefix, count = footstep_prefix(mat)
-                audio.play_random(prefix, count, volume=0.55)
+                audio.play_footstep(mat, volume=0.42)
                 self._step_timer = 34.0 + _rng_legacy.randint(0, 8)
         else:
             self._step_timer = min(self._step_timer, 6.0)
@@ -579,28 +586,45 @@ class Player:
         rs_y = draw_y - perp_y * 12
         hand_x = draw_x + arm_dx * arm_len
         hand_y = draw_y + arm_dy * arm_len
+        hl_x = hand_x - arm_perp_x * 3
+        hl_y = hand_y - arm_perp_y * 3
+        hr_x = hand_x + arm_perp_x * 3
+        hr_y = hand_y + arm_perp_y * 3
+        # K-9 2D reload: left support hand detaches off the foregrip to strip
+        # the spent mag, draw a fresh stick mag from the chest pouch, seat it
+        # home, and rack the charging handle.
+        if reload_active and not no_gun and self.rig_weapon_name() == "k9_smg":
+            rp = max(0.0, min(1.0, float(reload_progress)))
+            if rp < 0.16:
+                ku = rp / 0.16
+                hl_x += (arm_dx * 3 + arm_perp_x * 5) * ku
+                hl_y += (arm_dy * 3 + arm_perp_y * 5) * ku
+            elif rp < 0.38:
+                ku = (rp - 0.16) / 0.22
+                hl_x += arm_dx * (3 - 10 * ku) + arm_perp_x * (5 + 6 * ku)
+                hl_y += arm_dy * (3 - 10 * ku) + arm_perp_y * (5 + 6 * ku)
+            elif rp < 0.62:
+                ku = (rp - 0.38) / 0.24
+                hl_x += arm_dx * (-7 + 10 * ku) + arm_perp_x * (11 - 6 * ku)
+                hl_y += arm_dy * (-7 + 10 * ku) + arm_perp_y * (11 - 6 * ku)
+            elif rp < 0.84:
+                ku = math.sin(((rp - 0.62) / 0.22) * math.pi)
+                hl_x += arm_dx * (3 - 4 * ku) + arm_perp_x * (5 - 5 * ku)
+                hl_y += arm_dy * (3 - 4 * ku) + arm_perp_y * (5 - 5 * ku)
+            else:
+                ku = 1.0 - (rp - 0.84) / 0.16
+                hl_x += (arm_dx * 3 + arm_perp_x * 5) * ku
+                hl_y += (arm_dy * 3 + arm_perp_y * 5) * ku
         # Sleeve rim (story outfits only - the saved/shop looks carry no
         # cloth_edge role, so their sprite is byte-identical). A near-black
         # sleeve on a near-black M5 floor vanishes and the skin grip + gun read
         # as floating off the body (polish Task 4); the 1 px rim keeps the arm
         # visibly connecting shoulder -> hands without changing the geometry.
         if cloth_edge:
-            pen.line( cloth_edge, (ls_x, ls_y),
-                             (hand_x - arm_perp_x * 3, hand_y - arm_perp_y * 3), 7)
-            pen.line( cloth_edge, (rs_x, rs_y),
-                             (hand_x + arm_perp_x * 3, hand_y + arm_perp_y * 3), 7)
-        pen.line(
-            u,
-            (ls_x, ls_y),
-            (hand_x - arm_perp_x * 3, hand_y - arm_perp_y * 3),
-            5,
-        )
-        pen.line(
-            u,
-            (rs_x, rs_y),
-            (hand_x + arm_perp_x * 3, hand_y + arm_perp_y * 3),
-            5,
-        )
+            pen.line(cloth_edge, (ls_x, ls_y), (hl_x, hl_y), 7)
+            pen.line(cloth_edge, (rs_x, rs_y), (hr_x, hr_y), 7)
+        pen.line(u, (ls_x, ls_y), (hl_x, hl_y), 5)
+        pen.line(u, (rs_x, rs_y), (hr_x, hr_y), 5)
         if mark:
             # identity yoke: a thin KRAP-blue bar on BOTH shoulders, over the
             # sleeve roots, from just outside the head/curls to the shoulder
@@ -641,8 +665,8 @@ class Player:
         self.rig_anchors = {
             "body": (draw_x, draw_y),
             "shoulder_l": (ls_x, ls_y), "shoulder_r": (rs_x, rs_y),
-            "hand_l": (hand_x - arm_perp_x * 3, hand_y - arm_perp_y * 3),
-            "hand_r": (hand_x + arm_perp_x * 3, hand_y + arm_perp_y * 3),
+            "hand_l": (hl_x, hl_y),
+            "hand_r": (hr_x, hr_y),
             "grip": (grip_x, grip_y), "arm_dir": (arm_dx, arm_dy),
         }
         if self.debug_rig or _debug_rig_env():
@@ -725,8 +749,9 @@ def resolve_melee(player, enemies, solid_walls, blood_color):
     # on_hit signature in Enemy: alerts and turns to face the attacker.
     nearest.on_hit(px, py)
 
-    # Shared particle burst + shake (deferred import to avoid circular).
+    # Shared particle burst + shake + hit impact audio (deferred import to avoid circular).
     from fx import effects
+    audio.play("melee_hit", volume=0.68)
     effects.burst(nearest.rect.centerx, nearest.rect.centery,
                   blood_color, MELEE_PARTICLE_COUNT)
     effects.shake(MELEE_SHAKE)

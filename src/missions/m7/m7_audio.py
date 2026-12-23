@@ -519,7 +519,12 @@ class M7Audio:
 
     def warm(self):
         """Synthesise every sound this mission can play (mission load only)."""
-        for name in WARM + _M6_REUSE + ("shotgun_blast", "shotgun_pump", "shell_insert"):
+        fs_mats = ("footstep_grass_1", "footstep_grass_2", "footstep_grass_3",
+                   "footstep_gravel_1", "footstep_gravel_2", "footstep_gravel_3",
+                   "footstep_hay_1", "footstep_hay_2", "footstep_hay_3",
+                   "footstep_mud_1", "footstep_mud_2", "footstep_mud_3",
+                   "footstep_wood_1", "footstep_wood_2", "footstep_wood_3")
+        for name in WARM + _M6_REUSE + ("shotgun_blast", "shotgun_pump", "shell_insert") + fs_mats:
             try:
                 self.manager.get_sound(name)
             except Exception:
@@ -548,8 +553,10 @@ class M7Audio:
             return
         master = float(getattr(self.manager, "master_volume", 0.8))
         sfx = float(getattr(self.manager, "sfx_volume", 1.0))
+        trim_fn = getattr(self.manager, "_sfx_asset_trim", None)
+        trim = trim_fn(name) if trim_fn is not None else 1.0
         try:
-            ch.set_volume(max(0.0, min(1.0, master * sfx * self.gains.get(name, 0.2))))
+            ch.set_volume(max(0.0, min(1.0, master * sfx * trim * self.gains.get(name, 0.2))))
         except Exception:
             pass
 
@@ -628,8 +635,20 @@ class M7Audio:
         self.one_shots.clear()
 
     # farm ---------------------------------------------------------------
-    def step(self, i):
-        self._one("m7_dirt_step_%d" % (int(i) % 3 + 1), 0.16)
+    def step(self, i, material="dirt", volume=0.22):
+        if material == "dirt":
+            self._one("m7_dirt_step_%d" % (int(i) % 3 + 1), volume)
+            return
+        play_fs = getattr(self.manager, "play_footstep", None)
+        if play_fs is not None:
+            try:
+                ch = play_fs(material, volume=volume)
+                if ch is not None:
+                    self.one_shots.append((ch, ch.get_sound()))
+                return
+            except Exception:
+                pass
+        self._one("m7_dirt_step_%d" % (int(i) % 3 + 1), volume)
 
     def dialogue_tick(self):
         self._one("type_tick", 0.05)
@@ -786,6 +805,8 @@ MUSIC = {
     "finale": (OST_DIR + "19_paper_trail.mp3", 0.32, 2200),
     "outro": (OST_DIR + "08_i_chose_the_many.mp3", 0.48, 2500),
     "outro_soft": (OST_DIR + "08_i_chose_the_many.mp3", 0.28, 2500),
+    "outro_duty": (OST_DIR + "10_head_of_state.mp3", 0.44, 1400),
+    "outro_revenge": (OST_DIR + "11_old_friends.mp3", 0.44, 1400),
 }
 MUSIC_FILES = frozenset(spec[0] for spec in MUSIC.values())
 MUSIC_FADE_OUT_MS = 1500

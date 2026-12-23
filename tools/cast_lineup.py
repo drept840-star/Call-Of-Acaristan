@@ -32,10 +32,12 @@ def render(key, mode, tw, th):
     from engine3d.core import Light, quad_xz
     r, buf = m3d._rend(tw, th)
     if mode == "face":
-        # aim at each character's own head height (scale = height/258)
+        # scale camera distance and target with each character's height so
+        # hats/hair are never clipped and kids match adult framing
         sk = CAST3D_ALIASES.get(key, key)
-        hy = 1.66 * SPECS.get(sk, {}).get("height", 258) / 258.0
-        cam, tgt, fov = (0.0, hy + 0.02, -1.15), (0.0, hy, 0.0), 26
+        s = SPECS.get(sk, {}).get("height", 258) / 258.0
+        hy = 1.69 * s
+        cam, tgt, fov = (0.0, hy + 0.04 * s, -1.65 * s), (0.0, hy, 0.0), 26
     else:
         cam, tgt, fov = (0.0, 1.05, -4.6), (0.0, 0.95, 0.0), 32
     r.set_camera(cam, tgt, fov)

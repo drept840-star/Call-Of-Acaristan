@@ -31,7 +31,7 @@ from entities.weapons import (
 from cutscenes import draw_volkov, draw_commander, draw_biribel
 from missions import walking_sim
 from fx import effects
-from core.camera import update_camera, reset_camera_state, collide_bullet_walls, draw_bullets
+from core.camera import update_camera, reset_camera_state, collide_bullet_walls, bullet_path_blocked, draw_bullets
 from core.camera import tick_camera_fx, follow_gameplay
 
 from missions.m1.map import _tc, MAP_W, MAP_H, M1_TRIGGERS, M1_BAY_ROW
@@ -967,6 +967,7 @@ def game_update(keys):
                         b["x"] - current_volkov_pos[0], b["y"] - current_volkov_pos[1]
                     )
                     < 22
+                    and not bullet_path_blocked(b, current_volkov_pos[0], current_volkov_pos[1], sight_walls)
                 ):
                     hit = True
                     effects.burst(b["x"], b["y"], (200, 180, 100), 6, jitter=2)
@@ -977,6 +978,7 @@ def game_update(keys):
                 if (
                     math.hypot(b["x"] - STATE.commander_pos[0], b["y"] - STATE.commander_pos[1])
                     < 22
+                    and not bullet_path_blocked(b, STATE.commander_pos[0], STATE.commander_pos[1], sight_walls)
                 ):
                     hit = True
                     effects.burst(b["x"], b["y"], (200, 180, 100), 6, jitter=2)
@@ -988,6 +990,7 @@ def game_update(keys):
                     if (
                         math.hypot(b["x"] - e.rect.centerx, b["y"] - e.rect.centery)
                         < 22
+                        and not bullet_path_blocked(b, e.rect.centerx, e.rect.centery, sight_walls)
                     ):
                         e.hp -= b.get("damage", 50)
                         hit = True
@@ -1011,6 +1014,7 @@ def game_update(keys):
             if (
                 math.hypot(b["x"] - STATE.player.rect.centerx, b["y"] - STATE.player.rect.centery)
                 < 22
+                and not bullet_path_blocked(b, STATE.player.rect.centerx, STATE.player.rect.centery, sight_walls)
             ):
                 damage = b.get("damage", ENEMY_DAMAGE)
                 # AEGIS Pass E: route through take_damage() so i-frames apply.
@@ -1180,7 +1184,8 @@ def game_update(keys):
                     STATE.pickups.remove(pu)
                 elif pu[2] == "bandage" and STATE.player.hp < STATE.player.max_hp:
                     # full HP leaves the bandage on the ground for later (M4-M6 idiom)
-                    heal_amount = 40
+                    from mobile import scale_campaign_hp as _scale_hp
+                    heal_amount = _scale_hp(40)
                     old_hp = STATE.player.hp
                     STATE.player.hp = min(STATE.player.max_hp, STATE.player.hp + heal_amount)
                     actual_healed = STATE.player.hp - old_hp

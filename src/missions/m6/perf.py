@@ -44,8 +44,8 @@ import os
 
 BUDGET_MS = 12.0          # draw() budget for 60 fps (update + present live outside)
 MIN_SCALE = 0.34          # never go below this: HUD text read-through gets mushy
-SCALES = (0.64, 0.56, 0.48, 0.40, 0.34)     # tiers, best first
-_TIER_BY_QUALITY = {2: 0, 1: 1, 0: 2}
+SCALES = (0.72, 0.64, 0.56, 0.48, 0.40, 0.34)     # tiers, best first (0=ultra, 1=high)
+_TIER_BY_QUALITY = {3: 0, 2: 1, 1: 2, 0: 3}
 
 _state = {
     "scale": None,        # locked scale, None until first use
@@ -92,6 +92,16 @@ def _quality():
     return q
 
 
+def _mobile_active():
+    if _frozen():
+        return False
+    try:
+        from game import perf_governor as _pg  # lazy: optional governor
+        return _pg.mobile_active()
+    except Exception:
+        return False
+
+
 def base_scale():
     """The scale the player's ``quality_3d`` setting asks for."""
     fixed = _env_float("ACA_M6_RES")
@@ -99,7 +109,11 @@ def base_scale():
         return min(SCALES[0], max(MIN_SCALE, fixed))
     if _state["base"] is None:
         tier = _TIER_BY_QUALITY.get(_quality(), 0)
-        _state["base"] = SCALES[tier]
+        sc = SCALES[tier]
+        if _mobile_active() and sc > 0.48:
+            sc = 0.48
+            tier = SCALES.index(0.48)
+        _state["base"] = sc
         _state["tier"] = tier
     return _state["base"]
 
@@ -126,7 +140,14 @@ def detail():
     base = base_scale()
     if base <= 0.0:
         return 1.0
-    return max(0.45, min(1.0, 0.45 + 0.55 * (scale() / base)))
+    d = max(0.45, min(1.0, 0.45 + 0.55 * (scale() / base)))
+    if _mobile_active():
+        try:
+            from game import perf_governor as _pg
+            d *= _pg.particle_density()
+        except Exception:
+            pass
+    return max(0.25, min(1.0, d))
 
 
 def light_cap(default):
@@ -243,13 +264,18 @@ surface_ref = [None]     # the frame surface, for the optional stats overlay
 def govern(scene, now=None, surface=None):
     """Feed one presented frame of ``scene`` (call at the end of its draw).
 
-    Returns True when the scale was just lowered (the caller's renderer is
-    stale and the next frame must rebuild).  Uses the OS clock on purpose:
-    this is profiling, not game time (AGENTS.md keeps real timestamps on the
-    OS clocks).  Does nothing under a pinned harness clock.
+    Always drives the hitch-free sub-viewport & post-FX governor (when not
+    frozen or overridden by ``ACA_M6_RES`` / ``ACA_M6_DRS=0``); only runs the
+    legacy full-FBO tier step if ``ACA_M6_AUTO=1`` is explicitly requested.
     """
+    if (not _frozen() and not _env_float("ACA_M6_RES")
+            and os.environ.get("ACA_M6_DRS", "") != "0"):
+        try:
+            from game import perf_governor as _pg  # lazy: keep module load acyclic
+            _pg.observe(scene, now=now)
+        except Exception:
+            pass
     if not auto():
-        # default path: no clock read, no samples, no allocation, no I/O
         return False
     if os.environ.get("ACA_M6_HUD", "") == "1" and surface_ref[0] is not None:
         _overlay(surface_ref[0])

@@ -324,7 +324,8 @@ class ShopScreen(object):
             return mp3d.icon(app, rig, size, focus=focus)
         from engine.core import now_s as _now_s
         t = _now_s()
-        return mp3d.portrait(app, rig, size, yaw=200.0 + t * 40.0, focus=focus, t=t)
+        base_yaw = 192.0 if focus == "gun" else 22.0
+        return mp3d.portrait(app, rig, size, yaw=base_yaw + t * 40.0, focus=focus, t=t)
 
     def _rig_icon(self, item_id, gun, box, scale=2):
         """One weapon, drawn by the same function the match calls.

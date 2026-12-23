@@ -80,6 +80,7 @@ class DevTools:
         self._events_fn: Callable[[], list] | None = None
         self._prefab_library = None
         self._cache_fn: Callable[[], str] | None = None
+        self._panel_surf: pygame.Surface | None = None
 
     # -- app bindings -------------------------------------------------
     def bind(self, *, scene_stack=None, state_name=None, events=None, cache=None):
@@ -277,7 +278,9 @@ class DevTools:
             return
         cam_x = int(getattr(STATE, "camera_x", 0) or 0)
         cam_y = int(getattr(STATE, "camera_y", 0) or 0)
-        panel = pygame.Surface((430, 196), pygame.SRCALPHA)
+        panel = self._panel_surf
+        if panel is None:
+            panel = self._panel_surf = pygame.Surface((430, 196), pygame.SRCALPHA)
         panel.fill((6, 10, 8, 205))
         lines = [self.frame_line(),
                  f"entities={self.entity_count()}  {self.render_stats_line()}",

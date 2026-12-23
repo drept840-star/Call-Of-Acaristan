@@ -22,7 +22,7 @@ from entities import corpse
 from entities.player import resolve_melee
 from fx import effects
 from core import config as _config
-from core.camera import update_camera, collide_bullet_walls
+from core.camera import update_camera, collide_bullet_walls, bullet_path_blocked
 
 audio = _config.audio
 
@@ -180,7 +180,8 @@ def _update_shooting():
             and getattr(STATE, "weapon_swap_timer", 0) <= 0
             and getattr(STATE, "current_weapon", "pistol") == "k9_smg"):
         try:
-            if pygame.mouse.get_pressed()[0]:
+            from core.config import get_mouse_pressed as _get_mouse_pressed
+            if _get_mouse_pressed()[0]:
                 from entities import weapons as _weapons
                 _weapons.handle_shoot()
         except Exception:
@@ -259,7 +260,7 @@ def _update_bullets(solid_walls):
             if _m5_world._hit_maru(b):
                 effects.burst(b["x"], b["y"], C_BLOOD, 6)
                 hit = True
-            elif not STATE.player_dead and math.hypot(b["x"] - px, b["y"] - py) < 22:
+            elif not STATE.player_dead and math.hypot(b["x"] - px, b["y"] - py) < 22 and not bullet_path_blocked(b, px, py, solid_walls):
                 if STATE.player.take_damage(b.get("damage", ENEMY_DAMAGE)):
                     effects.shake(6)
                     effects.burst(b["x"], b["y"], C_BLOOD, 8)
@@ -269,7 +270,7 @@ def _update_bullets(solid_walls):
 
         if b.get("owner") == "player" and not hit:
             for e in STATE.enemies:
-                if math.hypot(b["x"] - e.rect.centerx, b["y"] - e.rect.centery) < 22:
+                if math.hypot(b["x"] - e.rect.centerx, b["y"] - e.rect.centery) < 22 and not bullet_path_blocked(b, e.rect.centerx, e.rect.centery, solid_walls):
                     e.hp -= b.get("damage", 50)
                     e.on_hit(px, py)
                     hit = True
@@ -319,8 +320,10 @@ def _update_m5_pickups():
         elif kind == "bandage":
             if STATE.player.hp >= STATE.player.max_hp:
                 continue  # leave full-HP bandages on the ground
-            STATE.player.hp = min(STATE.player.max_hp, STATE.player.hp + 40)
-            STATE.floating_texts.append([pu[0], pu[1] - 16, "+40 HP", (120, 220, 140), 70])
+            from mobile import scale_campaign_hp as _scale_hp
+            _heal = _scale_hp(40)
+            STATE.player.hp = min(STATE.player.max_hp, STATE.player.hp + _heal)
+            STATE.floating_texts.append([pu[0], pu[1] - 16, f"+{_heal} HP", (120, 220, 140), 70])
         STATE.pickups.remove(pu)
 
 

@@ -1539,7 +1539,8 @@ def _update_broadcast_stage():
             pcx, pcy = _bcast_pc_pos()
             if math.hypot(px - pcx, py - pcy) < 110:
                 _set_objective("Press [E] at the station PC.")
-                if pygame.key.get_pressed()[pygame.K_e]:
+                from game import input_adapter as _ia
+                if _ia.apply(pygame.key.get_pressed())[pygame.K_e]:
                     upload_os.start_upload_os(profile=upload_os.PROFILE_M3)
 
 

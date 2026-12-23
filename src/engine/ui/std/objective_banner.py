@@ -33,6 +33,45 @@ def draw(surface: pygame.Surface, text: object, theme: Theme, x: int = 20,
     if y is None:
         y = theme.letter_h + 10
 
+    if theme.extra.get("minimal_hud", False):
+        alpha = int(theme.extra.get("objective_alpha", 255))
+        if alpha <= 0:
+            return
+        f_big = theme.font_terminal or font_prompt
+        f_small = theme.font_terminal_small or f_big
+        prefix = label if label is not None else T("hud.objective")
+        full = (prefix + str(text)).strip().upper()
+        max_w = max(160, theme.width - x - 260)
+        key = ("minimal", full, max_w, id(f_big), id(f_small), tuple(theme.c_white))
+        cached = _PANELS.get(key)
+        if cached is None:
+            font = f_big if f_big.size(full)[0] <= max_w else f_small
+            line = full
+            if font.size(line)[0] > max_w:
+                while len(line) > 4 and font.size(line + "...")[0] > max_w:
+                    line = line[:-1]
+                line = line.rstrip() + "..."
+            img = font.render(line, True, theme.c_white)
+            sh = font.render(line, True, (6, 8, 10))
+            if len(_PANELS) >= 24:
+                _PANELS.clear()
+            cached = _PANELS[key] = (img, sh)
+        img, sh = cached
+        pw = img.get_width() + 24
+        ph = img.get_height() + 10
+        scrim = pygame.Surface((pw, ph), pygame.SRCALPHA)
+        scrim.fill((11, 12, 14, int(185 * (alpha / 255.0))))
+        pygame.draw.rect(scrim, (54, 44, 32, alpha), (0, 0, pw, ph), 1)
+        pygame.draw.rect(scrim, (*theme.c_amber[:3], alpha), (0, 0, 3, ph))
+        surface.blit(scrim, (x - 8, y - 5))
+        if alpha < 255:
+            img, sh = img.copy(), sh.copy()
+            img.set_alpha(alpha)
+            sh.set_alpha(alpha)
+        surface.blit(sh, (x + 4, y + 1))
+        surface.blit(img, (x + 3, y))
+        return
+
     compact = bool(theme.extra.get("compact_objective", False))
     tactical = bool(theme.extra.get("tactical_hud", False))
     max_panel_w = min(theme.width - x - 200, 440) if compact else min(theme.width - x - 20, max(DEFAULT_PANEL_WIDTH, 620))

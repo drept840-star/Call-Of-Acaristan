@@ -403,6 +403,11 @@ def _update_civilian(px, py):
         if not guards_near and d < 300:
             _S["civ"] = "run"
             STATE.m5_civ_saved = True
+            try:
+                from core.save_system import record_campaign_choice
+                record_campaign_choice("m5_civ_saved", True)
+            except Exception:
+                pass
             _radio("DETAINED MAN: God keep you, soldier. I'm gone - I was never here.",
                    color=(220, 210, 190), duration=320, interrupt=True)
         elif px > 27 * T and not _S["civ_walked"]:

@@ -33,10 +33,12 @@ from core.state import STATE
 from core.outfits import OUTFIT_GUARD
 from cutscenes import m6fx3d as _fx
 from cutscenes import m6world3d as _w
+from cutscenes import fire3d as _fire3d
 from . import bloc3d as B
 from . import hud3d as _hud
 from . import palette3d as P
 from engine.assets import load_image
+from . import train_combat as _tc
 from engine3d import ik as _ik
 from engine3d import (
     POSES, Renderer, blend, box, clamp, disc_xz, m_apply, pose_run, rot_x,
@@ -56,40 +58,32 @@ _RW_AUTHORED, _RH_AUTHORED = RW, RH
 DITHER_STEP = _fx.DITHER_STEP                  # the grade's ordered dither: 15-bit, 32 levels
 
 CONTROL_AT = 2.0
-SHOT_AT = 23.0
+SHOT_AT = 33.0
 CUT_AT = SHOT_AT                  # the dedicated cinematic starts on the shot
-HIT_AT = SHOT_AT + 2.85           # Ucilev's round lands after the tower beat
+HIT_AT = SHOT_AT + 1.45           # Volkov reaches step, glances back -> CRACK
 FALL_AT = HIT_AT + 0.30
 DOWN_AT = HIT_AT + 1.45
-DOORS_AT = SHOT_AT + 11.0         # doors start after the wordless vigil
-DEPART_AT = SHOT_AT + 13.6        # train moves at the departure cut
-FADE_AT = DEPART_AT + 3.2
+DOORS_AT = SHOT_AT + 9.5          # pneumatic doors hiss shut, cutting warm light
+DEPART_AT = SHOT_AT + 10.6        # train rolls away as windows sweep amber
+FADE_AT = SHOT_AT + 20.1
 # The round lands in slow motion: animation time runs at SLOW_MIN x and eases
 # back to real time over SLOW_SPAN seconds, then stays SLOW_LAG behind the
 # clock for the rest of the cinematic (the scene is just that much longer).
 SLOW_MIN = 0.22
 SLOW_SPAN = 0.90
 SLOW_LAG = (1.0 - SLOW_MIN) * SLOW_SPAN * 0.5
-DURATION = FADE_AT + 1.4 + SLOW_LAG
+DURATION = SHOT_AT + 21.5 + SLOW_LAG
 PLAYER_HP_FLOOR = 0            # Biribel is not immortal: the train can kill him
 
-# Cinematic beats, relative to SHOT_AT.
-CINE_TOWER_END = 1.7
-CINE_SCOPE_END = 3.30
-CINE_IMPACT_END = 5.60
-CINE_CATCH_END = 11.0
-# Vigil cut points (cine seconds): cigarette, faces, hand, pull-back.
-VIG_CIG_AT = 6.4
-VIG_FACES_AT = 7.9
-VIG_HAND_AT = 9.2
-VIG_BACK_AT = 10.0
-VIG_IMPACT_END = 4.6   # low impact angle, then the push-in picks up mid-move
-VIG_REVERSE_AT = 8.55  # over Biribel's shoulder, then the reverse onto him
-VIG_LOOK_END = 10.55   # past Biribel, up at Ucilev on the tower
-VIG_ANGRY_AT = 10.75   # on his face: grief turns to anger
-VIG_ANGRY_END = 11.15  # then the crane (the death-beat gate frames 11.2)
-BIRI_RUN_AT = 1.9      # Biribel breaks cover (off-screen) before the round lands
-BIRI_ARRIVE = 3.35     # ...and reaches the body
+# 6-shot cinematic beats, relative to SHOT_AT (~21.5 s total).
+CINE_SHOT1_END = 2.8    # Almost Made It -> Shock Impact
+CINE_SHOT2_END = 9.5    # The Catch & Vigil (orbiting medium two-shot)
+CINE_SHOT3_END = 13.0   # Doors Shut, Warmth Dies
+CINE_SHOT4_END = 15.2   # The Turn (bolt click -> Biribel reaction)
+CINE_SHOT5_END = 18.0   # Ucilev on the Tower (backlit silhouette + withdraw)
+CINE_SHOT6_END = 21.5   # Rise & Handoff to Yard3D
+BIRI_RUN_AT = 1.45      # Biribel sprints in right after the shot
+BIRI_ARRIVE = 2.75      # ...and reaches Volkov as he drops
 
 # The signal tower.  Ucilev kneels on the cabin roof; the SCOPE shot is taken
 # from the cabin window.  The eye MUST stay clear of TOWER_CABIN_BOX (the box
@@ -143,11 +137,11 @@ LIGHT_CAP = 8
 #
 # Three knobs, in order of effect:
 SKY_HORIZON = P.SLATE         # night() bot: light pollution under the stars
-BG_FOG_END = 220.0             # was 120: at 120 a 55 m mass is 44% sky colour
-YARD_DARK = (5, 6, 8)          # albedo of the NEAREST far-yard mass
-YARD_HAZY = (14, 17, 22)       # ...and of the farthest: aerial perspective
+BG_FOG_END = 185.0             # layered skyline mist without black monoliths
+YARD_DARK = (18, 22, 30)       # albedo of the NEAREST far-yard mass
+YARD_HAZY = (28, 34, 46)       # ...and of the farthest: aerial perspective
                                # lives in the albedo, not in the fog.
-FOG = P.NIGHT                  # same luma as the old (11,15,24), less blue
+FOG = (14, 19, 28)             # cool slate night mist matching the sky toe
 SKY_TOP = P.INK                # zenith, and the fill under the sky pass
 SKY_GLOW = (56, 38, 26)        # night() sodium: the town's glow on the cloud
                                # (raised for B4; the yard haze disc is gone)
@@ -227,6 +221,11 @@ BASE_YAW = 68.0
 BASE_PITCH = -3.0
 YAW_LIMIT = 35.0
 PITCH_LIMIT = 25.0
+COVER_LAT_MIN = -1.15             # A/D shift along cam_right (metres)
+COVER_LAT_MAX = 1.45
+COVER_LAT_SPEED = 3.2
+CROUCH_DROP = 0.74                # eye drops behind COVER_TOP_Y=1.54 m
+CROUCH_RATE = 7.5
 
 FIRE_INTERVAL = 0.095
 RELOAD_TIME = 2.0
@@ -242,27 +241,27 @@ HIT_DAMAGE = 34
 GUARD_HP = 60
 TRAIN_DOOR_X = 10.9
 
-# Volkov's run: (seconds, x, z).  He leaves cover, moves along the platform,
-# drops off the edge toward the carriage and is hit before the step.
+# Volkov's 3-act run: (seconds, x, z).  He sprints crate-to-crate along the
+# platform, drops off the lip toward the carriage and is hit before the step.
 _V_KEYS = (
     (0.0, -9.9, 6.9),
     (2.0, -9.9, 6.9),
-    (2.7, -9.3, 6.9),
-    (5.6, -4.6, 6.9),
-    (6.3, -4.6, 6.9),
-    (7.8, -3.6, 6.9),
-    (11.5, 1.6, 6.9),
-    (12.2, 1.6, 6.9),
-    (13.8, 3.8, 6.9),
-    (16.7, 8.0, 6.9),
-    (17.4, 8.0, 6.9),
-    (18.5, 10.0, 6.9),
-    (19.6, 11.4, 6.9),
-    (21.2, 11.4, 4.5),
-    (22.2, 11.4, 3.1),
+    (2.8, -9.3, 6.9),
+    (6.4, -4.6, 6.9),
+    (7.6, -4.6, 6.9),
+    (11.8, 0.9, 6.9),
+    (13.4, 0.9, 6.9),
+    (17.8, 5.8, 6.9),
+    (19.4, 5.8, 6.9),
+    (23.4, 9.6, 6.9),
+    (24.8, 9.6, 6.9),
+    (27.8, 11.4, 6.9),
+    (28.5, 11.4, 6.9),
+    (30.4, 11.4, 4.5),
+    (31.8, 11.4, 3.1),
     (SHOT_AT, 11.2, 1.05),
-    (SHOT_AT + 1.5, 11.18, 0.88),   # approaching the step
-    (HIT_AT, 11.15, 0.75),
+    (SHOT_AT + 0.85, 11.16, 0.82),   # reaches the step, slows
+    (HIT_AT, 11.15, 0.75),           # glances back with a tired nod -> CRACK
     (FALL_AT, 11.05, 0.62),
     (DOWN_AT, 11.0, 0.55),
 )
@@ -303,43 +302,67 @@ _GUARD_KINDS = {
 # earlier.  Waypoints are (x, y, z); routes were walked around the crates,
 # bench, lamp posts and ticket machine by hand.
 _GUARD_SLOTS = (
-    {"kind": "rifle", "pos": (3.5, 0.58, 3.2), "spawn": 3.6,
-     "fire": (5.6, 9.4, 14.6, 20.0),
-     "advance": ((9.0, 2.4, 3.25),),
+    # ── Act I: Ambush at the Doors ───────────────────────────────────────
+    {"kind": "rifle", "pos": (3.5, 0.58, 3.2), "spawn": 3.4,
+     "fire": (5.0, 8.2, 11.8, 16.0),
+     "advance": ((7.8, 1.8, 3.3),),
      "entry": ("west", ((4.3, 0.58, 6.8),))},
-    {"kind": "marksman", "pos": (9.8, 1.46, 4.1), "spawn": 5.5,
-     "fire": (7.9, 15.9, 21.8),
-     # out of the Guard door, then up onto the crate he shoots from
+    {"kind": "marksman", "pos": (9.8, 1.46, 4.1), "spawn": 5.2,
+     "fire": (7.6, 13.8, 20.2, 26.8),
      "entry": ("east", ((14.0, 0.58, 7.0), (10.6, 0.58, 4.4)))},
-    {"kind": "rusher", "pos": (14.5, 0.58, 3.3), "spawn": 7.5,
-     "fire": (8.8, 12.0, 15.4, 20.0),
-     "advance": ((8.4, 11.0, 3.3), (10.0, 7.4, 3.5), (11.6, 3.2, 3.4)),
+    {"kind": "rusher", "pos": (1.6, 0.58, 3.5), "spawn": 7.0,
+     "fire": (8.4, 11.4, 14.8, 18.8),
+     "advance": ((8.8, -2.2, 3.4), (11.4, -5.2, 3.5)),
+     "entry": ("west", ((4.3, 0.58, 6.8), (3.8, 0.58, 4.0)))},
+    {"kind": "officer", "pos": (6.6, 0.58, 7.3), "spawn": 9.2,
+     "fire": (10.8, 14.4, 18.2, 22.6),
+     "entry": ("east", ((13.8, 0.58, 7.95), (10.0, 0.58, 7.95)))},
+    # ── Act II: Troop Truck & Crimson Signal Flare ───────────────────────
+    {"kind": "rusher", "pos": (14.5, 0.58, 3.3), "spawn": 15.8,
+     "fire": (17.0, 20.0, 23.4, 27.2),
+     "advance": ((17.2, 10.6, 3.4), (19.6, 6.8, 3.6), (22.0, 2.4, 3.4)),
      "entry": ("truck", ((22.8, 0.0, 5.6), (21.0, 0.58, 5.9)))},
-    {"kind": "heavy", "pos": (17.5, 0.58, 4.2), "spawn": 9.5,
-     "fire": (10.9, 14.1, 20.5),
-     "advance": ((10.2, 13.2, 4.0), (12.8, 9.2, 5.1)),
+    {"kind": "heavy", "pos": (17.5, 0.58, 4.2), "spawn": 17.4,
+     "fire": (18.8, 22.2, 25.8, 29.6),
+     "advance": ((19.2, 13.4, 4.1), (22.8, 9.2, 4.8)),
      "entry": ("truck", ((22.8, 0.0, 5.6), (21.0, 0.58, 5.9)))},
-    # Left flank stays, but out at ~12 m instead of appearing in the player's
-    # lap: the old -10/3.2 and -2/6.8 spawns were 4-11 m away.
-    {"kind": "officer", "pos": (-2.0, 0.58, 2.2), "spawn": 11.8,
-     "fire": (13.2, 16.0, 19.4),
-     "advance": ((13.8, -1.6, 4.4),),
+    {"kind": "rifle", "pos": (-2.0, 0.58, 3.1), "spawn": 19.2,
+     "fire": (20.6, 24.0, 27.6, 30.8),
+     "advance": ((21.4, -5.6, 3.4),),
      "entry": ("west", ((4.3, 0.58, 6.8), (4.2, 0.58, 4.0),
                         (-0.6, 0.58, 3.6)))},
-    {"kind": "rifle", "pos": (-1.0, 0.58, 2.4), "spawn": 14.2,
-     "fire": (16.0, 19.6, 21.6),
-     "advance": ((16.0, -7.0, 3.4),),
+    {"kind": "marksman", "pos": (14.2, 0.58, 6.3), "spawn": 21.0,
+     "fire": (22.8, 27.4, 31.2),
+     "entry": ("east", ((14.4, 0.58, 7.6),))},
+    # ── Act III: Train Horn & Final Boarding Rush ────────────────────────
+    {"kind": "heavy", "pos": (16.6, 0.58, 5.2), "spawn": 24.2,
+     "fire": (25.6, 28.6, 31.4),
+     "advance": ((26.4, 11.8, 4.6),),
+     "entry": ("truck", ((22.8, 0.0, 5.6), (21.0, 0.58, 5.9)))},
+    {"kind": "officer", "pos": (5.2, 0.58, 3.5), "spawn": 26.8,
+     "fire": (28.2, 30.8, 32.3),
+     "advance": ((28.6, 1.4, 3.5),),
+     "entry": ("west", ((4.3, 0.58, 6.8), (4.6, 0.58, 4.2)))},
+    # ── Dynamic Reserves (commit early when a sharp player wipes the lane)
+    {"kind": "rusher", "pos": (2.2, 0.58, 3.4), "spawn": 9.8, "reserve": True,
+     "fire": (11.2, 14.2, 17.6, 21.2),
+     "advance": ((11.6, -2.4, 3.5), (14.0, -6.2, 3.5)),
+     "entry": ("west", ((4.3, 0.58, 6.8), (3.6, 0.58, 4.0)))},
+    {"kind": "rifle", "pos": (13.6, 0.58, 3.6), "spawn": 17.6, "reserve": True,
+     "fire": (18.0, 21.2, 24.6, 28.2),
+     "advance": ((19.2, 8.8, 3.6),),
+     "entry": ("truck", ((22.8, 0.0, 5.6), (21.0, 0.58, 5.9)))},
+    {"kind": "rusher", "pos": (15.4, 0.58, 6.2), "spawn": 21.8, "reserve": True,
+     "fire": (23.2, 26.2, 29.4),
+     "advance": ((23.8, 10.2, 4.4), (26.2, 6.4, 3.8)),
+     "entry": ("truck", ((22.8, 0.0, 5.6), (21.0, 0.58, 5.9)))},
+    {"kind": "rifle", "pos": (-1.0, 0.58, 2.8), "spawn": 24.8, "reserve": True,
+     "fire": (26.2, 29.2, 31.8),
+     "advance": ((27.0, -5.8, 3.4),),
      "entry": ("west", ((4.3, 0.58, 6.8), (4.2, 0.58, 4.0),
                         (0.0, 0.58, 3.5)))},
-    {"kind": "rusher", "pos": (16.0, 0.58, 6.6), "spawn": 16.6,
-     "fire": (19.0, 21.9),
-     "advance": ((18.4, 12.0, 4.6), (20.0, 8.0, 4.2)),
-     "entry": ("truck", ((22.8, 0.0, 5.6), (21.0, 0.58, 5.9)))},
-    {"kind": "officer", "pos": (6.5, 0.58, 7.4), "spawn": 18.8,
-     "fire": (20.6, 22.4),
-     "entry": ("west", ())},
 )
-MAX_LIVING = 4
+MAX_LIVING = 5
 
 # ── entrances ────────────────────────────────────────────────────────────
 DOOR_X = {"west": 4.0, "east": 14.6}    # leaves on the station wall
@@ -357,10 +380,11 @@ _ENTRY_SPEED = {"rifle": 2.8, "rusher": 4.2, "marksman": 2.4,
 # The troop truck: crosses the yard behind the carriage, over the level
 # crossing past its east end, and stops with the tailgate to the tracks.
 TRUCK_X = 24.6
-TRUCK_FROM_Z = -30.0                   # z of the truck centre at t=0
+TRUCK_FROM_Z = -34.0                   # z of the truck centre before Act II
 TRUCK_STOP_Z = 8.2
-TRUCK_STOP_T = 3.2                     # parked
-TRUCK_GATE_T = (3.25, 3.60)            # tailgate drop
+TRUCK_START_T = 8.4                    # Act II arrival cue
+TRUCK_STOP_T = 12.2                    # parked
+TRUCK_GATE_T = (12.30, 12.70)          # tailgate drop
 TRUCK_HALF_L = 3.2                     # half length; the cab is at +z
 TRUCK_BED_Y = 1.12
 TRUCK_READY = TRUCK_GATE_T[1]
@@ -369,9 +393,9 @@ TRUCK_READY = TRUCK_GATE_T[1]
 # pinned second costs him up to VOLKOV_DELAY_MAX of his run; if the squad is
 # still up when the signal shot comes, the wound is theirs, not Ucilev's.
 VOLKOV_PIN_THREAT = 2
-VOLKOV_DELAY_MAX = 0.70
+VOLKOV_DELAY_MAX = 1.45
 VOLKOV_DELAY_RATE = 0.55
-RESERVE_CUTOFF = 14.0       # no "last push" once the run is nearly over
+RESERVE_CUTOFF = 26.5       # reserves keep pressure alive through Act III
 _GUARD_DAMAGE = 6
 
 
@@ -471,7 +495,7 @@ def _door_open(guards, door, t):
 
 def _truck_z(t):
     """Truck centre z: a hard ease-out from the yard to the ramp."""
-    k = _ease(t / TRUCK_STOP_T)
+    k = _ease((t - TRUCK_START_T) / max(0.1, TRUCK_STOP_T - TRUCK_START_T))
     return TRUCK_FROM_Z + (TRUCK_STOP_Z - TRUCK_FROM_Z) * k
 
 # Crates/cover: (cx, cz, half_w, half_d, top).  Used for drawing and for the
@@ -500,8 +524,8 @@ def _ground_at(z):
 # this run by design.  Vasile is off the net as well - his only M6 dialogue is
 # the confession call in the ending film (mission6_ending_shots).
 _LINES = (
-    (2.6, 5.6, "VOLKOV", "Kim Kim has terrible coffee, I hear."),
-    (5.8, 9.4, "VOLKOV", "I'm going to drink all of it."),
+    (3.0, 6.2, "VOLKOV", "Kim Kim has terrible coffee, I hear."),
+    (6.5, 10.2, "VOLKOV", "I'm going to drink all of it."),
 )
 
 _cache = {"r": None, "hum": {}, "err": None}
@@ -554,13 +578,13 @@ def _play_curve(wounded=False):
     if curve is None:
         import numpy as np
         x = np.arange(256, dtype=np.float32) / 255.0
-        x = np.clip((x - 0.018) / 0.982, 0.0, 1.0)
-        x = np.clip(0.45 + (x - 0.45) * 1.07, 0.0, 1.0)
-        x = x ** 1.12
+        x = np.clip((x - 0.024) / 0.976, 0.0, 1.0)
+        x = np.clip(0.46 + (x - 0.46) * 1.13, 0.0, 1.0)
+        x = x ** 1.08
         sh, mid, hi = (1.0 - x) ** 2, 4.0 * x * (1.0 - x), x ** 2
-        chan = [x - 0.004 * sh + 0.016 * mid + 0.014 * hi,
-                x + 0.002 * sh + 0.002 * mid + 0.004 * hi,
-                x + 0.010 * sh - 0.020 * mid - 0.024 * hi]
+        chan = [x - 0.008 * sh + 0.018 * mid + 0.020 * hi,
+                x + 0.001 * sh + 0.004 * mid + 0.008 * hi,
+                x + 0.018 * sh - 0.018 * mid - 0.022 * hi]
         if wounded:
             mean = (chan[0] + chan[1] + chan[2]) / 3.0
             chan = [c * 0.72 + mean * 0.28 for c in chan]
@@ -625,7 +649,7 @@ def _renderer():
         r = Renderer(size[0], size[1], fog=FOG, fog_start=16.0,
                      fog_end=BG_FOG_END)
         _w.drop_renderer_caches()
-    elif (r.w, r.h) != size:
+    elif (getattr(r, "_tex_w", r.w), getattr(r, "_tex_h", r.h)) != size:
         # A governor tier change: re-target the off-screen frame in place.
         # The projection is resolution independent, so the baked set and the
         # rig templates survive - rebuilding the renderer here used to freeze
@@ -640,6 +664,16 @@ def _renderer():
     if getattr(r, "backend", "") == "gl":
         r.hdr = True
     cap, glit = _perf.light_cap(LIGHT_CAP), (1.0 if _perf.detail() >= 0.8 else 0.5)
+    try:
+        from game import perf_governor as _pg  # lazy: governor stays optional
+        if _pg.governor().enabled() and not _perf.auto():
+            cap = _pg.light_cap(cap)
+            # Desktop keeps authored 640x448 intact; mobile enables zero-cost
+            # sub-viewport DRS (texture size stays matched to buffer_size(),
+            # so _resolution_blend never triggers).
+            _pg.apply(r, resize=bool(getattr(r, "_mobile_fast", False)))
+    except Exception:
+        pass
     if getattr(r, "light_cap", None) != cap:
         r.light_cap = cap
     if getattr(r, "glitter", None) != glit:
@@ -687,9 +721,7 @@ def _shadow_for(z):
 
 
 def _volkov_flags(d):
-    """Rig variants over the vigil: the cigarette drops, then the print."""
-    if d >= _PRINT_D:
-        return ("cig_dropped", "handprint")
+    """Rig variants over the vigil: the cigarette drops cleanly without loud stickers."""
     if d >= _CIG_D:
         return ("cig_dropped",)
     return ()
@@ -859,40 +891,8 @@ def _add_moved(r, key, build, dx, dy, dz):
 
 
 def _truck_mesh():
-    """The troop truck in local space: centre on the ground, cab at +z."""
-    from engine3d import Mesh
-    m = Mesh()
-    add = m.add
-    # The canvas is a shade lighter than the cab: at 37 m, under the tower,
-    # it has to read as a truck and not a hole in the night.
-    OLIVE, DARK, CANVAS = (46, 52, 40), (22, 24, 26), (80, 84, 64)
-    L = TRUCK_HALF_L
-    add(box(2.2, 0.30, 2 * L, DARK, center=(0.0, 0.78, 0.0), seg=3))
-    for wz in (-L + 0.9, -L + 1.9, L - 1.0):
-        for side in (-1, 1):
-            add(box(0.32, 0.92, 0.92, (18, 18, 20),
-                    center=(side * 0.98, 0.46, wz)))
-    add(box(2.2, 1.50, 1.70, OLIVE, center=(0.0, 1.68, L - 1.15)))
-    add(box(2.1, 0.80, 0.60, OLIVE, center=(0.0, 1.33, L - 0.25)))
-    add(box(1.9, 0.55, 0.04, (30, 38, 48), center=(0.0, 2.05, L - 0.29)))
-    add(box(2.3, 0.18, 0.12, DARK, center=(0.0, 0.86, L + 0.04)))
-    for side in (-1, 1):
-        add(box(0.30, 0.22, 0.06, (P.LAMP_WHITE),
-                center=(side * 0.72, 1.20, L + 0.06), emissive=True))
-        add(box(0.16, 0.12, 0.04, (220, 40, 30),
-                center=(side * 0.95, 0.95, -L - 0.02), emissive=True))
-    bed_d = 2 * L - 2.1
-    bed_z = -L + bed_d * 0.5
-    add(box(2.3, 0.12, bed_d, DARK, center=(0.0, TRUCK_BED_Y - 0.06, bed_z)))
-    add(box(2.36, 1.55, bed_d - 0.2, CANVAS,
-            center=(0.0, TRUCK_BED_Y + 0.80, bed_z + 0.1), seg=3))
-    add(box(2.40, 0.08, bed_d - 0.16, (44, 48, 38),
-            center=(0.0, TRUCK_BED_Y + 0.35, bed_z + 0.1)))
-    # snow on the canvas and the cab roof
-    add(box(2.24, 0.04, bed_d - 0.4, (176, 186, 202),
-            center=(0.0, TRUCK_BED_Y + 1.59, bed_z + 0.1)))
-    add(box(2.06, 0.04, 1.5, (176, 186, 202), center=(0.0, 2.45, L - 1.15)))
-    return m
+    """Textured Guard troop truck in local space: centre on ground, cab at +z."""
+    return _tc.truck_mesh_detailed(TRUCK_HALF_L, TRUCK_BED_Y)
 
 
 # ── the yard behind the carriage ─────────────────────────────────────────
@@ -909,7 +909,8 @@ _FREIGHT_CARS = (                      # (centre x, kind, body colour)
 )
 _FREIGHT_L = 12.0
 _SNOW = (176, 186, 202)
-SIGNAL_BOX = (17.5, -14.6)
+SIGNAL_BOX = (17.5, -15.0)
+SIGNAL_BOX_SIZE = (4.8, 3.8, 2.85)     # width (x), depth (z), interior+roof height
 YARD_MAST = (8.0, -13.2)
 
 
@@ -985,29 +986,146 @@ def _yard_set(add):
     add(box(0.3, 0.3, 2.4, (44, 30, 24), center=(bx - 0.4, 0.90, FREIGHT_Z)))
     add(box(0.20, 0.20, 0.08, (230, 50, 36), center=(bx, 1.30, FREIGHT_Z + 1.52),
             emissive=True))
-    # signal box: lit window and door toward the tracks, stove chimney
+    # signal box: real enterable 4.8 m x 3.8 m brick room facing the rail yard
+    # with open doorway, paned windows, warm desk lamp, Zarya CRT workstation,
+    # telephone desk, filing cabinets, corkboard and medkit.
     sx, sz = SIGNAL_BOX
-    add(box(3.2, 2.6, 2.6, tex("brick", like=(34, 30, 28)), center=(sx, 1.30, sz), seg=2))
-    add(box(3.6, 0.25, 3.0, tex("metal_rib", like=(26, 28, 32), tint=True),
-            center=(sx, 2.72, sz)))
-    add(box(3.4, 0.05, 2.8, _SNOW, center=(sx, 2.87, sz)))
-    add(box(2.05, 0.78, 0.04, (P.SODIUM_PALE), center=(sx - 0.36, 1.70, sz + 1.32),
+    bw, bd, bh = SIGNAL_BOX_SIZE
+    hw, hd = bw * 0.5, bd * 0.5
+    wt = 0.22
+    brick = tex("brick", like=(54, 42, 38))
+    plaster = tex("concrete", like=(72, 68, 62))
+    floor_col = tex("concrete", like=(58, 56, 52))
+    trim = (30, 32, 36)
+    # floor slab + concrete threshold step at the north doorway
+    add(box(bw, 0.08, bd, floor_col, center=(sx, 0.04, sz), seg=2))
+    add(box(1.5, 0.07, 0.45, (74, 76, 82), center=(sx + 1.10, 0.035, sz + hd + 0.20)))
+    # south, west and east perimeter walls (hollow room)
+    add(box(bw, bh, wt, brick, center=(sx, bh * 0.5, sz - hd + wt * 0.5), seg=3))
+    add(box(wt, bh, bd, brick, center=(sx - hw + wt * 0.5, bh * 0.5, sz), seg=2))
+    add(box(wt, bh, bd, brick, center=(sx + hw - wt * 0.5, bh * 0.5, sz), seg=2))
+    # interior plaster wainscot panels so the room reads warm/lit inside
+    add(box(bw - wt * 2, bh - 0.16, 0.03, plaster,
+            center=(sx, bh * 0.5, sz - hd + wt + 0.02), seg=2))
+    add(box(0.03, bh - 0.16, bd - wt * 2, plaster,
+            center=(sx - hw + wt + 0.02, bh * 0.5, sz), seg=2))
+    add(box(0.03, bh - 0.16, bd - wt * 2, plaster,
+            center=(sx + hw - wt - 0.02, bh * 0.5, sz), seg=2))
+    # north (+z) facade: paned window (x: sx-1.85..sx+0.15, y: 1.05..2.05) + open doorway (x: sx+0.50..sx+1.70, y: 0..2.18)
+    nz = sz + hd - wt * 0.5
+    # left corner pier (sx-2.40 .. sx-1.85)
+    add(box(0.55, bh, wt, brick, center=(sx - 2.125, bh * 0.5, nz)))
+    # below window & above window (sx-1.85 .. sx+0.15)
+    add(box(2.00, 1.05, wt, brick, center=(sx - 0.85, 0.525, nz)))
+    add(box(2.00, bh - 2.05, wt, brick, center=(sx - 0.85, 2.05 + (bh - 2.05) * 0.5, nz)))
+    # middle mullion pier between window and doorway (sx+0.15 .. sx+0.50)
+    add(box(0.35, bh, wt, brick, center=(sx + 0.325, bh * 0.5, nz)))
+    # lintel above doorway (sx+0.50 .. sx+1.70, y: 2.18..bh)
+    add(box(1.20, bh - 2.18, wt, brick, center=(sx + 1.10, 2.18 + (bh - 2.18) * 0.5, nz)))
+    # right corner pier (sx+1.70 .. sx+2.40)
+    add(box(0.70, bh, wt, brick, center=(sx + 2.05, bh * 0.5, nz)))
+    # paned window frame, sill and mullions (open sightline into the lit interior!)
+    add(box(2.08, 0.07, wt + 0.08, trim, center=(sx - 0.85, 1.04, nz)))
+    add(box(2.08, 0.07, wt + 0.06, trim, center=(sx - 0.85, 2.06, nz)))
+    for mx_w in (sx - 1.85, sx - 1.18, sx - 0.52, sx + 0.15):
+        add(box(0.06, 1.04, wt + 0.04, trim, center=(mx_w, 1.55, nz)))
+    add(box(2.00, 0.05, 0.06, trim, center=(sx - 0.85, 1.55, nz)))
+    # doorway frame & ajar wooden door swung inward along the east jamb
+    add(box(0.08, 2.18, wt + 0.06, trim, center=(sx + 0.50, 1.09, nz)))
+    add(box(0.08, 2.18, wt + 0.06, trim, center=(sx + 1.70, 1.09, nz)))
+    add(box(1.28, 0.08, wt + 0.06, trim, center=(sx + 1.10, 2.18, nz)))
+    add(box(0.06, 2.06, 0.92, (64, 46, 34), center=(sx + 1.66, 1.07, nz - 0.54)))
+    add(box(0.08, 0.04, 0.12, (168, 152, 92), center=(sx + 1.61, 1.02, nz - 0.88)))
+    # ceiling, corrugated metal roof, overhang eaves, snow cap, chimney & СИГНАЛ sign
+    add(box(bw - wt, 0.10, bd - wt, (44, 44, 46), center=(sx, bh - 0.06, sz), seg=2))
+    add(box(bw + 0.45, 0.24, bd + 0.45, tex("metal_rib", like=(30, 32, 38), tint=True),
+            center=(sx, bh + 0.12, sz), seg=2))
+    add(box(bw + 0.25, 0.06, bd + 0.25, _SNOW, center=(sx, bh + 0.27, sz), seg=2))
+    add(box(0.56, 0.10, 0.30, P.SODIUM_PALE, center=(sx + 1.10, 2.38, sz + hd + 0.08),
             emissive=True))
-    add(box(2.22, 0.94, 0.04, (22, 22, 24), center=(sx - 0.36, 1.70, sz + 1.33)))
-    add(box(0.05, 0.74, 0.05, (20, 20, 22), center=(sx - 0.36, 1.70, sz + 1.29)))
-    add(box(0.8, 1.9, 0.05, (22, 20, 20), center=(sx + 1.0, 0.95, sz + 1.32)))
-    add(box(0.42, 1.72, 0.04, (54, 38, 30), center=(sx + 1.0, 0.91, sz + 1.29)))
-    add(box(0.52, 0.10, 0.30, (P.SODIUM_PALE), center=(sx + 1.0, 2.14, sz + 1.26),
-            emissive=True))
-    add(box(2.8, 0.16, 0.28, (28, 30, 34), center=(sx - 0.3, 2.38, sz + 1.38)))
-    B.letters(add, "СИГНАЛ", (sx - 0.34, 2.68, sz + 1.36), "+z", px=0.042,
+    add(box(3.4, 0.14, 0.26, (28, 30, 34), center=(sx - 0.3, 2.58, sz + hd + 0.10)))
+    B.letters(add, "СИГНАЛ", (sx - 0.45, 2.86, sz + hd + 0.18), "+z", px=0.044,
               col=(255, 188, 96), emissive=True)
-    add(box(0.30, 0.90, 0.30, (40, 38, 36), center=(sx - 1.0, 3.25, sz - 0.4)))
-    for i, dx in enumerate((-2.2, -2.9, -2.55)):
-        add(box(0.58, 0.88, 0.58,
-                tex("crate", like=(66, 40, 28) if i % 2 else (44, 48, 40), tint=True),
-                center=(sx + dx, 0.44, sz + 0.9 - 0.5 * i)))
-        add(box(0.52, 0.03, 0.52, _SNOW, center=(sx + dx, 0.90, sz + 0.9 - 0.5 * i)))
+    add(box(0.32, 0.95, 0.32, (40, 38, 36), center=(sx - 1.5, bh + 0.65, sz - 0.8)))
+    # interior operations desk (south-west side, facing +z toward the window/doorway)
+    dx0, dz0 = sx - 0.65, sz - 0.95
+    add(box(2.70, 0.08, 0.92, tex("crate", like=(78, 60, 44), tint=True),
+            center=(dx0, 0.82, dz0), seg=2))
+    for lx_d in (dx0 - 1.24, dx0 + 1.24):
+        add(box(0.09, 0.78, 0.84, (54, 42, 32), center=(lx_d, 0.43, dz0)))
+    add(box(2.44, 0.64, 0.06, (48, 38, 28), center=(dx0, 0.46, dz0 - 0.38)))
+    # warm desk lamp on the left side of the desk (visible from outside through window)
+    add(box(0.14, 0.03, 0.14, (44, 40, 34), center=(dx0 - 1.05, 0.875, dz0 - 0.15)))
+    add(box(0.04, 0.36, 0.04, (54, 48, 40), center=(dx0 - 1.05, 1.06, dz0 - 0.15)))
+    add(box(0.24, 0.12, 0.20, P.SODIUM_PALE, center=(dx0 - 0.98, 1.26, dz0 - 0.08),
+            emissive=True))
+    # real pc_zarya + monitor_crt workstation + telephone desk + medkit inside Signal Box
+    try:
+        from game import scenery3d as _sc  # lazy
+        from engine3d.core import rot_y as _ry
+        ws = _sc.workstation("pc_zarya", "monitor_crt", live=False)
+        if ws is not None:
+            add(ws, _ry(0.0), (dx0 - 0.15, 0.86, dz0 - 0.05))
+            scr = _sc.workstation_display("pc_zarya", "monitor_crt", (68, 214, 132))
+            if scr is not None:
+                add(scr, _ry(0.0), (dx0 - 0.15, 0.86, dz0 - 0.05))
+        else:
+            add(box(0.50, 0.42, 0.44, (64, 62, 56), center=(dx0 - 0.15, 1.08, dz0 - 0.05)))
+            add(box(0.38, 0.28, 0.03, (68, 214, 132), center=(dx0 - 0.15, 1.10, dz0 + 0.18),
+                    emissive=True))
+        # radio box + baked telephone_base / telephone_handset on the right of the desk
+        add(box(0.56, 0.24, 0.36, (40, 44, 40), center=(dx0 + 0.72, 0.98, dz0 - 0.10)))
+        add(box(0.34, 0.05, 0.02, (164, 148, 102), center=(dx0 + 0.72, 1.04, dz0 + 0.09),
+                emissive=True))
+        pbase = _sc.prop("telephone_base", None)
+        phand = _sc.prop("telephone_handset", None)
+        if pbase is not None:
+            add(pbase, _ry(15.0), (dx0 + 0.88, 0.86, dz0 + 0.22))
+        if phand is not None:
+            add(phand, _ry(15.0), (dx0 + 0.88, 0.99, dz0 + 0.20))
+        # side table against the east wall with baked medkit + supplies
+        add(box(0.55, 0.76, 0.95, (52, 46, 40), center=(sx + hw - 0.56, 0.42, sz - 0.45)))
+        med = _sc.medical_supplies()
+        if med is not None:
+            add(med, _ry(-90.0), (sx + hw - 0.56, 0.80, sz - 0.45))
+    except Exception:
+        add(box(0.50, 0.42, 0.44, (64, 62, 56), center=(dx0 - 0.15, 1.08, dz0 - 0.05)))
+        add(box(0.38, 0.28, 0.03, (68, 214, 132), center=(dx0 - 0.15, 1.10, dz0 + 0.18),
+                emissive=True))
+    # filing cabinets along the west interior wall + corkboard on the south wall
+    for fz in (sz - 0.95, sz + 0.05):
+        add(box(0.56, 1.56, 0.74, (54, 58, 62), center=(sx - hw + 0.56, 0.86, fz)))
+        for dr in range(4):
+            add(box(0.04, 0.04, 0.22, (118, 122, 126),
+                    center=(sx - hw + 0.85, 0.34 + dr * 0.36, fz)))
+    add(box(1.45, 0.92, 0.05, (92, 68, 44), center=(sx + 0.55, 1.65, sz - hd + wt + 0.05)))
+    for px_c, py_c, col_c in ((-0.40, 0.16, (194, 188, 170)),
+                              (0.05, -0.10, (176, 170, 152)),
+                              (0.42, 0.12, (206, 198, 180)),
+                              (-0.12, 0.20, (186, 84, 72))):
+        add(box(0.26, 0.30, 0.02, col_c,
+                center=(sx + 0.55 + px_c, 1.65 + py_c, sz - hd + wt + 0.09)))
+    # interior chair pushed slightly back from the workstation
+    add(box(0.46, 0.07, 0.46, (34, 34, 38), center=(dx0 - 0.10, 0.48, dz0 + 0.82)))
+    add(box(0.46, 0.50, 0.07, (34, 34, 38), center=(dx0 - 0.10, 0.76, dz0 + 1.04)))
+    add(box(0.07, 0.42, 0.07, (24, 26, 28), center=(dx0 - 0.10, 0.25, dz0 + 0.82)))
+    # exterior oil drums beside the west wall (cylindrical barrel meshes)
+    _barrel = None
+    try:
+        from game import scenery3d as _sc
+        _barrel = _sc.prop("barrel", None)
+    except Exception:
+        _barrel = None
+    for i, (dx_b, dz_b) in enumerate(((-2.85, 0.95), (-3.55, 0.55), (-3.15, -0.15))):
+        if _barrel is not None:
+            from engine3d.core import rot_y as _ry
+            add(_barrel, tuple(c * 0.86 for c in _ry(i * 53.0)), (sx + dx_b, 0.04, sz + dz_b))
+            add(box(0.44, 0.03, 0.44, _SNOW, center=(sx + dx_b, 0.83, sz + dz_b)))
+        else:
+            add(box(0.58, 0.88, 0.58,
+                    tex("crate", like=(66, 40, 28) if i % 2 else (44, 48, 40), tint=True),
+                    center=(sx + dx_b, 0.44, sz + dz_b)))
+            add(box(0.52, 0.03, 0.52, _SNOW, center=(sx + dx_b, 0.90, sz + dz_b)))
     # lamp mast over the siding
     mx, mz = YARD_MAST
     add(box(0.16, 6.0, 0.16, (34, 38, 44), center=(mx, 3.0, mz)))
@@ -1033,8 +1151,8 @@ def _yard_set(add):
 # Both start behind the carriage's tail (it clears x 20 about 1.2 s into the
 # departure) and stop before the fade.
 _TORCH_GUARDS = (
-    ((19.6, -7.0), (14.8, -7.1), 0.4, 1.25),
-    ((21.2, -7.7), (16.9, -7.5), 0.7, 1.2),
+    ((22.4, -7.0), (15.2, -7.1), 4.2, 1.45),
+    ((24.2, -7.7), (17.2, -7.6), 4.9, 1.35),
 )
 
 
@@ -1061,20 +1179,28 @@ def _torch_guard_state(i, t):
 def _yard_set_sprites(r, tm):
     """Lights for ``_yard_set``: queued every frame (geometry is baked)."""
     sx, sz = SIGNAL_BOX
-    r.add_sprite((sx - 0.36, 1.70, sz + 1.28),
-                 _fx.window_glow((P.SODIUM), 2.1, 0.95, 0.30),
+    hd = SIGNAL_BOX_SIZE[1] * 0.5
+    # Warm desk lamp + subtle CRT green bounce spilling out the paned window
+    r.add_sprite((sx - 0.85, 1.55, sz + hd + 0.05),
+                 _fx.window_glow(P.SODIUM, 1.9, 0.95, 0.22),
                  layer=_fx.FX_LAYER)
-    r.add_sprite((sx + 1.0, 2.14, sz + 1.32),
-                 _fx.sodium_lamp(tm, seed=413, radius_m=1.2, intensity=0.50),
+    r.add_sprite((sx - 0.80, 1.22, sz - 0.85),
+                 _fx.crt_bloom(tm, (76, 214, 132), 0.42, 0.32, 0.38),
+                 layer=_fx.FX_LAYER)
+    r.add_sprite((sx - 1.63, 1.28, sz - 1.03),
+                 _fx.glow(P.SODIUM, 0.85, tm, seed=414, core=P.LAMP_WHITE, intensity=0.65),
+                 layer=_fx.FX_LAYER)
+    r.add_sprite((sx + 1.10, 2.38, sz + hd + 0.14),
+                 _fx.sodium_lamp(tm, seed=413, radius_m=1.35, intensity=0.58),
                  layer=_fx.FX_LAYER)
     if r.backend != "gl":                # GL: lamp pools (SET_POOLS)
-        r.add_sprite((sx - 0.36, 0.05, sz + 2.4),
-                     _fx.window_glow((P.SODIUM), 3.1, 1.9, 0.18),
+        r.add_sprite((sx - 0.85, 0.05, sz + hd + 1.1),
+                     _fx.window_glow(P.SODIUM, 3.1, 1.9, 0.18),
                      layer=_fx.FX_LAYER)
-        r.add_sprite((sx + 1.0, 0.06, sz + 2.1),
-                     _fx.window_glow((P.SODIUM), 1.8, 1.2, 0.15),
+        r.add_sprite((sx + 1.10, 0.06, sz + hd + 0.8),
+                     _fx.window_glow(P.SODIUM, 1.8, 1.2, 0.15),
                      layer=_fx.FX_LAYER)
-    r.add_sprite((sx - 1.0, 3.75, sz - 0.4),
+    r.add_sprite((sx - 1.5, SIGNAL_BOX_SIZE[2] + 1.15, sz - 0.8),
                  _smoke(tm, seed=411, drift=(0.16, -0.30),
                         intensity=0.12, life_ms=3600),
                  layer=_fx.FX_LAYER)
@@ -1109,6 +1235,17 @@ def _smoke(tm, seed, drift, intensity, life_ms):
         if scale > 2000.0 or not (-pad < sx < w + pad and -pad < sy < h + pad):
             return
         d(s, sx, sy, scale, z)
+
+    gl_fn = getattr(d, "_gl_surf", None)
+    if gl_fn is not None:
+        def _gl_surf(sx, sy, scale, z):
+            if scale > 2000.0 or scale < 2.0:
+                return ()
+            pad = 3.0 * scale
+            if not (-pad < sx < WIDTH + pad and -pad < sy < HEIGHT + pad):
+                return ()
+            return gl_fn(sx, sy, scale, z)
+        draw._gl_surf = _gl_surf
     return draw
 
 
@@ -1285,118 +1422,187 @@ _POOLS = (
     + [((x, 8.0, 11.3), 10.0, 1.4) for x in (-18.0, -6.0, 6.0, 18.0)]        # floodlights
     + [((dx, 2.37, 8.55), 2.6, 1.2) for dx in DOOR_X.values()]              # door lamps
     + [((YARD_MAST[0], 5.86, YARD_MAST[1] + 0.75), 8.0, 2.0),                # siding mast
-       ((SIGNAL_BOX[0] - 0.5, 1.65, SIGNAL_BOX[1] + 1.28), 2.8, 1.0)])     # signal box
+       ((SIGNAL_BOX[0] + 1.10, 2.35, SIGNAL_BOX[1] + 2.15), 3.6, 1.15),      # signal box door
+       ((SIGNAL_BOX[0] - 0.85, 1.55, SIGNAL_BOX[1] + 2.25), 3.2, 0.90)])     # signal box window spill
 _POOL_HOT = (255, 210, 126)     # warm, not cream: the glow sprites no longer
                                 # stack on top of the pool centre
 SET_POOLS = [{"pos": p, "range": rg, "color": P.SODIUM, "hot": _POOL_HOT,
               "intensity": k * 0.6} for p, rg, k in _POOLS]
 
+_LAMP_POOL_INDEX = {
+    "street_0": 0, "street_1": 1, "street_2": 2,
+    "canopy_0": 4, "canopy_1": 5, "canopy_2": 6,
+}
 
-def _light(r, eye=None, fwd=None, t=None, flashes=(), pools=()):
-    """Light rig for the frame.
 
-    Every rig here is authored to exactly ``LIGHT_CAP`` local lights.  The GL
-    backend uploads four (``u_pl_pos[4]``) and silently drops the rest, while
-    the software painter keeps eight - an over-budget rig looks right in the
-    CPU preview and wrong on the player's GPU, which is how the old rig lost
-    the viewmodel fill entirely on GL.
-    """
+def _active_set_pools(broken_lamps=()):
+    if not broken_lamps:
+        return list(SET_POOLS)
+    skip = {_LAMP_POOL_INDEX[k] for k in broken_lamps if k in _LAMP_POOL_INDEX}
+    return [p for i, p in enumerate(SET_POOLS) if i not in skip]
+
+
+def _train_offset_at(t):
+    if t is None or t <= DEPART_AT:
+        return 0.0
+    return _ease(clamp((t - DEPART_AT) / 4.6, 0.0, 1.0)) * 72.0
+
+
+def _light(r, eye=None, fwd=None, t=None, flashes=(), pools=(),
+           broken_lamps=(), failed=False):
+    """Light rig for the frame (<= LIGHT_CAP local lights)."""
     from engine3d import Light
     final = t is not None and t >= CUT_AT
-    # The cinematic lights multiply the surface colour instead of adding their
-    # own: a near-black coat under a warm spot stays a dark coat that is warm on
-    # the lit side, instead of turning the same tan as the skin and the ballast.
-    r.light_albedo = bool(final)
-    r.light_gain = 2.2 if final else 1.0
-    if final:
-        # Post-shot cinematic: one rig per beat, each lit by something the
-        # audience can already see in frame (the cabin window, the gantry work
-        # lamp, the carriage windows) plus a hard cold rim that outlines the
-        # silhouettes against the carriage.
+    # Multiply local lights by surface albedo so warm sodium lamps never wash
+    # dark Guard coats into flat tan/orange blocks.
+    r.light_albedo = True
+    r.light_gain = 2.2 if (final or failed) else 2.35
+    if failed:
+        # Overrun failure inherits the high-contrast noir winter palette.
+        r.light = Light(direction=(-0.32, 0.76, -0.36), ambient=0.16,
+                        diffuse=0.58, sky=0.08, tint=(0.84, 0.90, 1.08))
+        lights = [
+            {"pos": (10.9, 1.85, -2.0), "color": (255, 184, 108),
+             "intensity": 1.35, "range": 6.0},
+            {"pos": (13.4, 1.4, -1.6), "color": (108, 148, 240),
+             "intensity": 1.45, "range": 7.5},
+            {"pos": (8.5, 2.6, 2.8), "color": (92, 128, 218),
+             "intensity": 0.95, "range": 9.0},
+            {"pos": (9.6, 4.2, 7.2), "color": P.SODIUM_PALE,
+             "intensity": 0.55, "range": 10.0},
+        ]
+    elif final:
         c = t - SHOT_AT
-        if c < CINE_TOWER_END:
-            # Tower establishing: the cabin window throws warm light up onto
-            # the roof, a cold sky fill separates the tower from the night
-            # instead of leaving it a black slab.
-            r.light = Light(direction=(-0.34, 0.76, -0.38), ambient=0.24,
-                            diffuse=0.58, sky=0.16, tint=(0.88, 0.93, 1.10))
+        tx = _train_offset_at(t)
+        door_open = 1.0 - _smooth(DOORS_AT, DOORS_AT + 0.9, t)
+        if c < CINE_SHOT1_END:
+            # Shot 1 (front 3/4 from doorway side): warm amber vestibule spill
+            # washing across Volkov's face and coat, cold moonlight rim on his
+            # back/shoulders, and a crisp muzzle flash pulse on the tower at HIT_AT.
+            r.light = Light(direction=(-0.32, 0.76, -0.36), ambient=0.16,
+                            diffuse=0.56, sky=0.07, tint=(0.88, 0.92, 1.06))
             lights = [
-                {"pos": (18.0, 7.55, 6.30), "color": (255, 196, 122),
-                 "intensity": 1.45, "range": 6.5},
-                {"pos": (12.0, 12.5, -1.5), "color": (142, 172, 222),
-                 "intensity": 1.1, "range": 26.0},
-                {"pos": (15.4, 3.2, 3.4), "color": (120, 150, 200),
-                 "intensity": 0.8, "range": 12.0},
-                {"pos": (10.9, 1.8, -2.1), "color": (255, 176, 96),
-                 "intensity": 0.8, "range": 6.0},
-                # beacon red kisses the roof and the sniper's shoulder
-                {"pos": (19.0, 8.9, 7.7), "color": (255, 70, 52),
-                 "intensity": 0.6, "range": 3.6},
-                # cold moon rim from behind the tower
-                {"pos": (21.0, 11.0, 12.5), "color": (150, 182, 255),
-                 "intensity": 0.9, "range": 12.0},
+                _spot((TRAIN_DOOR_X, 2.05, -2.45), (11.15, 1.20, 0.75),
+                      (255, 194, 118), 2.15, 7.5, 0.80),
+                {"pos": (10.1, 1.75, -1.25), "color": (255, 196, 128),
+                 "intensity": 0.65, "range": 5.8},
+                {"pos": (13.8, 1.85, 2.60), "color": (108, 148, 246),
+                 "intensity": 1.65, "range": 8.0},
+                {"pos": (8.6, 1.65, 2.10), "color": (94, 134, 232),
+                 "intensity": 1.15, "range": 7.0},
+                {"pos": (14.6, 1.65, -2.10), "color": (255, 182, 114),
+                 "intensity": 0.50, "range": 5.0},
             ]
-        elif c < CINE_SCOPE_END:
-            # Down the scope: the gantry work lamp is a real spot on the
-            # target, not a 12 m flood that turned the platform floor neutral.
-            r.light = Light(direction=(-0.30, 0.75, -0.35), ambient=0.18,
-                            diffuse=0.60, sky=0.10, tint=(0.94, 0.96, 1.05))
+            if HIT_AT <= t < HIT_AT + 0.16:
+                mf = math.exp(-(t - HIT_AT) / 0.045)
+                lights.append({"pos": (TOWER_KNEE[0], TOWER_KNEE[1] + 0.35, TOWER_KNEE[2] - 0.3),
+                               "color": (255, 236, 190),
+                               "intensity": 3.2 * mf, "range": 10.0})
+        elif c < CINE_SHOT2_END:
+            # Shot 2: High-contrast noir winter anchored on the warm golden
+            # carriage doorway spill + cold indigo moon rims on both figures.
+            r.light = Light(direction=(-0.32, 0.76, -0.36), ambient=0.15,
+                            diffuse=0.58, sky=0.07, tint=(0.88, 0.92, 1.06))
+            key_i = 1.10 + 0.25 * _smooth(CINE_SHOT1_END, CINE_SHOT1_END + 2.0, c)
             lights = [
-                _spot((13.0, 5.80, 1.80), (11.25, 1.40, 0.90),
-                      (255, 206, 150), 3.1, 10.0, 0.96),
-                {"pos": (13.0, 3.20, 5.20), "color": (60, 105, 215),
-                 "intensity": 1.0, "range": 9.0},
-                {"pos": (10.8, 2.10, -3.30), "color": (255, 190, 120),
-                 "intensity": 1.0, "range": 9.5},
-                {"pos": (9.0, 5.40, -2.20), "color": (128, 158, 210),
-                 "intensity": 1.0, "range": 15.0},
+                _spot((TRAIN_DOOR_X, 1.90, -2.35), (11.45, 0.45, 0.70),
+                      (255, 192, 114), 2.35, 7.0, 0.82),
+                _spot((10.4, 2.25, -1.65), (11.55, 0.70, 0.65),
+                      (255, 204, 144), key_i + 0.20, 7.5, 0.85),
+                # Cold indigo moon rims behind/beside the pair
+                {"pos": (13.9, 1.35, -1.35), "color": (110, 152, 248),
+                 "intensity": 1.95, "range": 6.5},
+                {"pos": (8.9, 1.25, -1.45), "color": (98, 138, 236),
+                 "intensity": 1.65, "range": 6.0},
+                # Soft warm-tinted snow bounce onto Biribel's bowed face + Volkov's cheek
+                {"pos": (11.35, 1.10, 2.45), "color": (162, 168, 206),
+                 "intensity": 0.48, "range": 4.4},
+                {"pos": (14.8, 1.60, -2.20), "color": (255, 180, 112),
+                 "intensity": 0.50, "range": 4.5},
+            ]
+        elif c < CINE_SHOT3_END:
+            # Shot 3: Doors hiss shut -> doorway light cuts out, plunging them
+            # into cold blue night while departing carriage windows sweep amber.
+            r.light = Light(direction=(-0.32, 0.76, -0.36), ambient=0.14,
+                            diffuse=0.56, sky=0.06, tint=(0.82, 0.89, 1.10))
+            sweep = 0.0
+            if t >= DEPART_AT:
+                sweep = max(
+                    math.exp(-((tx + wx - 11.4) / 1.55) ** 2)
+                    for wx in (-12.0, 0.0, 9.0, 15.0, 21.0)
+                )
+            lights = [
+                {"pos": (13.9, 1.40, -1.30), "color": (110, 154, 250),
+                 "intensity": 1.85, "range": 7.0},
+                {"pos": (9.0, 1.30, -1.40), "color": (98, 142, 240),
+                 "intensity": 1.55, "range": 6.5},
+                {"pos": (TRAIN_DOOR_X + tx, 1.85, -2.05), "color": (255, 190, 116),
+                 "intensity": 1.95 * door_open + 1.45 * sweep, "range": 7.2},
+                {"pos": (11.5, 1.45, 2.80), "color": (112, 144, 206),
+                 "intensity": 0.36 + 0.55 * sweep, "range": 5.5},
+            ]
+        elif c < CINE_SHOT4_END:
+            # Shot 4: The Turn - crisp noir portrait lighting on Biribel in cold
+            # blue night, strong moon rim from the tower side sculpting his glare.
+            r.light = Light(direction=(-0.32, 0.76, -0.36), ambient=0.14,
+                            diffuse=0.54, sky=0.06, tint=(0.82, 0.89, 1.12))
+            lights = [
+                {"pos": (14.0, 2.15, 2.20), "color": (136, 178, 255),
+                 "intensity": 1.85, "range": 6.5},
+                {"pos": (10.2, 1.65, -0.90), "color": (96, 138, 238),
+                 "intensity": 1.15, "range": 5.5},
+                {"pos": (11.3, 1.42, 2.15), "color": (166, 188, 228),
+                 "intensity": 0.68, "range": 4.2},
+            ]
+        elif c < CINE_SHOT5_END:
+            # Shot 5: Ucilev on the Tower - sharp cold moon backlight + rim on
+            # rifle & shoulders + warm cabin window underglow + red beacon kiss.
+            r.light = Light(direction=(-0.34, 0.76, -0.38), ambient=0.15,
+                            diffuse=0.56, sky=0.09, tint=(0.84, 0.90, 1.12))
+            lights = [
+                {"pos": (20.8, 11.2, 11.2), "color": (148, 186, 255),
+                 "intensity": 1.95, "range": 14.0},
+                {"pos": (15.4, 10.2, 5.2), "color": (128, 162, 234),
+                 "intensity": 0.95, "range": 10.0},
+                {"pos": (18.0, 7.65, 6.75), "color": (235, 168, 96),
+                 "intensity": 0.90, "range": 5.2},
+                {"pos": (19.0, 8.95, 7.75), "color": (255, 64, 46),
+                 "intensity": 0.85, "range": 4.2},
             ]
         else:
-            # Impact, catch, lower and the held side vigil.  A less saturated,
-            # more frontal warm key models the faces and the coat; two hard
-            # cold rims behind the pair draw both silhouettes against the
-            # carriage; the open door bounces warm light up from the ballast and
-            # the windows spill onto the track.  The shadow side stays blue.
-            r.light = Light(direction=(-0.30, 0.75, -0.34), ambient=0.31,
-                            diffuse=0.58, sky=0.10, tint=(0.96, 0.98, 1.04))
-            key = 1.10 + 0.40 * _smooth(CINE_SCOPE_END, CINE_SCOPE_END + 3.0, c)
-            # The rims sit low (about chest height, 2-3 m behind the pair): they
-            # catch the bodies from behind and barely graze the ballast, so the
-            # floor stays dark and the silhouettes carry the cold edge.
+            # Shot 6: Rise & Handoff to Yard3D - moody indigo night matching
+            # Yard3D without blowing out Biribel's K9 into pale white.
+            r.light_gain = 1.52
+            r.light = Light(direction=(-0.36, 0.74, -0.38), ambient=0.17,
+                            diffuse=0.56, sky=0.09, tint=(0.86, 0.91, 1.08))
             lights = [
-                _spot((9.40, 2.10, 1.90), (11.40, 0.50, 0.60),
-                      (255, 214, 172), key, 7.0, 0.82),
-                {"pos": (13.80, 1.10, -1.30), "color": (140, 178, 255),
-                 "intensity": 1.80, "range": 6.0},
-                {"pos": (9.20, 1.10, -1.50), "color": (122, 160, 244),
-                 "intensity": 1.40, "range": 5.5},
-                {"pos": (10.90, 0.95, -1.70), "color": (255, 170, 105),
-                 "intensity": 0.80, "range": 4.6},
-                {"pos": (11.40, 0.50, 3.60), "color": (98, 130, 192),
-                 "intensity": 0.25, "range": 4.0},
-                {"pos": (14.50, 1.50, -2.20), "color": (255, 180, 120),
-                 "intensity": 0.70, "range": 4.5},
-                {"pos": (7.50, 1.50, -2.20), "color": (255, 196, 140),
-                 "intensity": 0.35, "range": 4.5},
+                {"pos": (14.6, 2.4, 1.8), "color": (110, 146, 228),
+                 "intensity": 0.78, "range": 7.5},
+                {"pos": (9.2, 2.0, 1.6), "color": (92, 128, 210),
+                 "intensity": 0.62, "range": 7.5},
+                {"pos": (12.8, 1.8, -5.8), "color": (126, 158, 218),
+                 "intensity": 0.80, "range": 11.0},
+                {"pos": (YARD_MAST[0], 5.86, YARD_MAST[1] + 0.75),
+                 "color": P.SODIUM_PALE, "intensity": 1.05, "range": 16.0},
             ]
     else:
-        # Action: deep night base, warm sodium keys and cold open-air fill.
-        r.light = Light(direction=(-0.42, 0.70, -0.40), ambient=0.31,
-                        diffuse=0.72, sky=0.26, tint=(0.88, 0.93, 1.08))
-        lights = [
-            {"pos": (0.0, 4.2, 7.2), "color": P.SODIUM,
-             "intensity": 1.35, "range": 14.0},
-            {"pos": (9.6, 4.2, 7.2), "color": P.SODIUM_PALE,
-             "intensity": 1.25, "range": 13.5},
-            # Snow-side cold rim and a broad blue sky bounce give the platform
-            # an edge instead of one warm sheet.
+        # Action: deep winter noir base, punchy warm sodium keys, cold moon rim.
+        r.light = Light(direction=(-0.42, 0.70, -0.40), ambient=0.23,
+                        diffuse=0.76, sky=0.20, tint=(0.82, 0.90, 1.12))
+        lights = []
+        if "street_1" not in broken_lamps:
+            lights.append({"pos": (0.0, 4.2, 7.2), "color": P.SODIUM,
+                           "intensity": 1.65, "range": 14.5})
+        if "street_2" not in broken_lamps:
+            lights.append({"pos": (9.6, 4.2, 7.2), "color": P.SODIUM_PALE,
+                           "intensity": 1.55, "range": 14.0})
+        lights.extend([
+            # Snow-side cold moon rim and carriage window warmth.
             {"pos": (4.0, 6.8, -5.6), "color": P.COLD_RIM,
-             "intensity": 0.70, "range": 20.0},
-            {"pos": (-2.0, 5.4, 1.0), "color": (94, 124, 178),
-             "intensity": 0.42, "range": 16.0},
-            {"pos": (7.5, 1.6, -3.0), "color": (255, 190, 110),
-             "intensity": 0.34, "range": 7.5},
-        ]
+             "intensity": 0.92, "range": 22.0},
+            {"pos": (7.5, 1.6, -3.0), "color": (255, 186, 108),
+             "intensity": 0.46, "range": 8.5},
+        ])
         if eye is not None and fwd is not None:
             # Weapon fill: the viewmodel sits ~0.8 m from the lens, and with
             # only the scene practicals behind it the receiver went to
@@ -1412,9 +1618,10 @@ def _light(r, eye=None, fwd=None, t=None, flashes=(), pools=()):
                 "pos": (eye[0] + fwd[0] * 0.34 + rgt[0] * 0.10 + 0.55,
                         eye[1] + 0.72, eye[2] + fwd[2] * 0.34 + rgt[2] * 0.10),
                 "color": (204, 212, 226), "intensity": 0.60, "range": 2.2})
-    lights.extend(flashes)
-    r.set_lights(lights)
-    all_pools = SET_POOLS + list(pools)
+    # Transient flashes/explosions/flare win slots ahead of low-priority ambience
+    lights = list(flashes) + lights
+    r.set_lights(lights[:LIGHT_CAP])
+    all_pools = _active_set_pools(broken_lamps) + list(pools)
     if len(all_pools) > 32:
         cam = getattr(r, "cam", None)
         if cam is not None:
@@ -1531,28 +1738,158 @@ def _vm_part(m, w, h, d, col, center, rx=0.0, em=False, seg=None, tex=None,
         m.add(part, t=center)
 
 
-def _vm_asset_hands(m):
-    """Glove/sleeve blocks that hold the imported K93D (gun-space)."""
-    P, C = _vm_part, _VM
-    # right hand on the pistol grip, wrist behind it
-    P(m, 0.075, 0.065, 0.080, C["glove"], (0.012, -0.100, -0.105))
+def _vm_tapered_limb(m, p0, p1, rx0, ry0, rx1, ry1, col, sides=6, cap0=True, cap1=True):
+    """Add a tapered polygonal limb/forearm tube from ``p0`` to ``p1`` in gun space."""
+    from engine3d.core import Mesh
+    dx, dy, dz = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+    ln = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+    fwd = (dx / ln, dy / ln, dz / ln)
+    ref = (0.0, 1.0, 0.0) if abs(fwd[1]) < 0.92 else (1.0, 0.0, 0.0)
+    # right = ref x fwd, up = fwd x right
+    rgt = (ref[1] * fwd[2] - ref[2] * fwd[1],
+           ref[2] * fwd[0] - ref[0] * fwd[2],
+           ref[0] * fwd[1] - ref[1] * fwd[0])
+    rl = math.sqrt(rgt[0] ** 2 + rgt[1] ** 2 + rgt[2] ** 2) or 1.0
+    rgt = (rgt[0] / rl, rgt[1] / rl, rgt[2] / rl)
+    up = (fwd[1] * rgt[2] - fwd[2] * rgt[1],
+          fwd[2] * rgt[0] - fwd[0] * rgt[2],
+          fwd[0] * rgt[1] - fwd[1] * rgt[0])
+
+    ring0, ring1 = [], []
+    for i in range(sides):
+        ang = (i + 0.5) * (2.0 * math.pi / sides)
+        ca, sa = math.cos(ang), math.sin(ang)
+        ring0.append(tuple(p0[k] + rgt[k] * (ca * rx0) + up[k] * (sa * ry0) for k in range(3)))
+        ring1.append(tuple(p1[k] + rgt[k] * (ca * rx1) + up[k] * (sa * ry1) for k in range(3)))
+
+    part = Mesh()
+    for i in range(sides):
+        j = (i + 1) % sides
+        # subtle top/bottom shading variation per facet
+        s = 0.88 + 0.22 * (0.5 + 0.5 * math.sin((i + 1.0) * (2.0 * math.pi / sides)))
+        fc = tuple(min(255, max(0, int(c * s))) for c in col)
+        part.face([ring0[i], ring0[j], ring1[j], ring1[i]], fc, layer=2, double=True)
+    if cap0:
+        part.face(list(reversed(ring0)), col, layer=2, double=True)
+    if cap1:
+        part.face(list(ring1), col, layer=2, double=True)
+    m.add(part)
+
+
+def _vm_box_rot(m, w, h, d, col, center, rx=0.0, ry=0.0, rz=0.0, cols=None):
+    """Add an oriented box in gun space (Euler rz -> rx -> ry)."""
+    from engine3d.core import m_mul, rot_y, rot_z
+    part = box(w, h, d, col, center=(0.0, 0.0, 0.0), cols=cols)
+    mat = m_mul(rot_y(ry), m_mul(rot_x(rx), rot_z(rz)))
+    m.add(part, mat, center)
+
+
+_LHAND_HOME = (-0.022, -0.016, 0.238)
+
+
+def _vm_asset_lhand():
+    """Articulated left support glove + Guard coat forearm (separate sub-mesh for reload)."""
+    from engine3d.core import Mesh
+    m = Mesh()
+    B = _vm_box_rot
+    T = _vm_tapered_limb
+    # Biribel's M6 Guard kit: matte black leather gloves + charcoal knuckle
+    # armor + Guard black wool coat sleeve + decree red cuff stripe.
+    leather = (24, 26, 30)
+    leather_hi = (36, 40, 46)
+    knuckle = (44, 48, 56)
+    strap = (54, 58, 66)
+    coat = (26, 28, 32)
+    cuff = (34, 37, 43)
+    armband = (156, 34, 36)
+    glove_cols = {"top": leather_hi, "bottom": (16, 18, 21)}
+
+    # ── LEFT SUPPORT HAND (C-clamp / stubby foregrip at z ~0.21..0.27) ──
+    # Contoured palm hugged tight against the left side of the stubby foregrip
+    B(m, 0.022, 0.052, 0.056, leather, (-0.022, -0.016, 0.238),
+      rx=8.0, ry=-6.0, rz=10.0, cols=glove_cols)
+    # Padded knuckle guard along the outer-front knuckles
+    B(m, 0.012, 0.050, 0.018, knuckle, (-0.025, -0.014, 0.266),
+      rx=8.0, ry=-12.0, rz=10.0)
+    # Four articulated fingers wrapping around the front & right of the stubby grip
+    for i in range(4):
+        fy = 0.008 - i * 0.0155
+        # Front phalanx across the foregrip front face
+        B(m, 0.036, 0.0125, 0.015, leather, (-0.002, fy, 0.273),
+          rx=4.0, ry=6.0, cols=glove_cols)
+        # Curled fingertip gripping the right side of the stubby grip
+        B(m, 0.013, 0.0120, 0.022, leather, (0.018, fy - 0.001, 0.258),
+          ry=-8.0, cols=glove_cols)
+    # High thumb resting cleanly along the left side of the handguard
+    B(m, 0.014, 0.016, 0.034, leather, (-0.026, 0.020, 0.236),
+      rx=-24.0, ry=6.0, cols=glove_cols)
+    B(m, 0.012, 0.013, 0.026, leather_hi, (-0.025, 0.034, 0.260),
+      rx=-10.0, ry=10.0, cols=glove_cols)
+    # Tapered gloved wrist + matte strap -> angled Guard coat forearm
+    T(m, (-0.024, -0.024, 0.214), (-0.042, -0.046, 0.174),
+      0.022, 0.026, 0.025, 0.028, leather, sides=6)
+    T(m, (-0.039, -0.042, 0.180), (-0.048, -0.053, 0.162),
+      0.027, 0.030, 0.028, 0.031, strap, sides=6)
+    # Coat cuff + tapered forearm sloping naturally down-left toward the shoulder
+    T(m, (-0.046, -0.050, 0.166), (-0.068, -0.078, 0.118),
+      0.033, 0.035, 0.037, 0.039, cuff, sides=8)
+    T(m, (-0.066, -0.075, 0.122), (-0.195, -0.235, -0.145),
+      0.037, 0.039, 0.048, 0.050, coat, sides=8)
+    # Subtle red decree band high on the left coat forearm
+    T(m, (-0.132, -0.156, -0.012), (-0.152, -0.181, -0.054),
+      0.044, 0.046, 0.046, 0.048, armband, sides=8, cap0=False, cap1=False)
+    return m
+
+
+def _vm_asset_rhand(m):
+    """Articulated right firing glove + Guard coat forearm gripping the K93D."""
+    B = _vm_box_rot
+    T = _vm_tapered_limb
+    leather = (24, 26, 30)
+    leather_hi = (36, 40, 46)
+    knuckle = (44, 48, 56)
+    strap = (54, 58, 66)
+    coat = (26, 28, 32)
+    cuff = (34, 37, 43)
+    glove_cols = {"top": leather_hi, "bottom": (16, 18, 21)}
+
+    # ── RIGHT FIRING HAND (pistol grip at z ~-0.175..-0.065, angled ~22 deg) ──
+    # Contoured palm snug around the right & back strap of the pistol grip
+    B(m, 0.024, 0.060, 0.054, leather, (0.018, -0.072, -0.120),
+      rx=-22.0, ry=6.0, rz=-8.0, cols=glove_cols)
+    # Webbing / backstrap wrap joining palm and thumb behind the grip tang
+    B(m, 0.036, 0.056, 0.022, leather, (0.002, -0.068, -0.144),
+      rx=-22.0, cols=glove_cols)
+    # Back-of-hand knuckle pad
+    B(m, 0.012, 0.052, 0.020, knuckle, (0.028, -0.066, -0.112),
+      rx=-22.0, ry=10.0, rz=-8.0)
+    # Extended index finger reaching forward onto the trigger
+    B(m, 0.012, 0.013, 0.044, leather, (0.018, -0.030, -0.068),
+      rx=-8.0, ry=-10.0, cols=glove_cols)
+    B(m, 0.011, 0.012, 0.028, leather_hi, (0.008, -0.020, -0.032),
+      rx=-4.0, ry=-28.0, cols=glove_cols)
+    # Three curled fingers wrapping around the front strap of the pistol grip
     for i in range(3):
-        P(m, 0.064, 0.014, 0.020, C["glove"],
-          (0.008, -0.078 - i * 0.022, -0.145))
-    P(m, 0.020, 0.015, 0.050, C["glove"], (0.035, -0.070, -0.115))
-    P(m, 0.090, 0.090, 0.14, C["sleeve"], (0.035, -0.180, -0.245))
-    # left hand on the angled foregrip: the palm must sit on the AFG above the
-    # magazine.  The old placement put it (and the sleeve) on the mag body,
-    # where it read as a square block stuck to the magazine.
-    P(m, 0.070, 0.055, 0.080, C["glove"], (-0.006, 0.035, 0.195))
-    for i in range(3):
-        P(m, 0.014, 0.026, 0.016, C["glove"],
-          (-0.036, 0.052, 0.172 + i * 0.028))
-    P(m, 0.018, 0.014, 0.050, C["glove"], (0.020, 0.055, 0.195))
-    P(m, 0.080, 0.080, 0.13, C["sleeve"], (-0.050, -0.075, 0.020))
+        fy = -0.056 - i * 0.018
+        fz = -0.076 - i * 0.008
+        B(m, 0.034, 0.0135, 0.016, leather, (0.002, fy, fz),
+          rx=-20.0, cols=glove_cols)
+    # Thumb wrapping cleanly over the left backstrap behind the safety selector
+    B(m, 0.014, 0.015, 0.034, leather, (-0.018, -0.044, -0.106),
+      rx=-16.0, ry=-12.0, cols=glove_cols)
+    # Gloved wrist + strap -> angled right Guard coat forearm tucked below stock
+    T(m, (0.020, -0.088, -0.148), (0.036, -0.114, -0.188),
+      0.023, 0.026, 0.026, 0.029, leather, sides=6)
+    T(m, (0.032, -0.108, -0.178), (0.040, -0.120, -0.196),
+      0.028, 0.031, 0.029, 0.032, strap, sides=6)
+    T(m, (0.038, -0.118, -0.192), (0.056, -0.146, -0.236),
+      0.033, 0.035, 0.037, 0.039, cuff, sides=8)
+    T(m, (0.054, -0.142, -0.232), (0.145, -0.270, -0.455),
+      0.037, 0.039, 0.048, 0.050, coat, sides=8)
 
 
 _VM_ASSET = None
+_VM_BOLT_SHIFT = None
 # A touch of cool lift so the black-anodised viewmodel still separates from
 # the night behind it.
 _VM_TINT = ((128, 142, 164), 0.20)
@@ -1590,11 +1927,11 @@ def _reticle_image():
 def _viewmodel_asset():
     """First authored 3D weapon asset (tools/ae_import_k93d.py).
 
-    Returns (mesh, sight, muzzle, mag_shift) in gun space, or None when the
-    content is missing (the procedural K9 stays the fallback).  The sight and
-    muzzle points come from the GLB nodes, not hand-tuned offsets.
+    Splits receiver (+ right firing hand), magazine, and left support hand so
+    the magazine can eject/swap cleanly and the left hand physically inserts a
+    fresh magazine and racks the charging handle during reloads.
     """
-    global _VM_ASSET
+    global _VM_ASSET, _VM_BOLT_SHIFT
     if _VM_ASSET is False:
         return None
     if _VM_ASSET is not None:
@@ -1614,21 +1951,79 @@ def _viewmodel_asset():
     if data.get("schema") != "ae.mesh/1":
         raise ValueError("%s: schema must be ae.mesh/1" % path)
     raw_faces = data["faces"]
-    m = Mesh()
-    m.verts = [tuple(float(c) for c in v) for v in data["verts"]]
-    m.faces = [(tuple(f[0]), tuple(f[1]), 2, True, False) for f in raw_faces]
+    orig_verts = [tuple(float(c) for c in v) for v in data["verts"]]
     meta = data.get("meta", {})
-    sight = tuple(float(c) for c in meta.get("sight", (0.0, 0.181, 0.001)))
-    muzzle = tuple(float(c) for c in meta.get("muzzle", (0.0, 0.083, 0.595)))
-    glass_size = tuple(float(c) for c in meta.get("glass_size", (0.035, 0.041)))
-    _vm_asset_hands(m)
-    mag_shift = [0.0] * len(m.verts)
-    for fi in meta.get("mag_faces", ()):
-        if 0 <= fi < len(raw_faces):
-            for vi in raw_faces[fi][0]:
-                if 0 <= vi < len(mag_shift):
-                    mag_shift[vi] = 1.0
-    _VM_ASSET = (m, sight, muzzle, mag_shift, glass_size, _reticle_image())
+    mag_set = {fi for fi in meta.get("mag_faces", ()) if 0 <= fi < len(raw_faces)}
+
+    m = Mesh()
+    m.verts = list(orig_verts)
+    m.faces = [
+        (tuple(f[0]), tuple(f[1]), 2, True, False)
+        for fi, f in enumerate(raw_faces) if fi not in mag_set
+    ]
+    sight = tuple(float(c) for c in meta.get("sight", (0.0, 0.191, -0.010)))
+    muzzle = tuple(float(c) for c in meta.get("muzzle", (0.0, 0.086, 0.422)))
+    glass_size = tuple(float(c) for c in meta.get("glass_size", (0.040, 0.050)))
+    _vm_asset_rhand(m)
+
+    # Extract magazine as its own compact sub-mesh + measure its exact chute axis.
+    mag_mesh = None
+    mag_axis = (0.0, -0.963, 0.270)
+    mag_grip = (0.0, -0.155, 0.130)
+    if mag_set:
+        mag_mesh = Mesh()
+        vmap = {}
+        for fi in sorted(mag_set):
+            f = raw_faces[fi]
+            idx = []
+            for vi in f[0]:
+                ni = vmap.get(vi)
+                if ni is None:
+                    ni = len(mag_mesh.verts)
+                    vmap[vi] = ni
+                    mag_mesh.verts.append(orig_verts[vi])
+                idx.append(ni)
+            mag_mesh.faces.append((tuple(idx), tuple(f[1]), 2, True, False))
+        ys = [v[1] for v in mag_mesh.verts]
+        y_lo, y_hi = min(ys), max(ys)
+        span = max(1e-4, y_hi - y_lo)
+        top_v = [v for v in mag_mesh.verts if v[1] >= y_hi - span * 0.22]
+        bot_v = [v for v in mag_mesh.verts if v[1] <= y_lo + span * 0.22]
+        tc = tuple(sum(v[k] for v in top_v) / max(1, len(top_v)) for k in range(3))
+        bc = tuple(sum(v[k] for v in bot_v) / max(1, len(bot_v)) for k in range(3))
+        dv = (bc[0] - tc[0], bc[1] - tc[1], bc[2] - tc[2])
+        dl = math.sqrt(dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]) or 1.0
+        mag_axis = (dv[0] / dl, dv[1] / dl, dv[2] / dl)
+        mag_grip = (
+            tc[0] + dv[0] * 0.56,
+            tc[1] + dv[1] * 0.56,
+            tc[2] + dv[2] * 0.56,
+        )
+
+    lhand_mesh = _vm_asset_lhand()
+    bolt_shift = [0.0] * len(m.verts)
+    bolt_faces = meta.get("bolt_faces", ())
+    if bolt_faces:
+        for fi in bolt_faces:
+            if 0 <= fi < len(raw_faces):
+                for vi in raw_faces[fi][0]:
+                    if 0 <= vi < len(bolt_shift):
+                        bolt_shift[vi] = 1.0
+    else:
+        for f in raw_faces:
+            pts = [m.verts[vi] for vi in f[0]]
+            n = len(pts)
+            cx = sum(p[0] for p in pts) / n
+            cy = sum(p[1] for p in pts) / n
+            cz = sum(p[2] for p in pts) / n
+            if cx < -0.0285 and 0.094 <= cy <= 0.113 and 0.160 <= cz <= 0.192:
+                for vi in f[0]:
+                    bolt_shift[vi] = 1.0
+    _VM_BOLT_SHIFT = bolt_shift
+    _VM_ASSET = (
+        m, sight, muzzle, mag_mesh, glass_size, _reticle_image(),
+        lhand_mesh, mag_axis, mag_grip,
+    )
     return _VM_ASSET
 
 
@@ -1702,13 +2097,21 @@ def _vm_mesh(reloading=False, p=1.0):
     P(m, 0.040, 0.044, 0.008, C["lens"], (0.0, 0.135, 0.076))
     P(m, 0.006, 0.006, 0.004, C["dot"], (0.0, 0.135, 0.070), em=True)
     P(m, 0.014, 0.014, 0.020, C["rail"], (0.030, 0.135, 0.13))
-    # ── magazine (drops out during a reload) ──
-    drop = 0.0
+    # ── magazine (ejects out, then fresh magazine rises in during a reload) ──
+    mag_dy, mag_dz, show_mag = 0.0, 0.0, True
     if reloading:
-        drop = 0.22 * _smooth(0.30, 0.62, p) * (1.0 - _smooth(0.62, 0.72, p))
-    P(m, 0.048, 0.135, 0.075, C["mag"], (0.0, -0.115 - drop, 0.045), rx=-10.0,
-      seg=0.02, tex=_vm_ribs, skip=("top",))
-    P(m, 0.052, 0.014, 0.080, C["rail"], (0.0, -0.185 - drop, 0.030))
+        if p < 0.34:
+            u = _smooth(0.16, 0.34, p)
+            mag_dy, mag_dz = -0.34 * u, 0.09 * u
+        elif p < 0.38:
+            show_mag = False
+        elif p < 0.58:
+            u = 1.0 - _smooth(0.38, 0.58, p)
+            mag_dy, mag_dz = -0.34 * u, 0.09 * u
+    if show_mag:
+        P(m, 0.048, 0.135, 0.075, C["mag"], (0.0, -0.115 + mag_dy, 0.045 + mag_dz), rx=-10.0,
+          seg=0.02, tex=_vm_ribs, skip=("top",))
+        P(m, 0.052, 0.014, 0.080, C["rail"], (0.0, -0.185 + mag_dy, 0.030 + mag_dz))
     # ── grip / trigger ──
     P(m, 0.044, 0.115, 0.070, C["grip"], (0.0, -0.115, -0.115), rx=14.0,
       seg=0.02, tex=_vm_stipple, skip=("top",))
@@ -1819,10 +2222,22 @@ _VK_LOWER = dict(spine=6, head_p=-4, head_y=55,
                  lsh_p=26, lsh_r=50, lel=28, rsh_p=20, rsh_r=44, rel=24,
                  lhip_p=56, lhip_r=12, lkn=96, rhip_p=40, rkn=76,
                  body_p=-52, body_r=6)
-# Solved so his back is on the ballast (a bent knee used to prop him 13 cm up).
+# Solved so his back is on the ballast with natural relaxed bent knees and resting arms.
 _VK_SETTLED = dict(body_p=-84, body_r=4, spine=-6, head_p=-14, head_y=85,
-                   lsh_p=18, lsh_r=58, lel=18, rsh_p=6, rsh_r=62, rel=12,
-                   lhip_p=12, lhip_r=12, lkn=16, rhip_p=10, rhip_r=8, rkn=12)
+                   lsh_p=22, lsh_r=54, lel=28, rsh_p=10, rsh_r=58, rel=24,
+                   lhip_p=32, lhip_r=14, lkn=36, rhip_p=24, rhip_r=10, rkn=28)
+# Brief tired glance/nod at the step right before the round lands.
+_VK_STEP_GLANCE = dict(spine=8, spine_r=0, twist=-6, head_p=4, head_y=-16,
+                       lsh_p=8, lsh_r=12, lel=18, rsh_p=12, rsh_r=12, rel=20,
+                       lhip_p=12, lkn=22, rhip_p=8, rkn=18, body_p=0, body_r=0)
+# Deep hunkered cover under suppressing fire: low squat, chin tucked, both
+# forearms raised shielding head/neck (elbows flared clear of torso).
+_VK_PINNED_COVER = dict(
+    POSES["cover_tight"],
+    spine=46.0, spine_r=4.0, twist=-10.0, head_p=28.0, head_y=-12.0,
+    lsh_p=116.0, lsh_r=24.0, lel=116.0, rsh_p=112.0, rsh_r=24.0, rel=112.0,
+    lhip_p=102.0, lkn=122.0, rhip_p=92.0, rkn=116.0, body_p=4.0, lift=0.0,
+)
 # The overrun death falls toward the train: a forward drop, not the catch.
 _VK_FAIL_LOWER = dict(body_p=58, spine=10, head_p=-6, head_y=-10,
                       lsh_p=60, lsh_r=30, lel=30, rsh_p=50, rsh_r=24,
@@ -1833,11 +2248,10 @@ _VK_FAILED = dict(body_p=84, body_r=-8, spine=11, head_p=-20, head_y=70,
                   lhip_p=-4, lhip_r=6, lkn=8, rhip_p=-2, rhip_r=10, rkn=12)
 
 _DEATH_D = DOWN_AT - HIT_AT
-# (seconds after the hit, relative size): the last breath is barely a breath
-_BREATHS = ((2.30, 1.0), (3.95, 0.6), (5.60, 0.3))
-_CIG_D = 3.10               # the cigarette slips from his lips after breath one
+# (seconds after the hit, relative size): three shrinking cold-air breath plumes
+_BREATHS = ((2.20, 1.0), (3.80, 0.6), (5.40, 0.3))
+_CIG_D = 3.00               # the cigarette slips from his lips into the snow
 _SPRAY_O = (11.3, 0.8)    # x/z where the exit spray starts on the ballast
-_PRINT_D = 6.30             # Biribel lifts his hand: the print stays on the coat
 _VSUP_START = 0.55          # hands take the weight
 _VSUP_FULL = _DEATH_D       # body is on the ballast
 
@@ -1878,14 +2292,11 @@ def _keyed_pose(d, t):
 
 def _keyed_pose_keys(d, t):
     """The canon death keys at ``d`` seconds after the hit."""
-    # Freeze the run exactly where the round lands: letting the run cycle keep
-    # ticking through the hit threw a 12 deg/frame knee pop on top of the
-    # reaction blend.
-    run = pose_run(HIT_AT * 8.4, lean=20)
+    start = _VK_STEP_GLANCE
     if d <= 0.0:
-        return run
+        return start
     if d < 0.14:
-        return blend(run, _VK_RECOIL, _smooth(0.0, 0.14, d))
+        return blend(start, _VK_RECOIL, _smooth(0.0, 0.14, d))
     if d < 0.45:
         return blend(_VK_RECOIL, _VK_BUCKLE, _smooth(0.14, 0.45, d))
     if d < 0.70:
@@ -1948,7 +2359,7 @@ def _volkov_fail_state(d, t, fail_pos, fail_yaw, delay=0.0):
     """(pos, pose, yaw, joints) for the overrun death, frozen at fail_pos."""
     ahead, _m, _p = _volkov_at(min(SHOT_AT + 0.25, DURATION), delay)
     run_yaw = _w.yaw_to(fail_pos, ahead)
-    yaw = _w.yaw_mix(run_yaw, fail_yaw, _smooth(0.0, 0.35, d))
+    yaw = _w.yaw_mix(run_yaw, fail_yaw, _smooth(0.0, 0.42, d))
     pos = (fail_pos[0], _ground_at(fail_pos[2]), fail_pos[2])
     pose = _fail_pose(d, t)
     pose["lift"] = 0.0
@@ -1959,19 +2370,85 @@ def _volkov_fail_state(d, t, fail_pos, fail_yaw, delay=0.0):
 
 def _volkov_pose(mode, phase, t):
     if mode == "cover":
+        if t >= SHOT_AT + 0.70 and t < HIT_AT:
+            k = _smooth(SHOT_AT + 0.70, SHOT_AT + 1.05, t)
+            p = blend(pose_run(phase, lean=16), _VK_STEP_GLANCE, k)
+            # Brief tired nod toward Biribel right before the round lands
+            nod = _bump(t - SHOT_AT, 1.05, 1.24, 1.44)
+            p["head_p"] = p.get("head_p", 0.0) + 10.0 * nod
+            return p
         return dict(POSES["cover"])
     if mode == "run":
+        if t >= SHOT_AT + 0.70 and t < HIT_AT:
+            k = _smooth(SHOT_AT + 0.70, SHOT_AT + 1.05, t)
+            return blend(pose_run(phase, lean=18), _VK_STEP_GLANCE, k)
         return pose_run(phase, lean=20)
     return _keyed_pose(max(0.0, t - HIT_AT), t)
+
+
+def _volkov_flinch_k(age):
+    """Asymmetric flinch envelope (0..1): fast 70 ms snap, damped 480 ms settle."""
+    if age < 0.0 or age >= 0.55:
+        return 0.0
+    if age < 0.07:
+        return _smooth(0.0, 0.07, age)
+    return (1.0 - _smooth(0.07, 0.55, age)) ** 1.4
+
+
+def _apply_volkov_pinned(pose, mode, t, pin_k, flinch_k, motion=1.0):
+    """Layer readable pinned-under-fire animation over cover or sprint poses."""
+    if pin_k <= 0.01 and flinch_k <= 0.01:
+        return pose
+    p = dict(pose)
+    if mode == "cover":
+        hunk = dict(_VK_PINNED_COVER)
+        # Tense breathing + slight shoulder tremble while pinned in cover.
+        heave = math.sin(t * 7.2) * motion
+        hunk["spine"] += 2.2 * heave
+        hunk["lsh_p"] += 2.5 * heave
+        hunk["rsh_p"] += 2.5 * heave
+        # Brief cautious peek every ~2.4 s when no round just hit beside him.
+        cy = (t % 2.4) / 2.4
+        peek = _bump(cy, 0.55, 0.72, 0.90) * (1.0 - flinch_k) * motion
+        if peek > 0.0:
+            hunk["spine"] -= 10.0 * peek
+            hunk["head_p"] -= 16.0 * peek
+            hunk["head_y"] += 18.0 * peek
+            hunk["lsh_p"] -= 12.0 * peek
+            hunk["rsh_p"] -= 10.0 * peek
+        p = blend(p, hunk, pin_k)
+    else:
+        # Low combat crouch-sprint: drops CoM, tucks chin, left arm shields head.
+        p["spine"] = p.get("spine", 20.0) + (44.0 - p.get("spine", 20.0)) * pin_k
+        p["head_p"] = p.get("head_p", 0.0) + 18.0 * pin_k
+        p["lhip_p"] = p.get("lhip_p", 0.0) + 28.0 * pin_k
+        p["rhip_p"] = p.get("rhip_p", 0.0) + 28.0 * pin_k
+        p["lkn"] = min(124.0, p.get("lkn", 0.0) + 38.0 * pin_k)
+        p["rkn"] = min(124.0, p.get("rkn", 0.0) + 38.0 * pin_k)
+        p["lsh_p"] = p.get("lsh_p", 0.0) + (114.0 - p.get("lsh_p", 0.0)) * pin_k
+        p["lsh_r"] = p.get("lsh_r", 0.0) + (24.0 - p.get("lsh_r", 0.0)) * pin_k
+        p["lel"] = p.get("lel", 0.0) + (112.0 - p.get("lel", 0.0)) * pin_k
+        p["rel"] = p.get("rel", 0.0) + (70.0 - p.get("rel", 0.0)) * pin_k
+    if flinch_k > 0.01:
+        p["spine"] = p.get("spine", 0.0) + 11.0 * flinch_k
+        p["spine_r"] = p.get("spine_r", 0.0) + 7.0 * flinch_k
+        p["head_p"] = p.get("head_p", 0.0) + 14.0 * flinch_k
+        p["lsh_p"] = p.get("lsh_p", 0.0) + 12.0 * flinch_k
+        p["rsh_p"] = p.get("rsh_p", 0.0) + 12.0 * flinch_k
+        p["lel"] = min(132.0, p.get("lel", 0.0) + 10.0 * flinch_k)
+        p["rel"] = min(132.0, p.get("rel", 0.0) + 10.0 * flinch_k)
+    return p
 
 
 # ── Biribel's catch ──────────────────────────────────────────────────────
 _BIRI_BRACE = dict(POSES["kneel"], spine=34, head_p=18,
                    lsh_p=52, lel=48, rsh_p=44, rel=52)
-# Leans well over him: he lies flat on the ballast, not propped up.
-_BIRI_HOLD = dict(POSES["kneel"], spine=48, head_p=-30,
+# Leans over Volkov looking DOWN into his face (head_p positive = nod down).
+_BIRI_HOLD = dict(POSES["kneel"], spine=42, head_p=6,
                   lhip_p=96, lkn=112, rhip_p=-10, rkn=108,
                   lsh_p=40, lel=45, rsh_p=36, rel=50)
+# Yard3D opening rig yaw for START_YAW = 27.0 (facing the siding & Signal Box).
+_YARD_BODY_YAW = 153.0
 
 
 def _look_angles(pos, yaw, target, twist_max=24.0, head_max=46.0, share=0.35):
@@ -1982,15 +2459,9 @@ def _look_angles(pos, yaw, target, twist_max=24.0, head_max=46.0, share=0.35):
 
 def catch_right_target(chest, c):
     """World target of Biribel's right hand ``c`` cine-seconds in: the
-    shoulder/chest grip, then pressed on the wound, then lifted away."""
+    shoulder/chest grip, then eased off before The Turn."""
     r_target = (chest[0] + 0.22, chest[1] + 0.08, chest[2] + 0.12)
-    press = _smooth(5.2, 5.9, c) * (1.0 - _smooth(_PRINT_D + 2.55 - 0.4,
-                                                   _PRINT_D + 2.55 + 0.3, c))
-    if press > 0.0:
-        wound = (chest[0] + 0.12, chest[1] + 0.13, chest[2] + 0.07)
-        r_target = tuple(r_target[i] + (wound[i] - r_target[i]) * press
-                         for i in range(3))
-    lift = _smooth(_PRINT_D + 2.55 + 0.3, _PRINT_D + 2.55 + 0.9, c)
+    lift = _smooth(CINE_SHOT3_END - 0.5, CINE_SHOT3_END + 0.2, c)
     if lift > 0.0:
         up = (chest[0] + 0.16, chest[1] + 0.40, chest[2] + 0.14)
         r_target = tuple(r_target[i] + (up[i] - r_target[i]) * lift
@@ -1999,7 +2470,7 @@ def catch_right_target(chest, c):
 
 
 def _biribel_catch_state(t, vstate):
-    """Grounded approach, then a side vigil: beside the chest, not the head."""
+    """Grounded approach, side vigil, Turn reaction, and Rise to Yard3D."""
     c = t - SHOT_AT
     if c < BIRI_RUN_AT:
         return None
@@ -2007,78 +2478,107 @@ def _biribel_catch_state(t, vstate):
     hum = _hum(("biribel", OUTFIT_GUARD))
     route = _cache.get("biri_route")
     if route is None:
-        # From the carriage side of the lamp, along the platform lip: he is
-        # already running when the round lands, not standing beside the body.
         route = _w.path([(16.4, 1.45), (14.7, 1.28), (13.85, 1.18),
                          (12.95, 0.85), (12.45, 0.62)], smooth=0.10)
         _cache["biri_route"] = route
-    # A sprint that eases into the kneel: speed falls to zero at the body.
     u = clamp((c - BIRI_RUN_AT) / (BIRI_ARRIVE - BIRI_RUN_AT), 0.0, 1.0)
     dist = route.length * (1.0 - (1.0 - u) ** 1.6)
     (rx, _ry, rz), yaw = route(dist)
     pos = (rx, _ground_at(rz), rz)
     pose = pose_run(dist / 2.1 * 2.0 * math.pi, lean=24 + 10 * u)
     pose["rifle_p"] = 0.0
-    if c >= 3.20:
-        # settle at his chest, on the near side of the body; held 0.4 m off
-        # until the falling body is down, or it sweeps through his shoulders
-        ks = _smooth(3.20, 3.65, c)
+    if c >= 2.55:
+        ks = _smooth(2.55, 2.95, c)
         down = 1.0 - _smooth(0.35, 0.90, vj["chest"][1])
-        x = pos[0] + (12.20 + 0.40 * (1.0 - down) - pos[0]) * ks
+        x = pos[0] + (12.20 + 0.35 * (1.0 - down) - pos[0]) * ks
         z = pos[2] + (0.55 - pos[2]) * ks
         pos = (x, _ground_at(z), z)
-    if c >= 3.10:
-        k = _smooth(3.10, 3.45, c)
+    if c >= 2.50:
+        k = _smooth(2.50, 2.90, c)
         chest_t = (vj["chest"][0], 0.0, vj["chest"][2])
         pose = blend(pose, _BIRI_BRACE, k)
         yaw = _w.yaw_mix(yaw, _w.yaw_to(pos, chest_t), k)
-    if c >= 3.55:
-        pose = blend(pose, _BIRI_HOLD, _smooth(3.55, 4.35, c))
-    if c >= 4.35:
-        # Grief in the shoulders: uneven breaths that catch.  Applied before
-        # the reaches, so the IK keeps both hands where they are.
-        k = _smooth(4.35, 5.2, c) * (1.0 - 0.6 * _smooth(VIG_BACK_AT,
-                                                         VIG_BACK_AT + 0.7, c))
-        heave = math.sin(c * 2.3) + 0.45 * math.sin(c * 5.3 + 1.1)
-        pose["spine"] = pose.get("spine", 0.0) + 2.4 * heave * k
-        pose["head_p"] = pose.get("head_p", 0.0) + 3.0 * heave * k
+    if c >= 2.70:
+        pose = blend(pose, _BIRI_HOLD, _smooth(2.70, 3.05, c))
+    if c >= 3.90 and c < CINE_SHOT3_END:
+        k = _smooth(3.90, 4.7, c) * (1.0 - _smooth(CINE_SHOT3_END - 0.5,
+                                                     CINE_SHOT3_END, c))
+        heave = math.sin(c * 2.1) + 0.40 * math.sin(c * 4.7 + 1.1)
+        pose["spine"] = pose.get("spine", 0.0) + 2.2 * heave * k
+        pose["head_p"] = pose.get("head_p", 0.0) + 2.6 * heave * k
     pos = (pos[0], _ground_at(pos[2]), pos[2])
-    if c >= 3.10:
-        k = _smooth(3.10, 3.50, c)
+    if c >= 2.65 and c < CINE_SHOT3_END:
+        k = _smooth(2.65, 3.10, c) * (1.0 - _smooth(CINE_SHOT3_END - 0.4,
+                                                     CINE_SHOT3_END, c))
         tw, hy = _look_angles(pos, yaw, vj["head"])
         pose["twist"] = pose.get("twist", 0.0) + tw * k
         pose["head_y"] = pose.get("head_y", 0.0) + hy * k
-        # head_p is authored in _BIRI_HOLD; do not pitch from the root
-    # He sees Ucilev: lets go of the body and straightens onto his knees,
-    # so the glare is an upright head, not one rolled over the body.  (The
-    # death-beat gate's hand checks end long before this.)
-    rise = _smooth(VIG_BACK_AT + 0.25, VIG_ANGRY_AT + 0.15, c)
+    # Shot 4 (The Turn): release the body and straighten onto his knees,
+    # eyes snapping upward toward the signal tower.
+    rise = _smooth(CINE_SHOT3_END, CINE_SHOT3_END + 0.75, c)
     if rise > 0.0:
         pose = blend(pose, POSES["kneel"], rise)
-    # the shoulder grip waits for the body to land: a reach into a chest
-    # still tipping over runs the forearm through it
-    kr_r = _smooth(3.75, 4.25, c) * (1.0 - rise) * \
+    kr_r = _smooth(2.60, 3.05, c) * (1.0 - rise) * \
         (1.0 - _smooth(0.32, 0.50, vj["chest"][1]))
     if kr_r > 0.0:
         r_target = catch_right_target(vj["chest"], c)
         pr = _w.reach(hum, pose, "r", r_target, pos, yaw)
         pose = blend(pose, pr, kr_r)
-    kr_l = _smooth(4.05, 4.55, c) * (1.0 - rise)
+    kr_l = _smooth(2.65, 3.10, c) * (1.0 - rise)
     if kr_l > 0.0:
         hand = vj["lhand"]
         l_target = (hand[0] + 0.02, hand[1] + 0.02, hand[2] + 0.04)
-        pl = _w.reach(hum, pose, "l", l_target, pos, yaw)
+        pl = _w.reach(hum, pose, "l", l_target, pos, yaw,
+                      pole=(0.45, -0.35, 0.85))
         pose = blend(pose, pl, kr_l)
-    look = _smooth(VIG_BACK_AT, VIG_BACK_AT + 0.7, c)
-    if look > 0.0:
-        # Eyes up to the signal tower: the one thing he does with the silence.
-        tw, hy = _look_angles(pos, yaw, TOWER_KNEE, twist_max=20.0,
-                              head_max=60.0, share=0.45)
-        pose["twist"] = pose.get("twist", 0.0) + tw * look
-        pose["head_y"] = pose.get("head_y", 0.0) + (hy - pose.get("head_y", 0.0) * 0.0) * look
-        pose["head_p"] = pose.get("head_p", 0.0) - 10.0 * look
-        # anger: the chin comes down into a glare at the tower
-        pose["head_p"] += 13.0 * _smooth(VIG_ANGRY_AT, VIG_ANGRY_AT + 0.25, c)
+    if c >= CINE_SHOT3_END:
+        look = _smooth(CINE_SHOT3_END + 0.12, CINE_SHOT3_END + 0.72, c) * (
+            1.0 - _smooth(CINE_SHOT5_END, CINE_SHOT5_END + 0.45, c))
+        if look > 0.0:
+            tw, hy = _look_angles(pos, yaw, TOWER_KNEE, twist_max=22.0,
+                                  head_max=56.0, share=0.45)
+            pose["twist"] = pose.get("twist", 0.0) + tw * look
+            pose["head_y"] = pose.get("head_y", 0.0) + hy * look
+            pose["head_p"] = pose.get("head_p", 0.0) - 16.0 * look
+            # Settle the chin slightly down into a hard glare at the tower
+            pose["head_p"] += 6.0 * _smooth(CINE_SHOT3_END + 0.65,
+                                            CINE_SHOT3_END + 1.05, c)
+    # Shot 6 (Rise & Handoff to Yard3D): stand up from Volkov's body, turn
+    # toward the siding/Signal Box (_YARD_BODY_YAW = 153 deg matching Yard3D's
+    # START_YAW=27), step to START_POS (12.0, 0.04, -0.9), and bring the K9
+    # smoothly into a solved two-handed tactical hold with a bolt-rack beat.
+    if c >= CINE_SHOT5_END:
+        stand = _smooth(CINE_SHOT5_END, CINE_SHOT5_END + 1.15, c)
+        aim_k = _smooth(CINE_SHOT5_END + 1.05, CINE_SHOT5_END + 2.15, c)
+        k9_hum = _hum(("biribel", OUTFIT_GUARD), flags=("rifle",))
+        ready_base = dict(POSES["stand"], spine=6.0, twist=18.0, head_y=-16.0,
+                          head_p=2.0, lhip_p=10.0, lkn=14.0, rhip_p=-8.0, rkn=12.0)
+        aim_base = dict(POSES["stand"], spine=10.0, twist=28.0, head_y=-24.0,
+                        head_p=4.0, lhip_p=12.0, lkn=16.0, rhip_p=-10.0, rkn=14.0)
+        k9_ready = _hold_cached(k9_hum, ready_base, "k9", "ready",
+                                key=("biri_train_k9", "ready"))
+        k9_aim = _hold_cached(k9_hum, aim_base, "k9", "aim",
+                              key=("biri_train_k9", "aim"))
+        held = blend(k9_ready, k9_aim, aim_k)
+        # Subtle charging-handle rack timed to the rifle_rack cue (18.85 s)
+        rack = _bump(c, CINE_SHOT5_END + 0.72, CINE_SHOT5_END + 0.92,
+                     CINE_SHOT5_END + 1.18)
+        if rack > 0.0:
+            held = dict(held)
+            held["lsh_p"] = held.get("lsh_p", 0.0) - 10.0 * rack
+            held["lel"] = held.get("lel", 0.0) + 18.0 * rack
+            held["rifle_p"] = held.get("rifle_p", 0.0) - 5.0 * rack
+        pose = blend(pose, held, stand)
+        step = _smooth(CINE_SHOT5_END + 0.40, CINE_SHOT5_END + 2.40, c)
+        if 0.02 < step < 0.98:
+            gait = pose_run(step * math.pi * 2.4, lean=8.0)
+            leg_w = math.sin(step * math.pi) * 0.55
+            for lk in ("lhip_p", "lkn", "rhip_p", "rkn", "lank", "rank"):
+                pose[lk] = pose.get(lk, 0.0) + (gait.get(lk, 0.0) - pose.get(lk, 0.0)) * leg_w
+        sx = pos[0] + (12.0 - pos[0]) * step
+        sz = pos[2] + (-0.9 - pos[2]) * step
+        pos = (sx, _ground_at(sz), sz)
+        yaw = _w.yaw_mix(yaw, _YARD_BODY_YAW, stand)
     return pos, yaw, pose
 
 
@@ -2237,6 +2737,8 @@ class TrainScene:
         # Platform pressure / consequences.
         self.volkov_delay = 0.0
         self.volkov_pinned = False
+        self.volkov_pin_k = 0.0
+        self.volkov_flinch_t = -9.0
         self.volkov_threats = 0
         self.overrun = False
         self.kills = 0
@@ -2261,6 +2763,17 @@ class TrainScene:
         self._vstate = None
         self._bstate = None
         self._fstate = None
+        # Tactical cover movement, viewmodel sway inertia & setpiece props
+        self.lat = 0.0
+        self.crouch = 0.0
+        self.lean_roll = 0.0
+        self.sway_x = 0.0
+        self.sway_y = 0.0
+        self.barrel_heat = 0.0
+        self._last_hurt_t = -9.0
+        self._cover_hint_uses = 0
+        self._was_crouched = False
+        self.props = _tc.TrainCombatProps()
 
     # ── lifecycle ──────────────────────────────────────────────────────
     def begin(self, stage_resume=False):
@@ -2278,6 +2791,16 @@ class TrainScene:
         STATE.m6_train_guards_left = 0
         STATE.m6_train_death = False
         STATE.m6_volkov_dead = False
+        # Guarantee enough K-9 ammo for the stretched 3-act firefight
+        mag_sz = int(getattr(STATE, "k9_mag_size", 30) or 30)
+        if getattr(STATE, "k9_ammo_in_mag", 0) < mag_sz // 2:
+            STATE.k9_ammo_in_mag = mag_sz
+        STATE.k9_spare_mags = max(int(getattr(STATE, "k9_spare_mags", 0)), 6)
+        try:
+            from . import yard_hud as _uh
+            _uh.reset_hud()
+        except Exception:
+            pass
         self.guards = [_make_guard(i, s) for i, s in enumerate(_GUARD_SLOTS)]
         if STATE.player is not None:
             self.yaw = BASE_YAW
@@ -2294,15 +2817,32 @@ class TrainScene:
                 pygame.mouse.set_pos((WIDTH // 2, HEIGHT // 2))
         except Exception:
             pass
+        self._grab(True)
         try:
             self.prepare()
         except Exception:
             pass
         return True
 
+    def _grab(self, on):
+        try:
+            from mobile import is_android as _is_android
+            if _is_android():
+                return
+        except Exception:
+            pass
+        try:
+            if pygame.display.get_init() and pygame.display.get_surface() is not None:
+                pygame.event.set_grab(bool(on))
+                pygame.mouse.set_visible(not on)
+                pygame.mouse.get_rel()
+        except Exception:
+            pass
+
     def prepare(self):
         _renderer()
         hurtvignette()          # built here, not on the frame of the first hit (~40 ms)
+        _fire3d.prewarm()       # bake flame/smoke/ember plates before the fight
         _hum(("biribel", OUTFIT_GUARD))
         _hum("volkov")
         _hum("ucilev")
@@ -2353,14 +2893,18 @@ class TrainScene:
             # frame it first appears - which is exactly an emotional close-up
             # or the death beat, where a hitch reads worst.
             spot = (PLAYER_POS[0] + 2.0, 0.0, PLAYER_POS[2] + 2.0)
-            for hum in _cache["hum"].values():
-                if hum is None:
-                    continue
-                keep = getattr(hum, "_expression", "neutral")
-                for expr in ("neutral", "sad", "surprised", "worried", "angry"):
-                    hum._expression = expr
-                    r.add_humanoid(hum, POSES["stand"], spot, 0.0, rifle_on=True)
-                hum._expression = keep
+            if hasattr(r, "warm_rigs"):
+                r.warm_rigs(_cache["hum"].values(),
+                            ("neutral", "sad", "surprised", "worried", "angry"))
+            else:
+                for hum in _cache["hum"].values():
+                    if hum is None:
+                        continue
+                    keep = getattr(hum, "_expression", "neutral")
+                    for expr in ("neutral", "sad", "surprised", "worried", "angry"):
+                        hum._expression = expr
+                        r.add_humanoid(hum, POSES["stand"], spot, 0.0, rifle_on=True)
+                    hum._expression = keep
             r.begin()
         except Exception:
             try:
@@ -2377,6 +2921,7 @@ class TrainScene:
         self.audio = None
         self.started = False
         self.done = False
+        self._grab(False)
         self.t = 0.0
         self.firing = False
         self.aiming = False
@@ -2424,6 +2969,8 @@ class TrainScene:
         self.guards = []
         self.volkov_delay = 0.0
         self.volkov_pinned = False
+        self.volkov_pin_k = 0.0
+        self.volkov_flinch_t = -9.0
         self.volkov_threats = 0
         self.overrun = False
         self.kills = 0
@@ -2448,6 +2995,22 @@ class TrainScene:
         self._vstate = None
         self._bstate = None
         self._fstate = None
+        self.lat = 0.0
+        self.crouch = 0.0
+        self.lean_roll = 0.0
+        self.sway_x = 0.0
+        self.sway_y = 0.0
+        self.barrel_heat = 0.0
+        self._last_hurt_t = -9.0
+        self._cover_hint_uses = 0
+        self._was_crouched = False
+        try:
+            from . import yard_hud as _uh
+            _uh.reset_hud()
+        except Exception:
+            pass
+        if hasattr(self, "props") and self.props is not None:
+            self.props.reset()
         # The subtitle widget is module-owned and driven by THIS scene's clock
         # (int(t * 1000)).  A redeploy rewinds t to 0, so any line left in the
         # widget's history is stamped in the dead run's timebase - a future
@@ -2497,6 +3060,7 @@ class TrainScene:
             except Exception:
                 pass
         self.firing = False
+        self._grab(False)
         try:
             from . import flow as _flow
             _flow.on_train_done(result)
@@ -2513,11 +3077,27 @@ class TrainScene:
         if paused:
             self.firing = False
             self.aiming = False
+        self._grab(self.active() and not paused and not self.dying and not self.volkov_failed)
 
     # ── input ──────────────────────────────────────────────────────────
     def handle_event(self, event):
         if not self.active() or self.dying or self.volkov_failed:
             return False
+        if event.type == pygame.MOUSEMOTION:
+            if self.t >= CONTROL_AT and self.t < CUT_AT:
+                dx, dy = event.rel
+                sens = 0.11 * (1.0 - 0.38 * self.ads)
+                old_y, old_p = self.yaw, self.pitch
+                self.yaw = clamp(self.yaw - dx * sens,
+                                 BASE_YAW - YAW_LIMIT, BASE_YAW + YAW_LIMIT)
+                self.pitch = clamp(self.pitch - dy * sens,
+                                   BASE_PITCH - PITCH_LIMIT,
+                                   BASE_PITCH + PITCH_LIMIT)
+                self.sway_x = clamp(self.sway_x + (self.yaw - old_y) * 0.0038,
+                                    -0.028, 0.028)
+                self.sway_y = clamp(self.sway_y + (self.pitch - old_p) * 0.0028,
+                                    -0.020, 0.020)
+            return True
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             self.firing = True
             return True
@@ -2534,14 +3114,9 @@ class TrainScene:
             if event.key == pygame.K_r:
                 self._begin_reload()
                 return True
-            if event.key == pygame.K_e and self.t >= 2.0:
-                self.force_finish("skip")
-                return True
-            if event.key in (pygame.K_SPACE, pygame.K_RETURN) and self.t >= 2.0:
-                self.force_finish("skip")
-                return True
-            if event.key == pygame.K_h:
-                self.force_finish("skip")
+            if event.key == pygame.K_TAB:
+                from . import yard_hud as U
+                U.peek_objective()
                 return True
         return False
 
@@ -2557,6 +3132,22 @@ class TrainScene:
         if not self.active():
             return
         dt = clamp(float(getattr(STATE, "dt", 1.0 / 60.0)), 0.0, 0.05)
+        if not self.dying and self.t >= CONTROL_AT and self.t < CUT_AT:
+            try:
+                from mobile import aim_assist as _mob_aa, is_mobile as _is_mob_t3d
+                if _is_mob_t3d():
+                    _ey, _yw, _pt = self._eye()
+                    _fw = _forward(_yw, _pt)
+                    _mob_aa.apply_3d_aim_assist(
+                        self, dt,
+                        enemies=self.guards,
+                        camera=(_ey, v_add(_ey, _fw), 68.0 - 15.0 * self.ads),
+                        yaw_sign=-1.0, pitch_sign=1.0,
+                        yaw_clamp=(BASE_YAW - YAW_LIMIT, BASE_YAW + YAW_LIMIT),
+                        pitch_clamp=(BASE_PITCH - PITCH_LIMIT, BASE_PITCH + PITCH_LIMIT),
+                    )
+            except Exception:
+                pass
         if self.dying:
             # The world freezes on the last fight frame while the 3D death
             # camera and body play out.  Only the death clock advances.
@@ -2565,6 +3156,7 @@ class TrainScene:
             self.shake = max(self.shake * 0.96, 0.20 * (1.0 - _smooth(0.0, 0.8, self.death_t)))
             if self.death_t >= 2.2 and not self.death_requested:
                 self.death_requested = True
+                self._grab(False)
                 # Hand the frozen frame to the death screen explicitly; the
                 # train no longer owns the GAME update once the terminal is up.
                 STATE.m6_train_active = False
@@ -2584,6 +3176,7 @@ class TrainScene:
                 self.sparks = []
             if self.fail_t >= 1.8 and not self.fail_requested:
                 self.fail_requested = True
+                self._grab(False)
                 STATE.m6_train_active = False
                 STATE.m6_train_death = True
                 STATE.m6_train_result = "failed"
@@ -2598,23 +3191,62 @@ class TrainScene:
         self._frame += 1
         STATE.m6_train_time = self.t
 
+        # Tactical cover controls: A/D lateral shift behind barricade, C/Ctrl/S crouch
+        move_dir = 0.0
+        want_crouch = 0.0
+        if keys is not None and CONTROL_AT <= self.t < CUT_AT:
+            try:
+                if keys[pygame.K_a] or keys[pygame.K_LEFT]:
+                    move_dir -= 1.0
+                if keys[pygame.K_d] or keys[pygame.K_RIGHT]:
+                    move_dir += 1.0
+                if (keys[pygame.K_c] or keys[pygame.K_LCTRL]
+                        or keys[pygame.K_RCTRL] or keys[pygame.K_s]):
+                    want_crouch = 1.0
+            except Exception:
+                pass
+        if self.t >= CUT_AT:
+            want_crouch = 0.0
+            move_dir = 0.0
+        if move_dir != 0.0:
+            spd = COVER_LAT_SPEED * (0.58 if want_crouch > 0.5 else 1.0)
+            self.lat = clamp(self.lat + move_dir * spd * dt,
+                             COVER_LAT_MIN, COVER_LAT_MAX)
+        c_rate = CROUCH_RATE if want_crouch > self.crouch else CROUCH_RATE * 1.15
+        self.crouch = clamp(
+            self.crouch + (want_crouch - self.crouch) * min(1.0, dt * c_rate),
+            0.0, 1.0)
+        if self.crouch > 0.60 and not self._was_crouched:
+            self._was_crouched = True
+            self._cover_hint_uses += 1
+        elif self.crouch < 0.25:
+            self._was_crouched = False
+        want_roll = (-2.6 * move_dir * self._motion())
+        self.lean_roll += (want_roll - self.lean_roll) * min(1.0, dt * 9.0)
+        # Damped viewmodel turn-sway recovery + barrel heat cooling
+        self.sway_x *= max(0.0, 1.0 - dt * 11.0)
+        self.sway_y *= max(0.0, 1.0 - dt * 11.0)
+        self.barrel_heat = max(0.0, self.barrel_heat - dt * 0.36)
+
+        self.props.update(self.t, dt, self.audio, shot_at=SHOT_AT)
+
         # Sight blend: raise fast, lower a touch slower (ADS = RMB).
-        want_ads = 1.0 if (self.aiming and not self.reloading) else 0.0
+        want_ads = 1.0 if (self.aiming and not self.reloading
+                           and self.crouch < 0.55) else 0.0
         rate = 11.0 if want_ads > self.ads else 7.0
         self.ads = clamp(self.ads + (want_ads - self.ads) * min(1.0, dt * rate),
                          0.0, 1.0)
 
         if self.t >= CONTROL_AT:
-            mx, my = mouse if mouse is not None else get_scaled_mouse()
-            # Zoomed aim needs a tighter mouse gain, or ADS overshoots.
-            sens = 1.0 - 0.22 * self.ads
-            # engine3d's screen-right is -x at yaw 0 (right = up x fwd), so
-            # add to yaw to look left.  Negate x to keep mouse-right = look-right.
-            want_yaw = BASE_YAW - (mx - WIDTH / 2) / (WIDTH * 0.5) * YAW_LIMIT * sens
-            want_pitch = BASE_PITCH + (HEIGHT / 2 - my) / (HEIGHT * 0.5) * PITCH_LIMIT * sens
-            self.yaw = clamp(want_yaw, BASE_YAW - YAW_LIMIT, BASE_YAW + YAW_LIMIT)
-            self.pitch = clamp(want_pitch, BASE_PITCH - PITCH_LIMIT,
-                               BASE_PITCH + PITCH_LIMIT)
+            if mouse is not None:
+                mx, my = mouse
+                # Deterministic test/tool cursor override.
+                sens = 1.0 - 0.22 * self.ads
+                want_yaw = BASE_YAW - (mx - WIDTH / 2) / (WIDTH * 0.5) * YAW_LIMIT * sens
+                want_pitch = BASE_PITCH + (HEIGHT / 2 - my) / (HEIGHT * 0.5) * PITCH_LIMIT * sens
+                self.yaw = clamp(want_yaw, BASE_YAW - YAW_LIMIT, BASE_YAW + YAW_LIMIT)
+                self.pitch = clamp(want_pitch, BASE_PITCH - PITCH_LIMIT,
+                                   BASE_PITCH + PITCH_LIMIT)
             if self.firing:
                 self._fire()
 
@@ -2622,11 +3254,12 @@ class TrainScene:
         # Recoil recovers once the trigger lets go: fast at first, then easing
         # (a burst climbs, then settles back toward the aim point).
         idle = self.t - self.last_fire
-        if idle > 0.06:
-            rec = 9.0 * dt + self.recoil_p * 4.0 * dt
+        if idle > 0.06 or self.crouch > 0.60:
+            cover_mul = 1.8 if self.crouch > 0.60 else 1.0
+            rec = (9.0 * dt + self.recoil_p * 4.0 * dt) * cover_mul
             self.recoil_p = max(0.0, self.recoil_p - rec)
-            self.recoil_y -= self.recoil_y * min(1.0, 7.0 * dt)
-            self.spread = max(0.0, self.spread - 2.4 * dt)
+            self.recoil_y -= self.recoil_y * min(1.0, 7.0 * dt * cover_mul)
+            self.spread = max(0.0, self.spread - 2.4 * dt * cover_mul)
         self.shake = max(0.0, self.shake - dt * 3.2)
         self.hurt = max(0.0, self.hurt - dt)
         self._update_reload(dt)
@@ -2641,18 +3274,27 @@ class TrainScene:
         if (self.cine_pending_shot and not self.ucilev_fired
                 and self.t >= HIT_AT):
             self._ucilev_fire()
-        # The shot's aftermath: ringing ears, the distant report, the body.
+        # The shot's aftermath: silence drop into wind + tinnitus, distant report,
+        # snow footsteps, cloth catch, body thud, cold breaths, doors, bolt, K9 rack.
         for ev, at, call in (("tinnitus", HIT_AT + 0.12, "tinnitus"),
-                             ("report", HIT_AT + 0.95, "report"),
-                             ("thud", DOWN_AT + SLOW_LAG - 0.05, "thud")):
+                             ("report", HIT_AT + 0.75, "report"),
+                             ("cloth", HIT_AT + 1.25, "cloth"),
+                             ("thud", DOWN_AT + SLOW_LAG - 0.05, "thud"),
+                             ("bolt", SHOT_AT + CINE_SHOT3_END + 0.08 + SLOW_LAG, "bolt_cycle"),
+                             ("rack", SHOT_AT + CINE_SHOT5_END + 0.85 + SLOW_LAG, "rifle_rack")):
             if (self.ucilev_fired and self.t >= at and ev not in self._ev):
                 self._ev.add(ev)
                 if self.audio:
                     getattr(self.audio, call)()
+        if (self.ucilev_fired and self.t >= SHOT_AT + 2.55
+                and "biri_step" not in self._ev):
+            self._ev.add("biri_step")
+            if self.audio:
+                self.audio.step("snow", 0.34)
         # The squad is heard before it is seen: the truck in the yard, its
         # tailgate, and every station door as a Guard pushes it open.
         if self.t < SHOT_AT:
-            for ev, at, call in (("truck", 0.05, "truck_arrive"),
+            for ev, at, call in (("truck", TRUCK_START_T + 0.05, "truck_arrive"),
                                  ("tailgate", TRUCK_GATE_T[0], "tailgate")):
                 if self.t >= at and ev not in self._ev:
                     self._ev.add(ev)
@@ -2669,11 +3311,17 @@ class TrainScene:
             self._ev.add("doors")
             if self.audio:
                 self.audio.doors()
+            try:
+                audio.play_music("assets/music/ost/08_i_chose_the_many.mp3",
+                                 volume=0.38, fade_ms=2600)
+            except Exception:
+                pass
         if self.t >= DEPART_AT + SLOW_LAG and "depart" not in self._ev:
             self._ev.add("depart")
             if self.audio:
+                self.audio.restore_depart_bed()
                 self.audio.depart()
-        if self.t >= DOWN_AT + SLOW_LAG + 1.15 and "breath" not in self._ev:
+        if self.t >= HIT_AT + 2.25 + SLOW_LAG and "breath" not in self._ev:
             self._ev.add("breath")
             if self.audio:
                 self.audio.breath()
@@ -2835,29 +3483,75 @@ class TrainScene:
             return
         src = (g["pos"][0], g["pos"][1] + 1.38, g["pos"][2])
         eye, _yaw, _pitch = self._eye()
-        # Fire at the head and shoulders: a tracer that lands beside the player
-        # still reads as a near miss, but cover is respected.
-        dst = (eye[0] + math.sin(self.t * 8.3 + g["slot"] * 1.7) * 0.75,
-               eye[1] - 0.18,
-               eye[2] + math.cos(self.t * 6.1 + g["slot"] * 2.3) * 0.75)
-        if self._cover_blocks(src, dst):
-            g["burst_next"] = self.t + 0.30
-            return
+        kind = g.get("kind", "rifle")
+        # Designated Guards visibly suppress Volkov's cover lane when pinned
+        # (Marksmen always threaten Biribel to force snap-aim or ducking).
+        suppress_volkov = (
+            self.t >= CONTROL_AT + 1.5
+            and kind != "marksman"
+            and (self.volkov_pinned and g["slot"] % 2 == 1
+                 or (not self.volkov_pinned and g["slot"] % 4 == 0))
+        )
+        if suppress_volkov:
+            vpos, _vm, _vp = _volkov_at(self.t, self.volkov_delay)
+            j1 = (_drip(self.t * 37.0, g["slot"]) - 0.5) * 1.15
+            j2 = (_drip(self.t * 53.0, g["slot"] + 3) - 0.5) * 0.70
+            dst = (vpos[0] + j1, vpos[1] + 1.18 + abs(j2) * 0.35,
+                   max(3.3, vpos[2] - 0.65 + j2 * 0.4))
+        else:
+            # Fire at the head and shoulders: cover is respected.
+            dst = (eye[0] + math.sin(self.t * 8.3 + g["slot"] * 1.7) * 0.75,
+                   eye[1] - 0.18,
+                   eye[2] + math.cos(self.t * 6.1 + g["slot"] * 2.3) * 0.75)
+            if self._cover_blocks(src, dst):
+                g["burst_next"] = self.t + 0.30
+                return
         g["burst_left"] = max(0, int(g.get("burst_left", 0)) - 1)
         g["last_shot_t"] = self.t
         gap = float(prof.get("gap", 0.1))
         g["burst_next"] = self.t + (gap if g["burst_left"] else 0.45)
         if self.audio:
-            self.audio.guard_shot()
-            if _drip(self.t * 60.0, g["slot"]) < 0.45:
+            if kind == "heavy":
+                self.audio.heavy_shot()
+            elif kind == "marksman":
+                self.audio.marksman_crack()
+            else:
+                self.audio.guard_shot()
+            if not suppress_volkov and _drip(self.t * 60.0, g["slot"]) < 0.45:
                 self.audio.whiz()
-        col = (255, 208, 150) if g.get("kind") != "marksman" else (222, 236, 255)
+        col = ((255, 202, 136) if kind == "heavy" else
+               (196, 232, 255) if kind == "marksman" else (255, 214, 156))
+        if suppress_volkov:
+            self.tracers.append((self.t, src, dst, col))
+            self.props.add_volkov_impact(
+                self.t, dst, int(self.t * 97 + g["slot"] * 13) & 0xFFF)
+            self.volkov_flinch_t = self.t
+            return
+        # Tucked behind the sandbag/crate barricade: rounds smash into cover!
+        if self.crouch > 0.60:
+            fwd_base = _forward(BASE_YAW, 0.0)
+            rgt_base = _right(BASE_YAW)
+            crgt = (-rgt_base[0], 0.0, -rgt_base[2])
+            jit = (_drip(self.t * 71.0, g["slot"]) - 0.5) * 0.70
+            imp = (
+                eye[0] + fwd_base[0] * 1.42 + crgt[0] * jit,
+                _tc.COVER_TOP_Y - 0.04 + (_drip(self.t * 43.0, g["slot"]) - 0.5) * 0.14,
+                eye[2] + fwd_base[2] * 1.42 + crgt[2] * jit,
+            )
+            self.tracers.append((self.t, src, imp, col))
+            self.props.add_cover_hit(
+                self.t, imp, int(self.t * 113 + g["slot"] * 17) & 0xFFF)
+            if self.audio:
+                self.audio.cover_hit()
+            self.shake = max(self.shake, 0.14)
+            return
         self.tracers.append((self.t, src, dst, col))
         p = STATE.player
         if p is not None:
             damage = int(g.get("burst_damage", _GUARD_DAMAGE))
             p.hp = max(PLAYER_HP_FLOOR, p.hp - damage)
             self.hurt = max(self.hurt, 0.20 + damage * 0.022)
+            self._last_hurt_t = self.t
             _e, yaw_v, _pv = self._eye()
             bearing = (_w.yaw_to(eye, g["pos"]) - yaw_v + 180.0) % 360.0 - 180.0
             self.dmg_marks.append((self.t, bearing))
@@ -2903,6 +3597,7 @@ class TrainScene:
         if self.t < CONTROL_AT or self.t >= SHOT_AT:
             self.volkov_pinned = False
             self.volkov_threats = 0
+            self.volkov_pin_k = max(0.0, self.volkov_pin_k - dt * 6.0)
             return
         living = self._living(posted=True)
         self.volkov_threats = living
@@ -2910,6 +3605,12 @@ class TrainScene:
         if self.volkov_pinned:
             self.volkov_delay = min(VOLKOV_DELAY_MAX,
                                     self.volkov_delay + dt * VOLKOV_DELAY_RATE)
+        want_pin = 1.0 if (self.volkov_pinned and self.t < SHOT_AT - 0.6) else 0.0
+        pin_rate = 7.5 if want_pin > self.volkov_pin_k else 4.2
+        self.volkov_pin_k = clamp(
+            self.volkov_pin_k + (want_pin - self.volkov_pin_k) * min(1.0, dt * pin_rate),
+            0.0, 1.0,
+        )
         if (living == 0 and self.t > CONTROL_AT and self.cleared_t < 0.0
                 and any(g.get("active") for g in self.guards)):
             self.cleared_t = self.t
@@ -2925,16 +3626,40 @@ class TrainScene:
                + 0.35 * math.sin(self.t * 1.3) * self._motion() * sway)
         pitch = (self.pitch + self.recoil_p + self.kick * (0.9 - 0.32 * self.ads)
                  + 0.2 * math.sin(self.t * 1.7) * self._motion() * sway)
-        eye = (PLAYER_POS[0], PLAYER_POS[1] + PLAYER_EYE, PLAYER_POS[2])
-        shk = self.shake * 0.05
+        rgt = _right(BASE_YAW)
+        crgt = (-rgt[0], 0.0, -rgt[2])     # renderer screen-right
+        eye_y = PLAYER_POS[1] + PLAYER_EYE - CROUCH_DROP * self.crouch
+        eye = (PLAYER_POS[0] + crgt[0] * self.lat,
+               eye_y,
+               PLAYER_POS[2] + crgt[2] * self.lat)
+        shk_scale = 1.0
+        try:
+            from core.user_settings import SETTINGS
+            shk_scale = clamp(float(getattr(SETTINGS, "shake_scale", 100)) / 100.0,
+                              0.0, 1.5)
+        except Exception:
+            pass
+        shk = self.shake * 0.05 * shk_scale
         if shk:
             eye = (eye[0] + math.sin(self.t * 61.0) * shk,
                    eye[1] + math.sin(self.t * 47.0 + 2.0) * shk,
                    eye[2])
         return eye, yaw, pitch
 
+    def _reduced_motion(self):
+        return bool(getattr(STATE, "reduced_motion", False))
+
     def _motion(self):
-        return 0.0 if getattr(STATE, "reduced_motion", False) else 1.0
+        return 0.0 if self._reduced_motion() else 1.0
+
+    def _flash_scale(self):
+        try:
+            from core.user_settings import SETTINGS
+            if getattr(SETTINGS, "flash_reduction", False):
+                return 0.35
+        except Exception:
+            pass
+        return 1.0
 
     def _begin_reload(self):
         if self.reloading:
@@ -2993,7 +3718,7 @@ class TrainScene:
         return self._update_reload(dt)
 
     def _fire(self):
-        if self.dying or self.reloading or self.t < CONTROL_AT:
+        if self.dying or self.reloading or self.t < CONTROL_AT or self.crouch > 0.65:
             return
         now = self.t
         if now - self.last_fire < FIRE_INTERVAL:
@@ -3009,6 +3734,7 @@ class TrainScene:
         STATE.k9_ammo_in_mag -= 1
         STATE.shots_fired = getattr(STATE, "shots_fired", 0) + 1
         self.flash_t = now
+        self.barrel_heat = min(1.0, self.barrel_heat + 0.11)
         if self.audio:
             self.audio.shot()
 
@@ -3027,10 +3753,47 @@ class TrainScene:
         self.recoil_y += (_drip(seq, 7) - 0.5) * 0.36 * ads_k
         self.spread = min(0.9, self.spread + 0.15)
         self._eject_brass(now, eye, aim_yaw, seq)
+
+        def _apply_blast_damage(g, dmg, hit_dir, explosive=False):
+            g["hp"] -= dmg
+            g["hit_t"] = now
+            g["hit_dir"] = hit_dir
+            g["flinch"] = 0.42
+            g["burst_next"] = max(g.get("burst_next", 0.0), now + 0.45)
+            if g["hp"] <= 0 and g.get("alive"):
+                g["alive"] = False
+                g["dead_t"] = now
+                g["dead_land"] = None
+                g["burst_left"] = 0
+                g["moving"] = False
+                g["track"] = 1 if explosive else 0
+                g["dead_yaw"] = _w.yaw_to((g["pos"][0], 0.0, g["pos"][2]),
+                                          (eye[0], 0.0, eye[2]))
+                self.hit_mark = now
+                self.hit_kind = "kill"
+                self.kills += 1
+                STATE.hostiles_killed = getattr(STATE, "hostiles_killed", 0) + 1
+                if self._living() == 0:
+                    self.cleared_t = now
+
         hit = self._hitscan(eye, fwd)
         world = _world_hit(eye, fwd)
+        prop_max = min(hit[1] if hit is not None else 90.0,
+                       world[0] if world is not None else 90.0)
+        prop_hit = self.props.try_hit(
+            now, eye, fwd, prop_max, self.guards, self.audio,
+            TRUCK_X, _truck_z(now), TRUCK_HALF_L, _apply_blast_damage)
         muzzle = self._muzzle_world()
-        if hit is not None and (world is None or hit[1] <= world[0] + 0.05):
+        if prop_hit is not None:
+            _pd, end, pkind = prop_hit
+            STATE.shots_hit = getattr(STATE, "shots_hit", 0) + 1
+            self.hit_mark = now
+            if pkind == "drum":
+                self.hit_kind = "kill"
+                self.shake = max(self.shake, 0.85)
+            else:
+                self.hit_kind = "hit"
+        elif hit is not None and (world is None or hit[1] <= world[0] + 0.05):
             g, t_hit = hit
             head = bool(self.last_hit_head)
             point = (eye[0] + fwd[0] * t_hit, eye[1] + fwd[1] * t_hit,
@@ -3050,6 +3813,8 @@ class TrainScene:
             fn = math.hypot(fwd[0], fwd[2]) or 1.0
             g["hit_dir"] = (fwd[0] / fn, fwd[2] / fn)
             g["flinch"] = 0.24 * float(_guard_profile(g.get("kind")).get("flinch", 1.0))
+            # Suppressing fire knocks a Guard off rhythm and protects Volkov
+            g["burst_next"] = max(g.get("burst_next", 0.0), now + 0.22)
             STATE.shots_hit = getattr(STATE, "shots_hit", 0) + 1
             if self.audio:
                 self.audio.impact(True)
@@ -3180,14 +3945,19 @@ class TrainScene:
         self.ucilev_fire_t = self.t
         STATE.m6_volkov_dead = True
         if self.audio:
-            self.audio.crack()
+            self.audio.sniper_crack()
+            self.audio.duck_for_shot()
+        try:
+            audio.fade_out_music(180)
+        except Exception:
+            pass
         self.shake = max(self.shake, 1.0)
         vpos, _mode, _phase = _volkov_at(HIT_AT, self.volkov_delay)
         src = (TOWER_KNEE[0], TOWER_KNEE[1] + 0.24, TOWER_KNEE[2])
         dst = (vpos[0], vpos[1] + 1.05, vpos[2])
         self.tracers.append((self.t, src, dst, (236, 242, 255)))
         self.sparks.append((self.t, (vpos[0], vpos[1] + 1.05, vpos[2]),
-                            (176, 44, 44)))
+                            (130, 26, 30)))
 
     def _dynamic_pools(self, r, t):
         """GL floor pools for the spills that move (A5).
@@ -3221,10 +3991,13 @@ class TrainScene:
             out.append({"pos": (TRUCK_X - 0.4, 0.10, hz - 1.3), "range": 3.2,
                         "color": P.SODIUM, "hot": _POOL_HOT,
                         "intensity": 0.50 * lamp})
-        if t < TRUCK_STOP_T:
+        if TRUCK_START_T <= t < TRUCK_STOP_T and len(self.props.broken_headlights) < 2:
             out.append({"pos": (TRUCK_X, 0.10, z + TRUCK_HALF_L + 4.0),
                         "range": 3.4, "color": P.LAMP_WHITE,
                         "hot": (255, 238, 190), "intensity": 0.38})
+        out.extend(self.props.extra_pools(
+            t, TOWER_EYE, is_gl=True,
+            reduced_motion=bool(getattr(STATE, "reduced_motion", False))))
         # torch guards after the departure sweep the ballast
         if t >= DEPART_AT and not self.volkov_failed:
             for i in range(len(_TORCH_GUARDS)):
@@ -3261,18 +4034,36 @@ class TrainScene:
                     self.volkov_delay)
         elif t >= HIT_AT:
             self._vstate = _volkov_death_state(t, self.volkov_delay)
-            if t - SHOT_AT >= 3.05:
+            if t - SHOT_AT >= BIRI_RUN_AT:
                 self._bstate = _biribel_catch_state(t, self._vstate)
         eye, yaw, pitch = self._eye()
         live_eye = None if self.dying else eye
         live_fwd = None if self.dying else _forward(yaw, pitch)
+        flashes = self._flash_lights(t)
+        if t < CUT_AT and not self.dying:
+            flashes = tuple(self.props.extra_lights(
+                t, self._flash_scale(), tower_eye=TOWER_EYE,
+                reduced_motion=self._reduced_motion(),
+            )) + flashes
         _light(r, live_eye if t < CUT_AT else None,
                live_fwd if t < CUT_AT else None, t=t,
-               flashes=self._flash_lights(t),
-               pools=self._dynamic_pools(r, t))
+               flashes=flashes,
+               pools=self._dynamic_pools(r, t),
+               broken_lamps=self.props.broken_lamps,
+               failed=self.volkov_failed)
         self._draw_camera(r, t)
         _sky(r, t * 1000.0)
         r.begin()
+        use_gl = getattr(r, "backend", "") == "gl"
+        if use_gl and t < CUT_AT and _perf.detail() >= 0.70:
+            r.set_sun_shadow((0.40, -0.72, 0.38), (3.5, 0.6, 3.5), 26.0,
+                             k=0.48, col=(0.07, 0.10, 0.22))
+        r.volumetrics = 0.72
+        r.snow_accum = 0.48
+        r.lens_frost = 0.48
+        r.dof_strength = 0.30 * float(getattr(self, "ads", 0.0))
+        r.ground_bounce = (0.50, 0.56, 0.68)
+        r.fog_scatter = ((0.35, 0.28, 0.88), (42, 34, 28))
         del _w.LAST[:]          # probe reads only this frame's actors
         # The platform, station shell and dressing never move before the
         # catch cut, so bake them once: the old per-frame Python packing was
@@ -3290,8 +4081,8 @@ class TrainScene:
             # a brighter, warmer bake used to leave the set reading warmer
             # than the people standing in it.
             from engine3d import Light as _Light
-            r.light = _Light(direction=(-0.46, 0.64, -0.36), ambient=0.41,
-                             diffuse=0.64, sky=0.22, tint=(0.94, 0.95, 1.00))
+            r.light = _Light(direction=(-0.42, 0.70, -0.40), ambient=0.25,
+                             diffuse=0.66, sky=0.18, tint=(0.84, 0.90, 1.06))
             rebuild = _w.static_scene(r, "m6_train_static")
         try:
             if rebuild or not static:
@@ -3337,6 +4128,11 @@ class TrainScene:
                 r.light = normal_light
         self._draw_train_door(r, t)
         self._draw_entrances(r, t)
+        self.props.draw_world(
+            r, t, TOWER_EYE, train_offset=self._train_offset(t),
+            quiet_vigil=(t >= CUT_AT),
+            reduced_motion=bool(getattr(STATE, "reduced_motion", False)),
+            flash_scale=self._flash_scale())
         self._draw_yard_life(r, t)
         self._draw_volkov(r, t)
         self._draw_guards(r, t)
@@ -3344,10 +4140,16 @@ class TrainScene:
         self._draw_biribel(r, t)
         self._draw_fx(r, t)
         self._draw_death_fx(r, t)
-        _w.snow3d(r, t * 1000.0, seed=72, n=max(16, int(55 * _perf.detail())),
-                  spread=20, height=14, speed=1.4)
-        use_gl = getattr(r, "backend", "") == "gl"
+        # Two-band blizzard: mid-field storm + fast wind-driven near flakes
+        _w.snow3d(r, t * 1000.0, seed=72, n=max(24, int(84 * _perf.detail())),
+                  spread=20, height=14, speed=1.7)
+        if t < CUT_AT:
+            _w.snow3d(r, t * 1000.0, seed=79, n=max(12, int(36 * _perf.detail())),
+                      spread=9, height=7, speed=2.4)
         if use_gl:
+            r.wetness = 0.44
+            r.height_fog = (0.022, 0.0, 1.8, FOG)
+            r.char_pop = 0.32 if t < CUT_AT else 0.0
             r.flush_to(r.surface, resolve=False)
         else:
             r.flush(r.surface)
@@ -3376,7 +4178,11 @@ class TrainScene:
                 r.flush(r.surface)
 
         if use_gl:
-            post = {"bloom": 0.28, "bloom_knee": 0.96, "dither_step": DITHER_STEP}
+            post = {
+                "bloom": 0.40 if t < CUT_AT else 0.34,
+                "bloom_knee": 0.78 if t < CUT_AT else 0.86,
+                "dither_step": 0.0,
+            }
             if t >= CUT_AT:
                 post["lut"] = _fx.cine_curve()
             elif not self.dying:
@@ -3389,8 +4195,6 @@ class TrainScene:
                 _grade_play(r.surface, self.wounded)
             _present(r.surface, surface)
         draw_vignette(surface)
-        if t < CUT_AT:
-            draw_scanlines(surface)
         if self.dying:
             self._draw_death_overlay(surface)
         elif self.volkov_failed:
@@ -3443,7 +4247,7 @@ class TrainScene:
         the render scale (called at the top of ``draw``, where *surface* still
         holds the previous frame)."""
         r = _cache.get("r")
-        if r is None or (r.w, r.h) == buffer_size():
+        if r is None or (getattr(r, "_tex_w", r.w), getattr(r, "_tex_h", r.h)) == buffer_size():
             return
         snap = _cache.get("blend_prev")
         if snap is None or snap.get_size() != surface.get_size():
@@ -3505,7 +4309,8 @@ class TrainScene:
             eye, yaw, pitch = self._eye()
             fwd = _forward(yaw, pitch)
             tgt = v_add(eye, fwd)
-            r.set_camera(eye, tgt, 68.0 - 14.0 * self.ads)
+            r.set_camera(eye, tgt, 68.0 - 15.0 * self.ads,
+                         roll=self.lean_roll * (1.0 - 0.65 * self.ads))
             return
         self._draw_cine_camera(r, t)
 
@@ -3515,160 +4320,108 @@ class TrainScene:
         c = t - SHOT_AT
         tms = c * 1000.0
         hit_ms = (HIT_AT - SHOT_AT) * 1000.0
-        dx, dy, sroll, _px = _fx.shake(tms, hit_ms, 520.0, 0.075)
-        hh = 0.0
-        if c >= CINE_SCOPE_END:
-            hh = 0.010
+        dx, dy, sroll, _px = _fx.shake(tms, hit_ms, 520.0, 0.085)
+        hh = 0.010 if c >= CINE_SHOT1_END else 0.004
         _fx.set_cam(r, tms, eye, tgt, fov, hh=hh, seed=7, roll=roll,
                     shk=(dx, dy, sroll, 0))
 
     def _draw_cine_camera(self, r, t):
-        """Dedicated post-shot cinematic: tower, scope, impact, catch, doors."""
+        """Dedicated 6-shot post-shot cinematic (~21.5 s)."""
         c = t - SHOT_AT
-        if c < CINE_TOWER_END:
-            # Establish the signal tower and the sniper on it.  Framed on the
-            # roof line, not the cabin: at 38 deg he was a speck on a black
-            # slab, and the shot has to say who is holding the rifle.
-            k = _smooth(0.0, CINE_TOWER_END, c)
-            # Low and from the platform, looking UP at the cabin: the sniper
-            # reads against the sky with the lit window behind him, and the
-            # slow push-up-and-in makes the angle feel like a threat.
-            eye = (10.4 + 0.9 * k, 2.55 + 0.25 * k, 4.6)
-            self._cam(r, t, eye, (TOWER_KNEE[0] - 0.2 * k, TOWER_KNEE[1] + 0.40,
-                               TOWER_KNEE[2]), 26 - 3 * k)
-            return
-        if c < CINE_SCOPE_END:
-            # Down the scope: track Volkov's upper body.  Clamp tracking at
-            # HIT_AT so the scope freezes on the impact.  The eye sits at the
-            # cabin window: from inside the cabin, a cabin face wins the sort
-            # and the shot is a grey disc.
-            vt = min(SHOT_AT + c, HIT_AT)
-            vpos_live = _volkov_at(vt, self.volkov_delay)[0]
-            # Chest height - and the same height the round arrives at, so the
-            # reticle sits on the point the story hits.
-            tgt = (vpos_live[0], vpos_live[1] + 1.12, vpos_live[2])
-            dh = t - HIT_AT
-            if dh > 0.0:
-                # The rifle kicks the glass up and the body buckles under it:
-                # the view jumps, then drifts down after the falling chest
-                # instead of freezing on an empty point.
-                _p, _q, _y, vj = _volkov_death_state(t, self.volkov_delay)
-                ch = vj["chest"]
-                follow = _smooth(0.05, 0.30, dh)
-                kick = 0.34 * math.exp(-dh / 0.07) * (1.0 - math.exp(-dh / 0.012))
-                tgt = (tgt[0] + (ch[0] - tgt[0]) * follow,
-                       tgt[1] + (ch[1] - tgt[1]) * follow + kick,
-                       tgt[2] + (ch[2] - tgt[2]) * follow)
-            # A slow breath on the eye: the same man is holding the shot, not
-            # a locked-off tripod.
-            sway = (0.03 * math.sin((t - SHOT_AT) * 1.7),
-                    0.02 * math.sin((t - SHOT_AT) * 2.3 + 1.1))
-            eye = (TOWER_EYE[0] + sway[0], TOWER_EYE[1],
-                   TOWER_EYE[2] + sway[1])
-            # 16 deg is a real spotter's lens: at 22 the subject was a
-            # hand-sized figure on an empty bed of ballast.
-            self._cam(r, t, eye, tgt, 16)
-            return
-        # From here the camera stands on the track side of the platform lip,
-        # in front of the safety chain and clear of the gantry mast at
-        # (13, 1.8).  The old platform-side eye looked THROUGH that chain:
-        # a 3.9 m bar and a post crossed the body for the whole beat.
         if t >= HIT_AT:
             _vp, _vq, _vy, vj = _volkov_death_state(t, self.volkov_delay)
             chest, head = vj["chest"], vj["head"]
         else:
             vp = _volkov_at(min(t, HIT_AT - 0.01), self.volkov_delay)[0]
-            chest = (vp[0], vp[1] + 1.0, vp[2])
+            chest = (vp[0], vp[1] + 1.05, vp[2])
             head = (vp[0], vp[1] + 1.65, vp[2])
-        if c < VIG_ANGRY_END:
-            self._vigil_camera(r, t, c, chest, head)
-            return
-        # Reveal: cut wide on the door close, then crane up and back as the
-        # carriage slides out, so the yard it leaves behind - the siding,
-        # the signal box, the torch Guards coming down the strip - opens up
-        # beyond the pair, who end small at the bottom of the frame.
-        k = _smooth(CINE_CATCH_END + 0.4, DURATION - SHOT_AT, c)
-        k = k * k * (3.0 - 2.0 * k)
-        eye = (9.00 - 4.0 * k, 2.25 + 4.95 * k, 2.72 + 4.68 * k)
-        tgt = (12.30 + 2.2 * k, 1.05 - 0.65 * k, -0.20 - 4.3 * k)
-        self._cam(r, t, eye, tgt, 60.0 - 8.0 * k)
 
-    def _vigil_camera(self, r, t, c, chest, head):
-        """The wordless vigil as a short cut sequence: a push-in on the pair,
-        the cigarette in the snow, both faces, the bloody hand, then back out
-        as Biribel looks up toward the tower."""
-        if c < VIG_IMPACT_END:
-            # Impact: low and close at hip height, same side of the line as
-            # the push-in, so the fall reads whole - knees, hands, chest -
-            # and Biribel slides into the frame beside him.
-            k = _smooth(CINE_SCOPE_END, VIG_IMPACT_END, c)
-            live = (0.5 * (chest[0] + head[0]),
-                    0.6 * chest[1] + 0.4 * head[1],
-                    0.5 * (chest[2] + head[2]))
-            roll = 1.6 * (1.0 - _smooth(0.0, 0.5, t - HIT_AT))                 if t >= HIT_AT else 0.0
-            self._cam(r, t, (9.85 + 0.15 * k, 1.25 - 0.05 * k, 2.60 - 0.10 * k),
-                      live, 46.0, roll=roll)
+        if c < CINE_SHOT1_END:
+            # Shot 1 (0.0-2.8 s): Almost Made It -> Shock Impact.
+            # Front 3/4 from the open carriage doorway side, offset so the
+            # sniper round slashes in on a stark upper-right diagonal into
+            # Volkov's chest while Biribel sprints into frame from the right.
+            k = _smooth(0.0, CINE_SHOT1_END, c)
+            eye = (9.85 + 0.38 * k, 1.22 - 0.14 * k, -1.62 + 0.22 * k)
+            live = (0.45 * chest[0] + 0.55 * head[0],
+                    0.42 * chest[1] + 0.58 * head[1],
+                    0.50 * chest[2] + 0.50 * head[2])
+            roll = 1.9 * (1.0 - _smooth(0.0, 0.55, t - HIT_AT)) if t >= HIT_AT else 0.0
+            self._cam(r, t, eye, live, 48.0 - 3.0 * k, roll=roll)
             return
-        if c < VIG_CIG_AT:
-            # One continuous push-in from the track side (cut in mid-move).
-            k = _smooth(CINE_SCOPE_END, VIG_CIG_AT, c)
-            eye = (9.60 - 0.40 * k, 1.95 - 0.17 * k, 2.66 + 0.14 * k)
-            live = (0.5 * (chest[0] + head[0]),
-                    0.55 * chest[1] + 0.45 * head[1],
-                    0.5 * (chest[2] + head[2]))
-            k2 = _smooth(0.40, 5.00, c)
-            rest = (11.65, 0.75, 0.64)
-            tgt = tuple(live[i] * (1.0 - k2) + rest[i] * k2 for i in range(3))
-            roll = 1.2 * (1.0 - _smooth(0.0, 0.45, t - HIT_AT))                 if t >= HIT_AT else 0.0
-            self._cam(r, t, eye, tgt, 44.0 + 3.0 * k, roll=roll)
+
+        if c < CINE_SHOT2_END:
+            # Shot 2 (2.8-9.5 s): The Catch & Wordless Vigil (3 paced beats).
+            if c < 5.8:
+                # 2A (2.8-5.8 s): Warm low eye-level two-shot with generous
+                # headroom for Biribel and bottom margin for Volkov's face.
+                k = _smooth(CINE_SHOT1_END, 5.8, c)
+                eye = (9.95 + 0.18 * k, 1.06 - 0.04 * k, 2.96 - 0.16 * k)
+                tgt = (11.72, 0.66 - 0.03 * k, 0.64)
+                self._cam(r, t, eye, tgt, 43.0 - 2.0 * k,
+                          roll=0.35 * math.sin(c * 0.7))
+            elif c < 7.7:
+                # 2B (5.8-7.7 s): Intimate close-up on Volkov's face, ember & hands.
+                k = _smooth(5.8, 7.7, c)
+                eye = (10.75 + 0.07 * k, 0.78 - 0.03 * k, 2.34 - 0.12 * k)
+                tgt = (11.58, 0.30 - 0.02 * k, 0.78)
+                self._cam(r, t, eye, tgt, 34.0 - 2.0 * k,
+                          roll=0.25 * math.sin(c * 0.6))
+            else:
+                # 2C (7.7-9.5 s): Stillness - gentle pull-back before the doors shut.
+                k = _smooth(7.7, CINE_SHOT2_END, c)
+                eye = (9.65 - 0.20 * k, 1.08 + 0.04 * k, 2.75 + 0.18 * k)
+                tgt = (11.74, 0.70, 0.60)
+                self._cam(r, t, eye, tgt, 43.0 + 1.0 * k)
             return
-        j = 0.5 * math.sin(c * 0.9)      # a hand-held breath on every insert
-        if c < VIG_FACES_AT:
-            # Insert: the cigarette smouldering in the snow beside his head.
-            k = _smooth(VIG_CIG_AT, VIG_FACES_AT, c)
-            cp = (head[0] - 0.28, _BALLAST_Y + 0.05, head[2] + 0.02)
-            self._cam(r, t, (cp[0] - 0.75 + 0.12 * k, 0.36, cp[2] + 0.95),
-                         (cp[0] + 0.04, cp[1] + 0.06, cp[2]), 30.0,
-                         roll=0.8 * j)
+
+        if c < CINE_SHOT3_END:
+            # Shot 3 (9.5-13.0 s): Doors Shut, Warmth Dies & Train Departs.
+            # Positioned IN FRONT of the platform safety chain (z <= 2.64) so
+            # nothing crosses the lens, framing Biribel & Volkov lower-left and
+            # the closing train doorway right-center.
+            k = _smooth(CINE_SHOT2_END, CINE_SHOT3_END, c)
+            eye = (9.15 - 0.20 * k, 1.24 + 0.14 * k, 2.62)
+            tgt = (11.60 + 0.10 * k, 1.00 + 0.08 * k, -0.75 - 0.20 * k)
+            self._cam(r, t, eye, tgt, 50.0 + 2.0 * k)
             return
-        if c < VIG_REVERSE_AT:
-            # Over Biribel's shoulder, down onto Volkov's face.  The camera
-            # stays on the platform side of the line between the two heads.
-            k = _smooth(VIG_FACES_AT, VIG_REVERSE_AT, c)
-            self._cam(r, t, (10.55 - 0.05 * k, 2.05 - 0.06 * k, -0.60 + 0.05 * k),
-                      (11.45, 0.32, 0.80), 44.0 - 2.0 * k, roll=0.5 * j)
+
+        if c < CINE_SHOT4_END:
+            # Shot 4 (13.0-15.2 s): The Turn.
+            # Heroic medium close-up on Biribel (full headroom, cold moon rim).
+            k = _smooth(CINE_SHOT3_END, CINE_SHOT4_END, c)
+            eye = (10.72 + 0.16 * k, 1.24 - 0.02 * k, 2.26 - 0.18 * k)
+            tgt = (12.18, 1.14 + 0.02 * k, 0.56)
+            self._cam(r, t, eye, tgt, 34.0 - 4.0 * k)
             return
-        if c < VIG_HAND_AT:
-            # The reverse: Biribel's face, over the body, from the platform.
-            k = _smooth(VIG_REVERSE_AT, VIG_HAND_AT, c)
-            self._cam(r, t, (10.60 + 0.05 * k, 1.35 - 0.03 * k, 1.95 - 0.08 * k),
-                      (11.70, 1.02, 0.62), 36.0 - 2.0 * k, roll=0.5 * j)
+
+        if c < CINE_SHOT5_END:
+            # Shot 5 (15.2-18.0 s): Ucilev on the Tower.
+            # Elevated 3/4 profile telephoto framing Ucilev's silhouette with
+            # full headroom, long sniper rifle over the parapet, red beacon,
+            # and warm mullioned cabin window below.
+            k = _smooth(CINE_SHOT4_END, CINE_SHOT5_END, c)
+            eye = (13.35 + 0.28 * k, 8.70 + 0.16 * k, 4.90 + 0.24 * k)
+            tgt = (TOWER_KNEE[0] - 0.08, TOWER_KNEE[1] + 0.56, TOWER_KNEE[2])
+            self._cam(r, t, eye, tgt, 31.0 - 3.0 * k)
             return
-        if c < VIG_BACK_AT:
-            # Insert: the hand on the wound, then lifted, the print left behind.
-            k = _smooth(VIG_HAND_AT, VIG_BACK_AT, c)
-            self._cam(r, t, (10.95 + 0.1 * k, 1.18 - 0.04 * k, 1.30 + 0.05 * k),
-                         (11.46, 0.50, 0.52), 34.0 - 2.0 * k, roll=0.6 * j)
-            return
-        if c < VIG_LOOK_END:
-            # He looks up: low past his head, at Ucilev still kneeling on
-            # the tower roof with the rifle.
-            k = _smooth(VIG_BACK_AT, VIG_LOOK_END, c)
-            self._cam(r, t, (11.15, 0.92 - 0.04 * k, 0.18),
-                      (TOWER_KNEE[0], TOWER_KNEE[1] + 0.55, TOWER_KNEE[2]),
-                      19.0 - 2.0 * k, roll=0.4 * j)
-            return
-        # His face, straight on and level with his eyes, head and shoulders;
-        # his eyeline to the tower passes just beside the lens.  No roll.
-        k = _smooth(VIG_LOOK_END, VIG_ANGRY_END, c)
-        self._cam(r, t, (12.80 - 0.06 * k, 1.40, 1.98 - 0.10 * k),
-                  (12.02, 1.32, 0.64), 28.0)
+
+        # Shot 6 (18.0-21.5 s): Rise & Seamless Handoff to Yard3D.
+        # Glides from low over Biribel's shoulder beside Volkov directly into
+        # Yard3D's exact opening over-the-shoulder framing ((9.96, 1.73, 1.26)
+        # -> (14.50, 1.73, -7.65)) facing the advancing torch Guards & Signal Box.
+        k = _smooth(CINE_SHOT5_END, CINE_SHOT6_END, c)
+        k = k * k * (3.0 - 2.0 * k)
+        eye = (10.25 + (9.96 - 10.25) * k,
+               1.54 + (1.73 - 1.54) * k,
+               2.38 + (1.26 - 2.38) * k)
+        tgt = (12.22 + (14.50 - 12.22) * k,
+               1.22 + (1.73 - 1.22) * k,
+               -0.30 + (-7.65 + 0.30) * k)
+        self._cam(r, t, eye, tgt, 53.0 + 7.0 * k)
 
     def _train_offset(self, t=None):
-        t = self.t if t is None else t
-        if t <= DEPART_AT:
-            return 0.0
-        return _ease(clamp((t - DEPART_AT) / 4.6, 0.0, 1.0)) * 72.0
+        return _train_offset_at(self.t if t is None else t)
 
     def _draw_station(self, r, t):
         # Main depot building with recessed dark brickwork, roof trim, and pillars
@@ -3681,7 +4434,8 @@ class TrainScene:
 
         # Structural steel columns along the platform wall
         for px in (-1.5, 3.0, 7.5, 12.0, 15.5):
-            _w.add(r, box(0.24, 2.4, 0.28, (32, 35, 42), center=(px, 1.2, 8.98)))
+            _w.add(r, box(0.24, 2.4, 0.28, tex("steel", like=(36, 40, 48), tint=True),
+                          center=(px, 1.2, 8.98)))
 
         # Illuminated departure board with frame
         _w.add(r, box(4.4, 1.12, 0.14, (36, 40, 48), center=(-4.8, 2.0, 9.04)))
@@ -3690,13 +4444,16 @@ class TrainScene:
         _w.add(r, box(2.4, 0.05, 0.08, (190, 210, 230), center=(-5.2, 1.95, 8.93), emissive=True))
 
         # Yellow tactile safety strip along the platform edge
-        _w.add(r, box(34.0, 0.02, 0.16, (168, 134, 52), center=(2.0, _SLOT_GROUND + 0.01, 3.15), seg=6))
+        _w.add(r, box(34.0, 0.02, 0.16, tex("concrete", like=(172, 138, 54), tint=True),
+                      center=(2.0, _SLOT_GROUND + 0.01, 3.15), seg=6))
 
         # Platform bollards and a bench to break the long empty edge
         for px in (-7.5, -4.5, -1.5, 5.5, 8.5, 12.5):
-            _w.add(r, box(0.16, 0.72, 0.16, (34, 36, 42), center=(px, _SLOT_GROUND + 0.36, 3.9)))
-            _w.add(r, box(0.22, 0.08, 0.22, (58, 60, 66), center=(px, _SLOT_GROUND + 0.74, 3.9)))
-        _w.add(r, box(1.8, 0.08, 0.45, (62, 54, 42), center=(-5.8, _SLOT_GROUND + 0.42, 6.6)))
+            _w.add(r, box(0.16, 0.72, 0.16, tex("steel", like=(38, 42, 50), tint=True),
+                          center=(px, _SLOT_GROUND + 0.36, 3.9)))
+            _w.add(r, box(0.22, 0.08, 0.22, (64, 68, 76), center=(px, _SLOT_GROUND + 0.74, 3.9)))
+        _w.add(r, box(1.8, 0.08, 0.45, tex("crate", like=(66, 56, 44), tint=True),
+                      center=(-5.8, _SLOT_GROUND + 0.42, 6.6)))
         _w.add(r, box(0.12, 0.40, 0.12, (40, 42, 46), center=(-6.6, _SLOT_GROUND + 0.20, 6.6)))
         _w.add(r, box(0.12, 0.40, 0.12, (40, 42, 46), center=(-5.0, _SLOT_GROUND + 0.20, 6.6)))
 
@@ -3712,10 +4469,12 @@ class TrainScene:
             _w.add(r, box(0.10, 3.6, 0.10, (36, 40, 46), center=(x, 1.8 + _SLOT_GROUND, 7.5)))
             _w.add(r, box(0.12, 0.08, 0.70, (36, 40, 46), center=(x, 3.62 + _SLOT_GROUND, 7.20)))
             _w.add(r, box(0.46, 0.14, 0.34, (P.SODIUM_PALE), center=(x, 3.56 + _SLOT_GROUND, 6.95), emissive=True))
-            r.add_sprite((x, 3.50 + _SLOT_GROUND, 6.95),
-                         _fx.sodium_lamp(t * 1000.0, seed=80 + int(x),
-                                         radius_m=3.1, intensity=0.65),
-                         layer=_fx.FX_LAYER)
+            lid = "street_%d" % ({-10.0: 0, 0.0: 1, 10.0: 2}[x])
+            if lid not in self.props.broken_lamps:
+                r.add_sprite((x, 3.50 + _SLOT_GROUND, 6.95),
+                             _fx.sodium_lamp(t * 1000.0, seed=80 + int(x),
+                                             radius_m=1.45, intensity=0.72),
+                             layer=_fx.FX_LAYER)
 
         # Detailed cargo crates: wooden pallet base, main body, slat trim, and snow cap
         for idx, (cx, cz, hw, hd, top) in enumerate(_CRATES):
@@ -3730,12 +4489,14 @@ class TrainScene:
             _w.add(r, box(hw * 1.94, h - 0.14, hd * 1.94, body_col,
                           center=(cx, _SLOT_GROUND + 0.10 + (h - 0.14) * 0.5, cz), seg=2))
             # Reinforcing horizontal band & top lid
-            _w.add(r, box(hw * 2.02, 0.10, hd * 2.02, trim_col,
+            _w.add(r, box(hw * 2.02, 0.10, hd * 2.02,
+                          tex("steel", like=trim_col, tint=True),
                           center=(cx, _SLOT_GROUND + h * 0.55, cz)))
-            _w.add(r, box(hw * 2.04, 0.08, hd * 2.04, trim_col,
+            _w.add(r, box(hw * 2.04, 0.08, hd * 2.04,
+                          tex("crate", like=trim_col, tint=True),
                           center=(cx, top - 0.03, cz)))
             # Thin snow dusting on top of the crate
-            _w.add(r, box(hw * 1.85, 0.03, hd * 1.85, (185, 195, 210),
+            _w.add(r, box(hw * 1.85, 0.03, hd * 1.85, tex("snow", like=(185, 195, 210)),
                           center=(cx, top + 0.02, cz)))
 
         # Platform construction: poured slab joints, salt bloom, wet patches
@@ -3784,6 +4545,9 @@ class TrainScene:
         m = Mesh()
         add = m.add
         G = _SLOT_GROUND
+
+        # Foreground personal sandbag/crate barricade right in front of Biribel
+        _tc.draw_cover_barricade(add)
 
         # ── roof parapet along the station wall ────────────────────────
         for x in range(-14, 18, 2):
@@ -3991,8 +4755,11 @@ class TrainScene:
         for sx, sz, sw, sh, sd, rows, cols in _YARD_MASSES:
             if not _yaw_vis(sx, sz, yaw_limit):
                 continue  # mass is behind the player
-            add(box(sw, sh, sd, far_col(far_dist(sx, sz)),
-                    center=(sx, sh * 0.5, sz), skip=skip))
+            mat_name = ("brick" if int(abs(sx)) % 3 == 0 else
+                        "metal_rib" if int(abs(sx)) % 3 == 1 else "concrete")
+            add(box(sw, sh, sd,
+                    tex(mat_name, like=far_col(far_dist(sx, sz)), tint=True),
+                    center=(sx, sh * 0.5, sz), seg=3, skip=skip))
             # A lit loading bay and roofline keep the biggest silhouettes from
             # reading as unlit black walls at the yard's focal distance.
             face = sz + sd * 0.5 + 0.04
@@ -4196,16 +4963,20 @@ class TrainScene:
                          layer=_fx.FX_LAYER)
         # street lamps.  B6: a halo may not reach the ground the pool
         # already lights; radius <= mast height * 0.35.
-        for x in (-10.0, 0.0, 10.0):
+        for si, x in enumerate((-10.0, 0.0, 10.0)):
+            if ("street_%d" % si) in self.props.broken_lamps:
+                continue
             r.add_sprite((x, 3.50 + G, 6.95),
-                         _fx.sodium_lamp(tm, seed=80 + int(x), radius_m=1.4,
-                                         intensity=0.65),
+                         _fx.sodium_lamp(tm, seed=80 + int(x), radius_m=1.45,
+                                         intensity=0.72),
                          layer=_fx.FX_LAYER)
         # two hero lamps keep a tapered shaft; the rest are head + halo only
         for hi, x in enumerate((0.0, 10.0)):
+            if ("street_%d" % (hi + 1)) in self.props.broken_lamps:
+                continue
             r.add_sprite((x, 3.50 + G, 6.95),
                          _fx.light_shaft((255, 196, 120), 3.2, 0.34, 1.25,
-                                         tm, seed=90 + hi, intensity=0.16),
+                                         tm, seed=90 + hi, intensity=0.22),
                          layer=_fx.FX_LAYER)
         for hi, x in enumerate((-18.0, 18.0)):
             r.add_sprite((x, 8.0, 11.3),
@@ -4213,7 +4984,10 @@ class TrainScene:
                                          tm, seed=96 + hi, intensity=0.09),
                          layer=_fx.FX_LAYER)
         # canopy work lamps
+        canopy_ids = {-8.0: "canopy_0", 0.0: "canopy_1", 8.0: "canopy_2"}
         for x in (-15.0, -8.0, 0.0, 8.0, 16.0):
+            if canopy_ids.get(x) in self.props.broken_lamps:
+                continue
             r.add_sprite((x, 3.42, 8.55),
                          _fx.sodium_lamp(tm, seed=120 + int(x),
                                          radius_m=1.2, intensity=0.48),
@@ -4285,10 +5059,18 @@ class TrainScene:
         dx = TRAIN_DOOR_X + tx
         z = -2.83
         if closed < 0.98:
-            # The warm vestibule is real now; this is only the doorway spill.
+            # Warm vestibule doorway spill, physically dimming as the doors shut.
             r.add_sprite((dx, 1.9, z + 0.02),
-                         _fx.window_glow((P.SODIUM), 1.15, 1.4, 0.24),
+                         _fx.window_glow((P.SODIUM), 1.15, 1.4, 0.24 * (1.0 - closed)),
                          layer=_fx.FX_LAYER)
+        if t >= SHOT_AT - 1.0 and t < DEPART_AT + 2.5:
+            # Train brake steam drifting under/by the carriage doorway.
+            tm = t * 1000.0
+            for si, sx in enumerate((dx - 0.9, dx - 2.2)):
+                r.add_sprite((sx, 0.28, z + 0.30),
+                             _smoke(tm, seed=310 + si, drift=(0.24, 0.16),
+                                    intensity=0.22, life_ms=2600),
+                             layer=_fx.FX_LAYER)
         if closed > 0.02:
             # two leaves meet at the seam; the last 20 cm lands with the clunk
             off = 0.72 * (1.0 - closed)
@@ -4351,7 +5133,7 @@ class TrainScene:
 
         # The truck: in from the yard behind the carriage, parked after.
         z = _truck_z(t)
-        moving = t < TRUCK_STOP_T
+        moving = TRUCK_START_T <= t < TRUCK_STOP_T
         bob = 0.025 * math.sin(t * 17.0) if moving else 0.006 * math.sin(t * 31.0)
         _add_moved(r, "truck_mesh", _truck_mesh, TRUCK_X, bob, z)
         # tailgate, hinged at the bed edge: up, then dropped to hang
@@ -4360,10 +5142,14 @@ class TrainScene:
                     TRUCK_X, TRUCK_BED_Y + bob, hz)
         front = z + TRUCK_HALF_L + 0.08
         for side in (-1, 1):
-            r.add_sprite((TRUCK_X + side * 0.72, 1.20 + bob, front),
-                         _fx.glow((P.LAMP_WHITE), 0.55, tm,
-                                  intensity=0.95),
-                         layer=_fx.FX_LAYER)
+            if side not in self.props.broken_headlights:
+                _w.add(r, box(0.30, 0.20, 0.05, P.LAMP_WHITE,
+                              center=(TRUCK_X + side * 0.72, 1.20 + bob, front),
+                              emissive=True))
+                r.add_sprite((TRUCK_X + side * 0.72, 1.20 + bob, front + 0.04),
+                             _fx.glow((P.LAMP_WHITE), 0.62, tm,
+                                      intensity=0.98),
+                             layer=_fx.FX_LAYER)
             r.add_sprite((TRUCK_X + side * 0.95, 0.95 + bob, hz - 0.04),
                          _fx.glow((230, 50, 36), 0.22, tm, intensity=0.6),
                          layer=_fx.FX_LAYER)
@@ -4392,7 +5178,7 @@ class TrainScene:
         # the beams through the snow ahead of the cab, and their pool; parked,
         # the beams point up the road behind the station and only the pool
         # can show past the tower
-        if moving:
+        if moving and len(self.props.broken_headlights) < 2:
             r.add_sprite((TRUCK_X, 1.0, front + 3.2),
                          _fx.haze((P.LAMP_WHITE), 3.2, tm, seed=401,
                                   intensity=0.20),
@@ -4409,7 +5195,7 @@ class TrainScene:
             return
         tm = t * 1000.0
         # exhaust and kicked-up snow, thinning out as the train pulls away
-        fade = 1.0 - _smooth(DEPART_AT + 1.0, DEPART_AT + 6.0, t)
+        fade = 1.0 - _smooth(DEPART_AT + 7.0, DEPART_AT + 11.5, t)
         if fade > 0.0:
             for i, hx in enumerate((6.0, 11.0, 16.0, 21.0)):
                 r.add_sprite((hx, 1.4, CARRIAGE_TRACK_Z),
@@ -4471,23 +5257,39 @@ class TrainScene:
         if t >= HIT_AT:
             vstate = self._vstate or _volkov_death_state(t, self.volkov_delay)
             pos, pose, yaw, _j = vstate
-            expr = "surprised" if t - HIT_AT < 0.45 else "sad"
+            d = t - HIT_AT
+            expr = ("surprised" if d < 0.50 else
+                    "worried" if d < 2.40 else
+                    "sad" if d < 5.65 else "closed")
             _w.actor(r, "volkov", pose, pos, yaw, int(t * 1000),
                      seed=91, amp=0.0, rifle_on=False, expression=expr,
-                     hd=True, wound=_wound_stage(t - HIT_AT),
-                     flags=_volkov_flags(t - HIT_AT))
+                     hd=True, wound=_wound_stage(d),
+                     flags=_volkov_flags(d))
             return
         vt = t
         (x, y, z), mode, phase = _volkov_at(vt, self.volkov_delay)
         pose = _volkov_pose(mode, phase, vt)
-        if self.volkov_pinned and mode == "cover":
-            pose = dict(POSES["cover_tight"])
+        flinch_age = t - self.volkov_flinch_t
+        flinch_k = _volkov_flinch_k(flinch_age)
+        pose = _apply_volkov_pinned(
+            pose, mode, vt, self.volkov_pin_k, flinch_k, motion=self._motion())
         (nx, _ny, nz), _m2, _p2 = _volkov_at(
             min(vt + 0.25, DURATION), self.volkov_delay)
         yaw = _w.yaw_to((x, 0.0, z), (nx, 0.0, nz)) if mode == "run" else \
             _w.yaw_to((x, 0.0, z), (TRAIN_DOOR_X, 0.0, -2.0))
+        if mode == "cover" and self.volkov_pin_k > 0.05:
+            yaw = _w.yaw_mix(yaw, yaw - 34.0, self.volkov_pin_k)
+        if SHOT_AT + 0.85 <= vt < HIT_AT:
+            expr = "smile"
+        elif 0.0 <= flinch_age < 0.28:
+            expr = "surprised"
+        elif self.volkov_pin_k > 0.35:
+            expr = "worried"
+        else:
+            expr = "neutral"
         _w.actor(r, "volkov", pose, (x, y, z), yaw, int(vt * 1000),
-                 seed=91, amp=0.5, hd=True, shadow=_shadow_for(z))
+                 seed=91, amp=0.5, expression=expr, hd=True,
+                 shadow=_shadow_for(z))
         if t > 8.0:
             r.add_sprite((x, y + 1.58, z),
                          _w.breath((x, y, z), t * 1000, seed=92, intensity=0.18),
@@ -4584,15 +5386,26 @@ class TrainScene:
                     burst_due = (int(g.get("burst_left", 0)) > 0
                                  and g.get("burst_next", 1e9) - t <= 0.10)
                     if (0.0 <= next_t - t <= telegraph) or burst_due:
-                        r.add_sprite(muzzle,
-                                     _fx.glow((255, 210, 150),
-                                              0.38 if kind != "marksman" else 0.30,
-                                              t * 1000, intensity=0.9),
-                                     layer=_fx.FX_LAYER)
+                        if kind == "marksman":
+                            # Icy-cyan scope glint + thin laser sightline warning!
+                            r.add_sprite(muzzle,
+                                         _fx.glow((176, 228, 255), 0.42,
+                                                  t * 1000, intensity=1.05),
+                                         layer=_fx.FX_LAYER)
+                            aim_pt = (eye[0], eye[1] - 0.15, eye[2])
+                            r.add_line3d(muzzle, aim_pt, (124, 198, 246), 1,
+                                         layer=5)
+                        else:
+                            r.add_sprite(muzzle,
+                                         _fx.glow((255, 210, 150),
+                                                  0.42 if kind == "heavy" else 0.34,
+                                                  t * 1000, intensity=0.92),
+                                         layer=_fx.FX_LAYER)
                     if t - g.get("last_shot_t", -9.0) < 0.055:
                         r.add_sprite(muzzle,
                                      _fx.flash(0, col=(255, 224, 166),
-                                               radius_m=0.30, dur_ms=60),
+                                               radius_m=0.42 if kind == "heavy" else 0.30,
+                                               dur_ms=60),
                                      layer=_fx.FX_LAYER)
             else:
                 a = t - g.get("dead_t", -9.0)
@@ -4622,45 +5435,239 @@ class TrainScene:
                                       layer=3 if floor > 0.3 else 1, wobble=wob))
 
     def _draw_ucilev(self, r, t):
-        """The signal-tower sniper, visible for the establishing shot."""
+        """The signal-tower sniper, revealed in Shot 5 after the Turn."""
         c = t - SHOT_AT
-        if c < 0.0 or (c >= CINE_TOWER_END
-                       and not VIG_BACK_AT <= c < VIG_LOOK_END):
+        if not (CINE_SHOT4_END <= c < CINE_SHOT5_END):
             return
 
-        pos = TOWER_KNEE
         vpos = _volkov_at(min(t, HIT_AT), self.volkov_delay)[0]
         target = (vpos[0], vpos[1] + 1.05, vpos[2])
-        yaw = _w.yaw_to(pos, target) + _UCILEV_YAW_OFF
-        pose = _ik.solve_rifle_hold(_hum("ucilev"), _UCILEV_KNEEL_AIM, pos, yaw,
-                                    target, look=False)
+        yaw = _w.yaw_to(TOWER_KNEE, target) + _UCILEV_YAW_OFF
+        pose = dict(_ik.solve_rifle_hold(_hum("ucilev"), _UCILEV_KNEEL_AIM,
+                                         TOWER_KNEE, yaw, target, look=False))
+        # Cycle the bolt cleanly (outward elbow clearance, zero self-clash),
+        # then withdraw into the dark behind the parapet.
+        bolt = _bump(c, 15.45, 15.95, 16.45)
+        if bolt > 0.0:
+            pose["rsh_r"] = pose.get("rsh_r", 0.0) + 18.0 * bolt
+            pose["rsh_p"] = pose.get("rsh_p", 0.0) - 14.0 * bolt
+            pose["rel"] = pose.get("rel", 0.0) + 16.0 * bolt
+            pose["twist"] = pose.get("twist", 0.0) - 8.0 * bolt
+        withdraw = _smooth(16.55, CINE_SHOT5_END, c)
+        pos = (TOWER_KNEE[0] + 0.30 * withdraw,
+               TOWER_KNEE[1] - 0.14 * withdraw,
+               TOWER_KNEE[2] + 0.95 * withdraw)
+        if withdraw > 0.0:
+            pose = blend(pose, POSES["crouch"], withdraw)
 
-        _w.actor(
-            r, "ucilev", pose, pos, yaw, int(t * 1000),
+        joints = _w.actor(
+            r, "ucilev", pose, pos, yaw + 35.0 * withdraw, int(t * 1000),
             seed=95,
             amp=0.0,
             rifle_on=True,
             hd=True,
             shadow=_PLAT_SHADOW,
         )
+        # Subtle cold moonlight glint off the sniper optic before withdrawal
+        if c < 16.55 and joints and joints.get("muzzle"):
+            mz = joints["muzzle"]
+            rh = joints.get("rhand", pos)
+            opt = (rh[0] + (mz[0] - rh[0]) * 0.35,
+                   rh[1] + (mz[1] - rh[1]) * 0.35 + 0.08,
+                   rh[2] + (mz[2] - rh[2]) * 0.35)
+            glint = 0.45 * (1.0 - _smooth(16.1, 16.55, c)) * (
+                0.7 + 0.3 * math.sin(c * 9.0))
+            if glint > 0.05:
+                r.add_sprite(opt, _fx.glow((215, 232, 255), 0.24, t * 1000.0,
+                                           intensity=glint),
+                             layer=_fx.FX_LAYER)
+        # Ejected brass sniper casing arcing out of the breech on the bolt pull
+        if 15.72 <= c <= 16.50 and joints and joints.get("rhand"):
+            u = c - 15.72
+            o = joints["rhand"]
+            bp = (o[0] + 0.18 + 1.15 * u,
+                  o[1] + 0.12 + 1.45 * u - 4.9 * u * u,
+                  o[2] - 0.28 - 0.55 * u)
+            if bp[1] > 8.60:
+                _w.add(r, box(0.022, 0.022, 0.075, (245, 212, 124),
+                              center=bp, emissive=False))
+                if u < 0.45:
+                    r.add_sprite(bp, _fx.glow((255, 218, 128), 0.14, t * 1000.0,
+                                              intensity=0.55 * (1.0 - u / 0.45)),
+                                 layer=_fx.FX_LAYER)
 
     def _draw_biribel(self, r, t):
         if self.dying or self.volkov_failed or t < SHOT_AT:
             return
         c = t - SHOT_AT
-        if c < 3.05:
+        if c < BIRI_RUN_AT:
             return
         vstate = self._vstate or _volkov_death_state(t, self.volkov_delay)
         state = self._bstate or _biribel_catch_state(t, vstate)
         if state is None:
             return
         pos, yaw, pose = state
-        expr = ("worried" if c < 3.60 else
-                "angry" if c >= VIG_ANGRY_AT else "sad")
-        # Biribel's gloves go red once his hand is on the wound.
+        expr = ("worried" if c < 3.40 else
+                "angry" if c >= CINE_SHOT3_END + 0.45 else "sad")
+        armed = c >= CINE_SHOT5_END
         _w.actor(r, ("biribel", OUTFIT_GUARD), pose, pos, yaw,
                  int(t * 1000), seed=93, amp=0.0, expression=expr,
-                 hd=True, bloody=c >= 4.3, shadow=_PLAT_SHADOW)
+                 hd=True, bloody=c >= 3.30,
+                 rifle_on=armed,
+                 flags=("rifle",) if armed else (),
+                 shadow=_PLAT_SHADOW)
+
+    @staticmethod
+    def _vm_rot_pt(vx, vy, vz, cp, sp, cw, sw, ca, sa):
+        """Gun space -> camera-basis offsets (pitch YZ, yaw XZ, cant XY)."""
+        y1 = vy * cp + vz * sp
+        z1 = -vy * sp + vz * cp
+        x2 = vx * cw - z1 * sw
+        z2 = vx * sw + z1 * cw
+        lx = x2 * ca - y1 * sa
+        ly = x2 * sa + y1 * ca
+        return lx, ly, z2
+
+    @staticmethod
+    def _sub_mat(rx, ry, rz):
+        """Local 3x3 rotation (9-tuple) matching _vm_box_rot (rz -> rx -> ry)."""
+        from engine3d.core import m_mul, rot_z
+        return m_mul(rot_y(ry), m_mul(rot_x(rx), rot_z(rz)))
+
+    @staticmethod
+    def _reload_kinematics(p, empty, mag_axis, mag_grip, bolt_pull):
+        """Physical two-magazine reload: gun attitude, old/new mags & left hand."""
+        ax, ay, az = mag_axis
+        gx, gy, gz = mag_grip
+        hx, hy, hz = _LHAND_HOME
+        grip_off = (-0.020 - hx, gy - hy, gz - hz)
+        pouch_off = (-0.12 - hx, -0.36 - hy, 0.02 - hz)
+        bolt_off = (-0.056 - hx, 0.092 - hy, 0.172 - bolt_pull - hz)
+        mouth = (ax * 0.145, ay * 0.145, az * 0.145)
+        pouch_mag = (-0.11, -0.34, 0.02)
+
+        # Gun attitude: pitch muzzle up & cant left-side-up so the flared
+        # magwell, incoming fresh magazine, and left charging handle stay in view.
+        u_in = _smooth(0.0, 0.16, p)
+        u_out = 1.0 - _smooth(0.86 if empty else 0.76, 1.0, p)
+        hold = u_in * u_out
+        rack_k = _smooth(0.64, 0.72, p) * (1.0 - _smooth(0.86, 0.96, p)) if empty else 0.0
+        slap = _bump(p, 0.56, 0.60, 0.68)
+        bolt_kick = _bump(p, 0.83, 0.86, 0.93) if empty else 0.0
+
+        gun_pose = dict(
+            fwd=-0.045 * hold - 0.024 * bolt_kick,
+            right=-0.048 * hold + 0.010 * rack_k,
+            up=-0.028 * hold - 0.024 * slap + 0.010 * bolt_kick,
+            yaw=20.0 * hold + 4.0 * rack_k,
+            pitch=15.0 * hold - 4.0 * rack_k + 3.8 * slap - 2.5 * bolt_kick,
+            cant=-25.0 * hold - 8.0 * rack_k - 4.0 * slap,
+        )
+
+        def _lerp3(a, b, u):
+            return (a[0] + (b[0] - a[0]) * u,
+                    a[1] + (b[1] - a[1]) * u,
+                    a[2] + (b[2] - a[2]) * u)
+
+        mags = []
+        if empty:
+            # 1) Old empty magazine drops free along the magwell under gravity.
+            if p < 0.14:
+                mags.append(((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)))
+            elif p < 0.38:
+                u = clamp((p - 0.14) / 0.24, 0.0, 1.0)
+                d = 0.03 * u + 0.54 * u * u
+                mags.append(((ax * d, ay * d - 0.10 * u * u, az * d),
+                             (26.0 * u * u, 0.0, -10.0 * u)))
+            # 2) Fresh magazine drawn from pouch & driven straight into magwell.
+            fm_off, fm_rot = None, (0.0, 0.0, 0.0)
+            if 0.32 <= p < 0.50:
+                u = _smooth(0.32, 0.50, p)
+                fm_off = _lerp3(pouch_mag, mouth, u)
+                fm_rot = _lerp3((-18.0, 14.0, 22.0), (0.0, 0.0, 0.0), u)
+            elif 0.50 <= p < 0.58:
+                u = _smooth(0.50, 0.58, p)
+                fm_off = _lerp3(mouth, (0.0, 0.0, 0.0), u)
+            elif p >= 0.58:
+                fm_off = (0.0, 0.0, 0.0)
+            if fm_off is not None:
+                mags.append((fm_off, fm_rot))
+            # Left hand: foregrip -> pouch -> carries fresh mag in -> seat tap
+            # -> grabs & pulls left charging handle -> returns to foregrip.
+            if p < 0.32:
+                u = _smooth(0.04, 0.32, p)
+                lh_off = _lerp3((0.0, 0.0, 0.0), pouch_off, u)
+                lh_rot = _lerp3((0.0, 0.0, 0.0), (-20.0, 12.0, 24.0), u)
+            elif p < 0.58:
+                lh_off = (grip_off[0] + fm_off[0], grip_off[1] + fm_off[1], grip_off[2] + fm_off[2])
+                lh_rot = (-15.0 + fm_rot[0], fm_rot[1], fm_rot[2])
+            elif p < 0.64:
+                tap = _bump(p, 0.58, 0.61, 0.64)
+                lh_off = (grip_off[0], grip_off[1] - 0.03 * (1.0 - tap), grip_off[2] + 0.01)
+                lh_rot = (-15.0, 0.0, 0.0)
+            elif p < 0.74:
+                u = _smooth(0.64, 0.74, p)
+                lh_off = _lerp3((grip_off[0], grip_off[1] - 0.03, grip_off[2] + 0.01), bolt_off, u)
+                lh_rot = _lerp3((-15.0, 0.0, 0.0), (6.0, -8.0, -32.0), u)
+            elif p < 0.86:
+                lh_off = bolt_off
+                lh_rot = (6.0, -8.0, -32.0)
+            else:
+                u = _smooth(0.86, 0.99, p)
+                lh_off = _lerp3(bolt_off, (0.0, 0.0, 0.0), u)
+                lh_rot = _lerp3((6.0, -8.0, -32.0), (0.0, 0.0, 0.0), u)
+        else:
+            # Tactical reload: pull partial mag out with left hand -> stow in
+            # pouch -> bring fresh mag up -> seat firmly -> return to foregrip.
+            om_off, om_rot = None, (0.0, 0.0, 0.0)
+            if p < 0.18:
+                om_off = (0.0, 0.0, 0.0)
+            elif p < 0.27:
+                u = _smooth(0.18, 0.27, p)
+                om_off = _lerp3((0.0, 0.0, 0.0), (ax * 0.16, ay * 0.16, az * 0.16), u)
+            elif p < 0.35:
+                u = _smooth(0.27, 0.35, p)
+                om_off = _lerp3((ax * 0.16, ay * 0.16, az * 0.16), (-0.13, -0.42, 0.02), u)
+                om_rot = _lerp3((0.0, 0.0, 0.0), (-14.0, 10.0, 24.0), u)
+            if om_off is not None:
+                mags.append((om_off, om_rot))
+
+            fm_off, fm_rot = None, (0.0, 0.0, 0.0)
+            if 0.36 <= p < 0.51:
+                u = _smooth(0.36, 0.51, p)
+                fm_off = _lerp3((-0.12, -0.36, 0.02), mouth, u)
+                fm_rot = _lerp3((-18.0, 14.0, 22.0), (0.0, 0.0, 0.0), u)
+            elif 0.51 <= p < 0.58:
+                u = _smooth(0.51, 0.58, p)
+                fm_off = _lerp3(mouth, (0.0, 0.0, 0.0), u)
+            elif p >= 0.58:
+                fm_off = (0.0, 0.0, 0.0)
+            if fm_off is not None:
+                mags.append((fm_off, fm_rot))
+
+            if p < 0.18:
+                u = _smooth(0.0, 0.18, p)
+                lh_off = _lerp3((0.0, 0.0, 0.0), grip_off, u)
+                lh_rot = _lerp3((0.0, 0.0, 0.0), (-15.0, 0.0, 0.0), u)
+            elif p < 0.35:
+                lh_off = (grip_off[0] + om_off[0], grip_off[1] + om_off[1], grip_off[2] + om_off[2])
+                lh_rot = (-15.0 + om_rot[0], om_rot[1], om_rot[2])
+            elif p < 0.36:
+                lh_off = pouch_off
+                lh_rot = (-20.0, 12.0, 24.0)
+            elif p < 0.58:
+                lh_off = (grip_off[0] + fm_off[0], grip_off[1] + fm_off[1], grip_off[2] + fm_off[2])
+                lh_rot = (-15.0 + fm_rot[0], fm_rot[1], fm_rot[2])
+            elif p < 0.65:
+                tap = _bump(p, 0.58, 0.615, 0.65)
+                lh_off = (grip_off[0], grip_off[1] - 0.03 * (1.0 - tap), grip_off[2] + 0.01)
+                lh_rot = (-15.0, 0.0, 0.0)
+            else:
+                u = _smooth(0.65, 0.90, p)
+                lh_off = _lerp3((grip_off[0], grip_off[1] - 0.03, grip_off[2] + 0.01),
+                                (0.0, 0.0, 0.0), u)
+                lh_rot = _lerp3((-15.0, 0.0, 0.0), (0.0, 0.0, 0.0), u)
+        return gun_pose, mags, (lh_off, lh_rot)
 
     def _vm_setup(self):
         """Resolve the held-weapon frame (GL: K93D asset, software: K9).
@@ -4674,13 +5681,19 @@ class TrainScene:
             asset = _viewmodel_asset()
         p = self.reload_progress() if self.reloading else 1.0
         if asset is not None:
-            mesh, sight, muzzle, mag_shift, glass_size, reticle = asset
+            (mesh, sight, muzzle, mag_mesh, glass_size, reticle,
+             lhand_mesh, mag_axis, mag_grip) = asset
+            bolt_shift = _VM_BOLT_SHIFT
             k = 1.0
         else:
             mesh = _vm_mesh(self.reloading, p)
             sight = (0.0, 0.135, 0.070)
             muzzle = (0.0, 0.035, VM_MUZZLE_Z)
-            mag_shift = None
+            mag_mesh = None
+            lhand_mesh = None
+            mag_axis = (0.0, -0.963, 0.270)
+            mag_grip = (0.0, -0.155, 0.130)
+            bolt_shift = None
             glass_size = None
             reticle = None
             k = 0.92
@@ -4705,18 +5718,38 @@ class TrainScene:
         kick_back = 0.085 * self.kick * (1.0 - 0.45 * a)
         kick_up = 0.030 * self.kick * (1.0 - 0.45 * a)
 
-        down = _smooth(0.0, 0.18, p) * (1.0 - _smooth(0.78, 1.0, p))
-        jolt = math.sin(clamp((p - RMAG_IN) / 0.08, 0, 1) * math.pi) * 0.04
-        bolt = 0.0
+        bolt_rel = 0.0
         if self.reloading and self.reload_empty:
-            bolt = math.sin(clamp((p - 0.72) / 0.12, 0, 1) * math.pi) * 0.05
-        dip = 0.15 * down + jolt
-        roll = 26.0 * down
+            if 0.74 <= p < 0.84:
+                bolt_rel = 0.078 * _smooth(0.74, 0.84, p)
+            elif 0.84 <= p < 0.89:
+                bolt_rel = 0.078 * (1.0 - _smooth(0.84, 0.89, p))
+        shot_age = self.t - self.last_fire
+        bolt_fire = 0.0
+        if 0.0 <= shot_age < 0.076:
+            u_b = (shot_age - 0.016) / 0.060 if shot_age >= 0.016 else 0.0
+            k_b = (0.65 + 0.35 * (shot_age / 0.016)) if shot_age < 0.016 else (1.0 - u_b) * (1.0 - u_b * 0.45)
+            bolt_fire = 0.072 * k_b
+        bolt_pull = max(bolt_fire, bolt_rel)
 
-        fwd_dist = 0.55 + (0.50 - 0.55) * a - kick_back - 0.06 * down - bolt
-        right_off = 0.165 * (1.0 - a) + breath_x - 0.05 * down
+        if self.reloading:
+            gp, mags, lhand = self._reload_kinematics(
+                p, self.reload_empty, mag_axis, mag_grip, bolt_pull)
+        else:
+            gp = dict(fwd=0.0, right=0.0, up=0.0, yaw=0.0, pitch=0.0, cant=0.0)
+            mags = [((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))]
+            lhand = ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+
+        cover_tuck = _smooth(0.45, 0.95, self.crouch)
+        dip = gp["up"] + 0.11 * cover_tuck
+        roll = gp["cant"] + 18.0 * cover_tuck
+
+        sway_k = (1.0 - 0.65 * a) * self._motion()
+        fwd_dist = 0.55 + (0.50 - 0.55) * a - kick_back + gp["fwd"] - 0.04 * cover_tuck
+        right_off = 0.165 * (1.0 - a) + breath_x + gp["right"] - self.sway_x * sway_k
         sight_y = sight[1] * k
-        up_off = 0.240 + (sight_y - 0.240) * a + dip - kick_up + breath_y
+        up_off = (0.240 + (sight_y - 0.240) * a + dip - kick_up
+                  + breath_y + self.sway_y * sway_k)
 
         origin = (
             eye[0] + fwd[0] * fwd_dist + rgt[0] * right_off - up[0] * up_off,
@@ -4724,32 +5757,29 @@ class TrainScene:
             eye[2] + fwd[2] * fwd_dist + rgt[2] * right_off - up[2] * up_off,
         )
 
-        yaw_vm = math.radians(10.0 * (1.0 - a))
+        pitch_vm = math.radians(gp["pitch"] * (1.0 - a))
+        yaw_vm = math.radians((10.0 + gp["yaw"]) * (1.0 - a))
         cant = math.radians((roll - 8.0) * (1.0 - a))
+        cp, sp = math.cos(pitch_vm), math.sin(pitch_vm)
         cw, sw = math.cos(yaw_vm), math.sin(yaw_vm)
         ca, sa = math.cos(cant), math.sin(cant)
 
-        drop = 0.0
-        if mag_shift is not None and self.reloading:
-            drop = 0.22 * _smooth(0.30, 0.62, p) * (1.0 - _smooth(0.62, 0.72, p))
-
-        mx, my, mz = muzzle[0] * k, muzzle[1] * k, muzzle[2] * k
-        mx, mz = mx * cw - mz * sw, mx * sw + mz * cw
-        lx = mx * ca - my * sa
-        ly = mx * sa + my * ca
+        lx, ly, mz = self._vm_rot_pt(
+            muzzle[0] * k, muzzle[1] * k, muzzle[2] * k, cp, sp, cw, sw, ca, sa)
         muzzle_world = (origin[0] + rgt[0] * lx + up[0] * ly + fwd[0] * mz,
                         origin[1] + rgt[1] * lx + up[1] * ly + fwd[1] * mz,
                         origin[2] + rgt[2] * lx + up[2] * ly + fwd[2] * mz)
-        sx, sy, sz = sight[0] * k, sight[1] * k, sight[2] * k
-        sx, sz = sx * cw - sz * sw, sx * sw + sz * cw
-        slx = sx * ca - sy * sa
-        sly = sx * sa + sy * ca
+        slx, sly, sz = self._vm_rot_pt(
+            sight[0] * k, sight[1] * k, sight[2] * k, cp, sp, cw, sw, ca, sa)
         sight_world = (origin[0] + rgt[0] * slx + up[0] * sly + fwd[0] * sz,
                        origin[1] + rgt[1] * slx + up[1] * sly + fwd[1] * sz,
                        origin[2] + rgt[2] * slx + up[2] * sly + fwd[2] * sz)
-        return dict(mesh=mesh, k=k, mag_shift=mag_shift, mag_drop=drop,
+        return dict(mesh=mesh, mag_mesh=mag_mesh, lhand_mesh=lhand_mesh,
+                    mag_grip=mag_grip, mags=mags, lhand=lhand,
+                    k=k, bolt_shift=bolt_shift, bolt_pull=bolt_pull,
                     origin=origin, rgt=rgt, up=up, fwd=fwd,
-                    yaw_vm=yaw_vm, cant=cant, muzzle_world=muzzle_world,
+                    pitch_vm=pitch_vm, yaw_vm=yaw_vm, cant=cant,
+                    muzzle_world=muzzle_world,
                     sight_world=sight_world, reticle=reticle,
                     glass_size=glass_size)
 
@@ -4758,52 +5788,78 @@ class TrainScene:
         return self._vm_setup()["muzzle_world"]
 
     def _vm_rows(self, r, s):
-        """GL viewmodel rows: the gun-space mesh is packed once, then only its
-        positions and normals are rotated into the held frame.  Re-packing
-        every vertex in Python was the single largest cost of a combat frame.
-        The hold is a proper rotation, so rotated face normals equal the ones
-        the packer would recompute; only mag-drop frames (faces bridging mag
-        and body stretch) recompute normals, vectorised, in gun space."""
+        """GL viewmodel rows: pack body, magazine, and left hand once, then
+        transform positions and normals into the held frame per render."""
         import numpy as np
-        mesh, shift = s["mesh"], s["mag_shift"]
+        mesh = s["mesh"]
+        mag_mesh = s.get("mag_mesh")
+        lhand_mesh = s.get("lhand_mesh")
+        bshift = s.get("bolt_shift")
         ent = _cache.get("vm_rows")
         if ent is None or ent[0] is not mesh:
-            faces = [(i, c, l, d, None, e) for i, c, l, d, e in mesh.faces]
-            rows = r.pack(mesh.verts, faces, tint=_VM_TINT)
-            tri, tri3 = [], []
+            def _pack_part(pm):
+                if pm is None:
+                    return None
+                fs = [(i, c, l, d, None, e) for i, c, l, d, e in pm.faces]
+                pr = r.pack(pm.verts, fs, tint=_VM_TINT)
+                return (pr, pr[:, 0:3].copy(), pr[:, 6:9].copy())
+
+            body_pack = _pack_part(mesh)
+            mag_pack = _pack_part(mag_mesh)
+            lh_pack = _pack_part(lhand_mesh)
+            tri = []
             for idx, *_rest in mesh.faces:
                 for j in range(1, len(idx) - 1):
                     tri.extend((idx[0], idx[j], idx[j + 1]))
-                    tri3.append(idx[:3])     # the packer's face-normal verts
-            sh = (np.asarray(shift, dtype=np.float32)[tri]
-                  if shift is not None else None)
-            ent = (mesh, rows, rows[:, 0:3].copy(), rows[:, 6:9].copy(), sh,
-                   np.asarray(mesh.verts, dtype=np.float64),
-                   None if shift is None else np.asarray(shift, dtype=np.float64),
-                   np.repeat(np.asarray(tri3, dtype=np.int64), 3, axis=0))
+            bsh = (np.asarray(bshift, dtype=np.float32)[tri]
+                   if bshift is not None else None)
+            ent = (mesh, body_pack, mag_pack, lh_pack, bsh)
             _cache["vm_rows"] = ent
-        _m, rows, pos, nrm, sh, verts, vshift, tri3 = ent
+        _m, body_pack, mag_pack, lh_pack, bsh = ent
+        cp, sp = math.cos(s["pitch_vm"]), math.sin(s["pitch_vm"])
         cw, sw = math.cos(s["yaw_vm"]), math.sin(s["yaw_vm"])
         ca, sa = math.cos(s["cant"]), math.sin(s["cant"])
-        # gun space -> (right, up, fwd) offsets: yaw in xz, then cant in xy
-        loc = np.array(((cw * ca, -sa, -sw * ca),
-                        (cw * sa, ca, -sw * sa),
-                        (sw, 0.0, cw)))
+        r_pitch = np.array(((1.0, 0.0, 0.0), (0.0, cp, sp), (0.0, -sp, cp)))
+        r_yaw = np.array(((cw, 0.0, -sw), (0.0, 1.0, 0.0), (sw, 0.0, cw)))
+        r_cant = np.array(((ca, -sa, 0.0), (sa, ca, 0.0), (0.0, 0.0, 1.0)))
+        loc = r_cant @ r_yaw @ r_pitch
         rot = np.array((s["rgt"], s["up"], s["fwd"])).T @ loc
-        if sh is not None and s["mag_drop"]:
+        rot_k = (rot * s["k"]).T
+        org = np.asarray(s["origin"])
+
+        rows, pos, nrm = body_pack
+        if bsh is not None and s["bolt_pull"]:
             pos = pos.copy()
-            pos[:, 1] -= s["mag_drop"] * sh
-            v = verts.copy()
-            v[:, 1] -= s["mag_drop"] * vshift
-            a, b, c = v[tri3[:, 0]], v[tri3[:, 1]], v[tri3[:, 2]]
-            nrm = np.cross(b - a, c - a)
-            ln = np.linalg.norm(nrm, axis=1)
-            ln[ln == 0] = 1.0
-            nrm /= ln[:, None]
+            pos[:, 2] -= s["bolt_pull"] * bsh
         out = rows.copy()
-        out[:, 0:3] = (pos @ (rot * s["k"]).T) + np.asarray(s["origin"])
+        out[:, 0:3] = (pos @ rot_k) + org
         out[:, 6:9] = nrm @ rot.T
-        return out
+        chunks = [out]
+
+        def _emit_sub(pack, piv, off, eul):
+            pr, ppos, pnrm = pack
+            sub = pr.copy()
+            rx, ry, rz = eul
+            if rx or ry or rz:
+                sm = np.array(self._sub_mat(rx, ry, rz), dtype=np.float64).reshape(3, 3)
+                pv = np.asarray(piv, dtype=np.float64)
+                gp = ((ppos - pv) @ sm.T) + pv + np.asarray(off, dtype=np.float64)
+                gn = pnrm @ sm.T
+            else:
+                gp = ppos + np.asarray(off, dtype=np.float64)
+                gn = pnrm
+            sub[:, 0:3] = (gp @ rot_k) + org
+            sub[:, 6:9] = gn @ rot.T
+            chunks.append(sub)
+
+        if mag_pack is not None:
+            mpiv = s["mag_grip"]
+            for m_off, m_rot in s["mags"]:
+                _emit_sub(mag_pack, mpiv, m_off, m_rot)
+        if lh_pack is not None:
+            lh_off, lh_rot = s["lhand"]
+            _emit_sub(lh_pack, _LHAND_HOME, lh_off, lh_rot)
+        return chunks[0] if len(chunks) == 1 else np.concatenate(chunks, axis=0)
 
     @staticmethod
     def _overlay_bounds(r, rows):
@@ -4831,9 +5887,10 @@ class TrainScene:
         s = self._vm_setup()
         mesh, k = s["mesh"], s["k"]
         origin, rgt, up, fwd = s["origin"], s["rgt"], s["up"], s["fwd"]
+        cp, sp = math.cos(s["pitch_vm"]), math.sin(s["pitch_vm"])
         cw, sw = math.cos(s["yaw_vm"]), math.sin(s["yaw_vm"])
         ca, sa = math.cos(s["cant"]), math.sin(s["cant"])
-        shift, drop = s["mag_shift"], s["mag_drop"]
+        bshift, bpull = s.get("bolt_shift"), s.get("bolt_pull", 0.0)
 
         if hasattr(r, "add_packed"):
             rows = self._vm_rows(r, s)
@@ -4853,19 +5910,35 @@ class TrainScene:
             self._vm_cover_ads = self.ads
             self._vm_cover_reloading = self.reloading
         else:
-            verts = []
-            for i, (vx, vy, vz) in enumerate(mesh.verts):
-                if shift is not None and drop:
-                    vy -= drop * shift[i]
-                vx, vy, vz = vx * k, vy * k, vz * k
-                vx, vz = vx * cw - vz * sw, vx * sw + vz * cw
-                lx = vx * ca - vy * sa
-                ly = vx * sa + vy * ca
-                verts.append((origin[0] + rgt[0] * lx + up[0] * ly + fwd[0] * vz,
-                              origin[1] + rgt[1] * lx + up[1] * ly + fwd[1] * vz,
-                              origin[2] + rgt[2] * lx + up[2] * ly + fwd[2] * vz))
-            faces = [(i, c, l, d, None, e) for i, c, l, d, e in mesh.faces]
-            r.add_dynamic(verts, faces, bias=0.0, tint=_VM_TINT)
+            def _xform_mesh(pm, piv=None, off=(0.0, 0.0, 0.0), eul=(0.0, 0.0, 0.0),
+                            bolt_s=None):
+                rx, ry, rz = eul
+                sm = self._sub_mat(rx, ry, rz) if (rx or ry or rz) else None
+                ox, oy, oz = off
+                verts = []
+                for i, (vx, vy, vz) in enumerate(pm.verts):
+                    if bolt_s is not None and bpull:
+                        vz -= bpull * bolt_s[i]
+                    if sm is not None and piv is not None:
+                        rv = m_apply(sm, (vx - piv[0], vy - piv[1], vz - piv[2]))
+                        vx, vy, vz = rv[0] + piv[0] + ox, rv[1] + piv[1] + oy, rv[2] + piv[2] + oz
+                    else:
+                        vx, vy, vz = vx + ox, vy + oy, vz + oz
+                    lx, ly, lz = self._vm_rot_pt(
+                        vx * k, vy * k, vz * k, cp, sp, cw, sw, ca, sa)
+                    verts.append((origin[0] + rgt[0] * lx + up[0] * ly + fwd[0] * lz,
+                                  origin[1] + rgt[1] * lx + up[1] * ly + fwd[1] * lz,
+                                  origin[2] + rgt[2] * lx + up[2] * ly + fwd[2] * lz))
+                faces = [(i, c, l, d, None, e) for i, c, l, d, e in pm.faces]
+                r.add_dynamic(verts, faces, bias=0.0, tint=_VM_TINT)
+
+            _xform_mesh(mesh, bolt_s=bshift)
+            if s.get("mag_mesh") is not None:
+                for m_off, m_rot in s["mags"]:
+                    _xform_mesh(s["mag_mesh"], s["mag_grip"], m_off, m_rot)
+            if s.get("lhand_mesh") is not None:
+                lh_off, lh_rot = s["lhand"]
+                _xform_mesh(s["lhand_mesh"], _LHAND_HOME, lh_off, lh_rot)
 
         # Holographic reticle: the imported optic has no glass pane (an opaque
         # teal slab read as a fake lens), so the asset's own projected ring is
@@ -4882,11 +5955,15 @@ class TrainScene:
                 surface.blit(tile, (int(sx - px * 0.5), int(sy - px * 0.5)))
 
             def _gl_reticle(sx, sy, scale, z):
-                px = max(3, int(size_m * scale))
-                tile = pygame.transform.scale(img, (px, px))
-                if alpha < 255:
-                    tile.fill((255, 255, 255, alpha), special_flags=pygame.BLEND_RGBA_MULT)
-                return (("k9_reticle", px, alpha), tile, int(sx - px * 0.5), int(sy - px * 0.5), px, px, False),
+                px = max(4, (int(size_m * scale) + 1) // 2 * 2)
+                aq = max(8, min(255, (alpha // 8) * 8))
+                hit = hudcache.get(("reticle_gl", px, aq))
+                if hit is None:
+                    tile = pygame.transform.scale(img, (px, px))
+                    if aq < 255:
+                        tile.fill((255, 255, 255, aq), special_flags=pygame.BLEND_RGBA_MULT)
+                    hit = hudcache["reticle_gl", px, aq] = tile
+                return (("k9_reticle", px, aq), hit, int(sx - px * 0.5), int(sy - px * 0.5), px, px, False),
             _reticle._gl_surf = _gl_reticle
 
             r.add_sprite(s["sight_world"], _reticle, layer=3)
@@ -4894,24 +5971,36 @@ class TrainScene:
         if self.t - self.flash_t < 0.055:
             r.add_sprite(s["muzzle_world"],
                          _fx.flash(int((self.t - self.flash_t) * 1000),
-                                   col=(255, 224, 166), radius_m=0.34,
+                                   col=(255, 224, 166),
+                                   radius_m=0.38 * self._flash_scale(),
                                    dur_ms=65),
+                         layer=_fx.FX_LAYER)
+        if self.barrel_heat > 0.38:
+            r.add_sprite(s["muzzle_world"],
+                         _smoke(self.t * 1000.0, seed=509, drift=(0.06, -0.30),
+                                intensity=0.14 * (self.barrel_heat - 0.35),
+                                life_ms=1400),
                          layer=_fx.FX_LAYER)
 
     def _draw_fx(self, r, t):
-        # Draw tracers as fast-moving projectile bolts instead of static full-length lines
+        # Dual-layer glowing projectile bolts (warm outer trail + white-hot core)
         for t0, a, b, col in self.tracers:
             age = t - t0
             if age < 0.10:
                 u0 = clamp(age / 0.10, 0.0, 0.85)
-                u1 = clamp(u0 + 0.28, 0.0, 1.0)
+                u1 = clamp(u0 + 0.34, 0.0, 1.0)
+                uc = clamp(u0 + 0.14, 0.0, u1)
                 p0 = (a[0] + (b[0] - a[0]) * u0,
                       a[1] + (b[1] - a[1]) * u0,
                       a[2] + (b[2] - a[2]) * u0)
+                pc = (a[0] + (b[0] - a[0]) * uc,
+                      a[1] + (b[1] - a[1]) * uc,
+                      a[2] + (b[2] - a[2]) * uc)
                 p1 = (a[0] + (b[0] - a[0]) * u1,
                       a[1] + (b[1] - a[1]) * u1,
                       a[2] + (b[2] - a[2]) * u1)
                 r.add_line3d(p0, p1, col, 2, layer=5)
+                r.add_line3d(pc, p1, (255, 250, 236), 1, layer=5)
         for t0, pos, col in self.sparks:
             age = t - t0
             if age < 0.45:
@@ -5034,15 +6123,16 @@ class TrainScene:
                                         col=(198, 208, 224)),
                          layer=_fx.FX_LAYER)
         if d >= _DEATH_D:
-            # The pool never stops widening, slowly, across the whole vigil.
-            grow = _smooth(_DEATH_D, _DEATH_D + 0.60, d) +                 0.9 * _smooth(_DEATH_D, _DEATH_D + 7.0, d)
-            rad = 0.14 + 0.16 * grow
+            # Subtle dark oxblood pooling naturally in the snow/coat.
+            grow = _smooth(_DEATH_D, _DEATH_D + 0.80, d) + \
+                0.7 * _smooth(_DEATH_D, _DEATH_D + 7.0, d)
+            rad = 0.11 + 0.13 * grow
             wob = (1.0, 0.82, 1.12, 0.9, 1.18, 0.86, 1.05, 0.94, 1.14, 0.88)
             _w.add(r, disc_xz(pos[0] + 0.05, pos[2] - 0.04, rad,
-                              _BALLAST_Y + 0.012, (62, 10, 12), n=10,
+                              _BALLAST_Y + 0.012, (42, 7, 9), n=10,
                               layer=1, wobble=wob))
-            _w.add(r, disc_xz(pos[0] + 0.03, pos[2] - 0.02, rad * 0.58,
-                              _BALLAST_Y + 0.016, (38, 6, 9), n=10,
+            _w.add(r, disc_xz(pos[0] + 0.03, pos[2] - 0.02, rad * 0.56,
+                              _BALLAST_Y + 0.016, (24, 4, 6), n=10,
                               layer=1, wobble=wob[::-1]))
             self._draw_cigarette(r, t, d, head, pos)
         for (t0, _a), inten in zip(_BREATHS, (0.24, 0.14, 0.06)):
@@ -5051,7 +6141,7 @@ class TrainScene:
                              _w.breath(head, t * 1000.0, seed=93,
                                        intensity=inten),
                              layer=_fx.FX_LAYER)
-        if t >= SHOT_AT + 4.4:
+        if t >= SHOT_AT + 3.6 and t < SHOT_AT + CINE_SHOT5_END:
             bstate = self._bstate or _biribel_catch_state(
                 t, (pos, pose, yaw, joints))
             if bstate is not None:
@@ -5065,40 +6155,48 @@ class TrainScene:
                              layer=_fx.FX_LAYER)
 
     def _draw_exit_gore(self, r, t, d, joints):
-        """The round's exit: spray and mist at the hit, spatter on the
-        ballast ahead of him, a smear where he is lowered."""
+        """High-velocity sniper impact: backlit exit mist, ballistic spray,
+        spatter on the ballast, and subtle drag trail."""
         chest = joints["chest"]
-        if 0.0 <= d < 1.0:
-            r.add_sprite((chest[0], chest[1] + 0.06, chest[2]),
-                         _blood_spray(5, d * 1000.0), layer=_fx.FX_LAYER)
-            fade = 1.0 - _smooth(0.05, 0.42, d)
+        # Supersonic sniper tracer streak + tight crimson impact burst in slow-mo Shot 1
+        if 0.0 <= d < 0.22:
+            src = (TOWER_KNEE[0], TOWER_KNEE[1] + 0.24, TOWER_KNEE[2])
+            dst = (chest[0], chest[1] + 0.06, chest[2])
+            u0 = clamp(d / 0.14, 0.0, 0.72)
+            p0 = (src[0] + (dst[0] - src[0]) * u0,
+                  src[1] + (dst[1] - src[1]) * u0,
+                  src[2] + (dst[2] - src[2]) * u0)
+            r.add_line3d(p0, dst, (242, 246, 255), 3, layer=5)
+            if d < 0.09:
+                r.add_sprite(dst, _fx.flash(int(d * 1000.0),
+                                            col=(255, 116, 78),
+                                            radius_m=0.14, dur_ms=90),
+                             layer=_fx.FX_LAYER)
+        if 0.0 <= d < 0.90:
+            r.add_sprite((chest[0], chest[1] + 0.05, chest[2]),
+                         _blood_spray(5, d * 1000.0, ang=math.pi * 0.88,
+                                      n=34, dur_ms=880),
+                         layer=_fx.FX_LAYER)
+            fade = 1.0 - _smooth(0.05, 0.45, d)
             if fade > 0.01:
                 r.add_sprite((chest[0], chest[1] + 0.04, chest[2]),
-                             _fx.glow((150, 20, 26), 0.55, t * 1000.0,
-                                      intensity=0.5 * fade),
+                             _fx.glow((142, 18, 24), 0.56, t * 1000.0,
+                                      intensity=0.52 * fade),
                              layer=_fx.FX_LAYER)
-        # spatter: throw direction is tower -> chest, i.e. away from the tower
-        for i in range(11):
-            land = 0.12 + 0.30 * _drip(i, 3)
+        # Ballast spatter thrown away from the signal tower
+        for i in range(9):
+            land = 0.14 + 0.28 * _drip(i, 3)
             if d < land:
                 continue
-            reach = 0.5 + 2.3 * _drip(i, 1)
-            ang = math.atan2(-7.6, -6.7) + (_drip(i, 2) - 0.5) * 0.9
+            reach = 0.45 + 1.9 * _drip(i, 1)
+            ang = math.atan2(-7.6, -6.7) + (_drip(i, 2) - 0.5) * 0.85
             sx = _SPRAY_O[0] + math.cos(ang) * reach
-            sz = _SPRAY_O[1] + math.sin(ang) * reach * 0.55
-            rad = (0.03 + 0.07 * _drip(i, 4)) * _smooth(land, land + 0.4, d)
+            sz = _SPRAY_O[1] + math.sin(ang) * reach * 0.52
+            rad = (0.028 + 0.060 * _drip(i, 4)) * _smooth(land, land + 0.35, d)
             if rad > 0.006:
                 wob = tuple(0.8 + 0.4 * _drip(i, 10 + k) for k in range(7))
                 _w.add(r, disc_xz(sx, sz, rad, _BALLAST_Y + 0.006 + 0.0004 * i,
-                                  (70, 8, 12), n=7, layer=1, wobble=wob))
-        # the drag: a smear that follows the chest down
-        if d >= 0.35:
-            for k, (ds, px, pz) in enumerate(_trail_points(self.volkov_delay)):
-                if ds > d:
-                    break
-                _w.add(r, disc_xz(px, pz, 0.07 + 0.015 * (k % 3),
-                                  _BALLAST_Y + 0.005 + 0.0003 * k,
-                                  (60, 8, 12), n=8, layer=1))
+                                  (64, 8, 12), n=7, layer=1, wobble=wob))
 
     def _draw_cigarette(self, r, t, d, head, pos):
         """The cigarette that left his lips: a short fall, then a thread of
@@ -5133,20 +6231,26 @@ class TrainScene:
     # ── HUD ────────────────────────────────────────────────────────────
     def _draw_hud(self, surface, t):
         self._draw_objective(surface, t)
+        vpos, _vm, _vp = _volkov_at(t, self.volkov_delay)
+        v_prog = clamp((t - CONTROL_AT) / max(1.0, SHOT_AT - CONTROL_AT), 0.0, 1.0)
+        self.props.draw_hud_extras(
+            surface, _renderer(), t, vpos, self.volkov_pinned, v_prog,
+            self.crouch, shot_at=SHOT_AT)
         self._draw_crosshair(surface, t)
         self._draw_vitals(surface)
         self._draw_damage_arcs(surface, t)
         self._draw_subtitle(surface, t)
-        if t < 6.0:
-            font = font_prompt
-            hint = "AIM: MOUSE   ADS: RMB   FIRE: LMB   RELOAD: R"
-            img = font.render(hint, True, (176, 184, 196))
-            alpha = int(255 * (1.0 - _smooth(4.4, 6.0, t)))
-            img.set_alpha(alpha)
-            surface.blit(img, ((WIDTH - img.get_width()) // 2, HEIGHT - 34))
-        if t >= 2.0:
-            img = font_terminal_small.render("[E] SKIP", True, (110, 116, 128))
-            surface.blit(img, (WIDTH - img.get_width() - 30, HEIGHT - 140))
+        if t >= CONTROL_AT:
+            from . import yard_hud as U
+            ammo = int(getattr(STATE, "k9_ammo_in_mag", 0))
+            mags = int(getattr(STATE, "k9_spare_mags", 0))
+            if self.crouch > 0.60:
+                U.prompt(surface, "IN COVER  -  RELEASE TO PEEK", key="C")
+            elif not self.reloading and ammo <= 5 and mags > 0:
+                U.prompt(surface, "RELOAD", key="R")
+            elif (self._cover_hint_uses < 2
+                  and 0.0 <= t - self._last_hurt_t < 2.6):
+                U.prompt(surface, "TAKE COVER", key="C")
         base = 0.0
         if self.wounded:
             # a slow heartbeat: two beats, a rest
@@ -5162,91 +6266,10 @@ class TrainScene:
 
     def _draw_cine_overlay(self, surface, t):
         c = t - SHOT_AT
-        bar = 54
-        pygame.draw.rect(surface, (0, 0, 0), (0, 0, WIDTH, bar))
-        pygame.draw.rect(surface, (0, 0, 0), (0, HEIGHT - bar, WIDTH, bar))
-        tag = font_terminal_small
-        if c < CINE_TOWER_END:
-            eyebrow = tag.render("SIGNAL TOWER  /  UCILEV", True,
-                                 (198, 168, 104))
-            surface.blit(eyebrow, (34, bar + 14))
-            sub = tag.render("ONE ROUND", True, (150, 156, 166))
-            surface.blit(sub, (34, bar + 32))
-            return
-        if c < CINE_SCOPE_END:
-            scope = hudcache.get("scope")
-            if scope is None:
-                scope = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-                scope.fill((0, 0, 0, 255))
-                cx, cy, rad = WIDTH // 2, HEIGHT // 2, 238
-                pygame.draw.circle(scope, (0, 0, 0, 0), (cx, cy), rad)
-                pygame.draw.circle(scope, (16, 16, 18, 235), (cx, cy),
-                                   rad + 10, 20)
-                for rr in (36, 120, rad):
-                    pygame.draw.circle(scope, (168, 176, 188, 105),
-                                       (cx, cy), rr, 1)
-                # Brighter than the old grey: the lit platform behind the
-                # target was swallowing the cross.
-                pygame.draw.line(scope, (226, 232, 240, 165),
-                                 (cx - rad, cy), (cx + rad, cy), 1)
-                pygame.draw.line(scope, (226, 232, 240, 165),
-                                 (cx, cy - rad), (cx, cy + rad), 1)
-                for d in (10, 24, 44, 68):
-                    pygame.draw.line(scope, (214, 220, 228, 150),
-                                     (cx - d, cy - 2), (cx - 8, cy - 2), 2)
-                    pygame.draw.line(scope, (214, 220, 228, 150),
-                                     (cx + 8, cy - 2), (cx + d, cy - 2), 2)
-                hudcache["scope"] = scope
-            hit_rel = HIT_AT - SHOT_AT
-            dh = c - hit_rel
-            if self.ucilev_fired and 0.0 <= dh < 0.45:
-                # Everything below is drawn UNDER the lens mask: a full-screen
-                # flash used to wash the black mask grey and read as a veil.
-                bloom = hudcache.get("scope_bloom")
-                if bloom is None:
-                    bloom = pygame.Surface((WIDTH, HEIGHT))
-                    cx, cy = WIDTH // 2, HEIGHT // 2
-                    for rr in range(238, 0, -6):
-                        v = int(150 * (1.0 - rr / 238.0) ** 1.6)
-                        pygame.draw.circle(bloom, (v, v - 6 if v > 6 else 0,
-                                                   v - 18 if v > 18 else 0),
-                                           (cx, cy), rr)
-                    hudcache["scope_bloom"] = bloom
-                # muzzle bloom: hot, instant, gone in ~0.12 s
-                k = math.exp(-dh / 0.045)
-                if k > 0.02:
-                    tmp = bloom.copy()
-                    tmp.fill((int(255 * k),) * 3, special_flags=pygame.BLEND_MULT)
-                    surface.blit(tmp, (0, 0), special_flags=pygame.BLEND_ADD)
-                # impact mist: a pink-red cloud blooming out of the chest
-                mist = _smooth(0.0, 0.12, dh) * (1.0 - _smooth(0.12, 0.45, dh))
-                if mist > 0.01:
-                    sp = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-                    cx, cy = WIDTH // 2, HEIGHT // 2
-                    for i in range(11):
-                        a = i * 2.399
-                        rr = 16 + 150 * _smooth(0.0, 0.45, dh) * (0.45 + 0.1 * (i % 4))
-                        px = cx + int(math.cos(a) * rr * 0.9)
-                        py = cy + int(math.sin(a) * rr * 0.7) + int(10 * dh * 30 * (i % 3) / 3)
-                        pygame.draw.circle(sp, (150, 22, 28, int(70 * mist)),
-                                           (px, py), 14 + 9 * (i % 3))
-                    surface.blit(sp, (0, 0))
-            surface.blit(scope, (0, 0))
-            eyebrow = tag.render("UCILEV  /  SIGNAL TOWER", True,
-                                 (198, 168, 104))
-            surface.blit(eyebrow, (34, bar + 14))
-            sub = tag.render("SCOPE  /  LEADING", True, (152, 158, 168))
-            surface.blit(sub, (WIDTH - sub.get_width() - 34, bar + 14))
-            return
-        if c < CINE_IMPACT_END:
-            eyebrow = tag.render("ONE SHOT", True, (204, 82, 64))
-            surface.blit(eyebrow, (34, bar + 14))
-            return
-        if c < CINE_CATCH_END:
-            eyebrow = tag.render("BIRIBEL  /  PLATFORM", True,
-                                 (166, 158, 142))
-            surface.blit(eyebrow, (34, bar + 14))
-            return
+        bar = int(54 * _smooth(0.0, 0.45, c))
+        if bar > 0:
+            pygame.draw.rect(surface, (0, 0, 0), (0, 0, WIDTH, bar))
+            pygame.draw.rect(surface, (0, 0, 0), (0, HEIGHT - bar, WIDTH, bar))
 
     def _draw_death_overlay(self, surface):
         d = self.death_t
@@ -5295,25 +6318,14 @@ class TrainScene:
 
     def _draw_objective(self, surface, t):
         from . import yard_hud as U
-        cleared = self.cleared_t >= 0.0 and self._living() == 0
-        living = self._living()
         if t >= SHOT_AT:
-            head = "Volkov is down"
-            sub = ("He never reached the train. The Guard cut him down."
-                   if self.volkov_failed else
-                   "Ucilev's shot. The train is leaving.")
-            state = "DOWN"
-        elif self.volkov_pinned:
-            head, sub, state = ("Cover Volkov",
-                                "He is pinned. Clear the platform.", "PINNED")
-        elif cleared:
-            head, sub, state = ("Cover Volkov",
-                                "Platform clear. Keep him moving.", "CLEAR")
-        else:
-            head, sub, state = ("Cover Volkov",
-                                "Clear the lane. Get him to the train.", "RUNNING")
-        U.hostiles(surface, living)
-        U.objective(surface, "%s - %s Volkov: %s." % (head, sub, state))
+            return
+        text = (
+            "VOLKOV PINNED - CLEAR THE LANE"
+            if self.volkov_pinned else
+            "ESCORT VOLKOV TO THE TRAIN"
+        )
+        U.objective(surface, text, with_radio=False)
 
     def _draw_crosshair(self, surface, t):
         if t < CONTROL_AT or t >= CUT_AT:
@@ -5363,7 +6375,8 @@ class TrainScene:
                 "priority": 0,
             }
         _radio_widget().draw(surface, live=live, allowed=True,
-                             clock=int(t * 1000.0), anchor="hud")
+                             clock=int(t * 1000.0), anchor="upper_left",
+                             minimal=True)
 
 
 _scene = TrainScene()

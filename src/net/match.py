@@ -52,8 +52,10 @@ SNAPSHOT_EVERY = max(1, TICK_RATE // SNAPSHOT_HZ)      # 3 ticks at 60Hz
 # Inputs older than this many are pruned. Without a bound, a flooding or
 # reconnecting peer grows the input history without limit.
 INPUT_HISTORY_TICKS = 12
-# A held movement/fire state must not survive a dead or silent datagram path.
-INPUT_STALE_SECONDS = 0.25
+# A held movement/fire state must not survive a dead or silent datagram path,
+# while staying comfortably above paced TCP input gaps + moderate jitter so
+# TCP fallback never drops held movement keys mid-stride.
+INPUT_STALE_SECONDS = 0.45
 
 # Client-side event queue depth. Events are drained once per rendered frame,
 # so this bounds roughly a second of a very busy firefight; beyond that the
@@ -78,9 +80,19 @@ class Fanout(object):
         self._peers = peers
 
     def _send(self, obj):
-        # Control messages remain ordered and reliable on each peer's TCP link.
+        # Once a peer's direct P2P UDP path is live, send ALL combat events,
+        # match state, chat, and control directly over Reliable UDP (zero TCP
+        # relay lag!). TCP wire stays strictly as bootstrap/blocked-UDP fallback.
         sent = 0
         for peer in list(self._peers()):
+            rudp = getattr(peer, "rudp", None)
+            sock = getattr(peer, "udp_sock", None)
+            addr = getattr(peer, "udp_addr", None)
+            if (getattr(peer, "udp_ready", False)
+                    and rudp is not None and sock is not None and addr is not None):
+                if rudp.send(obj, sock, addr):
+                    sent += 1
+                    continue
             wire = getattr(peer, "wire", None)
             if wire is None:
                 continue
@@ -123,6 +135,26 @@ class Fanout(object):
                 fallback += 1
         return bool(sent or fallback)
 
+    def _send_snapshot_udp_only(self, obj):
+        """Send high-rate 60 Hz snapshots only to peers verified on direct UDP."""
+        sent = 0
+        for peer in list(self._peers()):
+            sock = getattr(peer, "udp_sock", None)
+            address = getattr(peer, "udp_addr", None)
+            token = getattr(peer, "udp_token", "")
+            if (getattr(peer, "udp_ready", False) and sock is not None
+                    and address is not None and token):
+                packet = dict(obj)
+                packet["u"] = token
+                data = UDP.encode_datagram(packet)
+                if data is not None:
+                    try:
+                        sock.sendto(data, address)
+                        sent += 1
+                    except OSError:
+                        pass
+        return sent > 0
+
 
 class MatchSession(object):
     """One connected match. Drive it from the game's fixed-timestep loop.
@@ -158,6 +190,8 @@ class MatchSession(object):
         self._switch_seen = {}
         self._buf = SnapshotBuffer(tick_rate, 0.100)
         self._buf_lock = threading.Lock()
+        self._latest_rx_tick = None
+        self._latest_rx_at = 0.0
         # Authoritative events from the host, drained by the render loop.
         self._events = []
         self._peer_ticks = {}
@@ -199,7 +233,9 @@ class MatchSession(object):
         """
         if not self.is_host or not events:
             return False
-        return self._send(P.make_events(tick, events))
+        pkt = P.make_events(tick, events)
+        self._accept_events(pkt)
+        return self._send(pkt)
 
     def send_host_left(self, reason="host left the match"):
         """Host only: tell every client the session is over.
@@ -257,8 +293,25 @@ class MatchSession(object):
         if parsed is None:
             return False
         tick, entities = parsed
+        now = time.monotonic()
         with self._buf_lock:
-            return self._buf.push(tick, entities)
+            ok = self._buf.push(tick, entities)
+            if ok:
+                self._latest_rx_tick = tick
+                self._latest_rx_at = now
+            return ok
+
+    def latest_snapshot_info(self):
+        """Return ``(latest_tick, rx_monotonic_time)`` safely across threads."""
+        with self._buf_lock:
+            return self._latest_rx_tick, self._latest_rx_at
+
+    def latest_entities(self):
+        """Return the newest buffered snapshot entities as a list, or None."""
+        with self._buf_lock:
+            if not self._buf._snaps:
+                return None
+            return list(self._buf._snaps[-1][1])
 
     def _accept_events(self, msg):
         """Validate an inbound event packet and queue it for the render loop.
@@ -295,15 +348,23 @@ class MatchSession(object):
         return 0 < delta < 0x80000000
 
     def _queue_switch_locked(self, peer_id, seq, parsed):
-        """Record one weapon switch at most once per input sequence."""
-        if "w" not in parsed and not parsed.get("wcycle"):
+        """Record one weapon switch/drop/pickup at most once per input sequence."""
+        if ("w" not in parsed and not parsed.get("wcycle")
+                and not parsed.get("wdrop") and not parsed.get("wpickup")
+                and not parsed.get("wthrow")):
             return
         seen = self._switch_seen.setdefault(peer_id, deque(maxlen=64))
         if seq in seen:
             return
         seen.append(seq)
         pending = self._pending_switches.setdefault(peer_id, [])
-        pending.append((parsed.get("w"), bool(parsed.get("wcycle"))))
+        pending.append((
+            parsed.get("w"),
+            bool(parsed.get("wcycle")),
+            bool(parsed.get("wdrop")),
+            bool(parsed.get("wpickup")),
+            int(parsed.get("wthrow") or 0),
+        ))
         if len(pending) > INPUT_HISTORY_TICKS:
             del pending[:-INPUT_HISTORY_TICKS]
 
@@ -379,6 +440,20 @@ class MatchSession(object):
                 return False
         return self._send(msg)
 
+    def broadcast_udp(self, entities=None):
+        """Host only: send intermediate 60 Hz snapshots to UDP-ready peers."""
+        if not self.is_host:
+            return False
+        fn = getattr(self._client, "_send_snapshot_udp_only", None)
+        if fn is None:
+            return False
+        ents = entities if entities is not None else self.world
+        msg = P.make_snapshot(self.tick, ents)
+        try:
+            return bool(fn(msg))
+        except Exception:
+            return False
+
     def sample_world(self):
         """The world to draw, or None.
 
@@ -414,12 +489,26 @@ class MatchSession(object):
             self._peer_ticks[peer_id] = inp.get("q", 0)
             inp.pop("w", None)
             inp.pop("wcycle", None)
+            inp.pop("wdrop", None)
+            inp.pop("wpickup", None)
+            inp.pop("wthrow", None)
             if pending:
-                weapon, cycle = pending.pop(0)
+                item = pending.pop(0)
+                weapon = item[0]
+                cycle = item[1] if len(item) > 1 else False
+                wdrop = item[2] if len(item) > 2 else False
+                wpickup = item[3] if len(item) > 3 else False
+                wthrow = item[4] if len(item) > 4 else 0
                 if weapon is not None:
                     inp["w"] = weapon
                 elif cycle:
                     inp["wcycle"] = 1
+                if wdrop:
+                    inp["wdrop"] = 1
+                if wpickup:
+                    inp["wpickup"] = 1
+                if wthrow:
+                    inp["wthrow"] = wthrow
             return inp
 
     def forget_peer(self, peer_id):
@@ -443,6 +532,8 @@ class MatchSession(object):
         self._stopped = True
         with self._buf_lock:
             self._buf.clear()
+            self._latest_rx_tick = None
+            self._latest_rx_at = 0.0
 
     def stats(self):
         """Diagnostics for the dev overlay and tests."""

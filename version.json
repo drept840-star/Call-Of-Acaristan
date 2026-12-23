@@ -3,12 +3,12 @@
   "build": "5000",
   "channel": "stable",
   "engine": "Retardovici Pulse Engine 6 Gold 1.0.0",
-  "released_at": "2026-11-26",
+  "released_at": "2026-12-04",
   "headline": "Call of Acaristan - The Call (1.0 Release)",
   "notes": [
     "Full 8-mission campaign playable end-to-end, including Mission 8 Revenge and Duty routes",
     "Hybrid 3D/2D cutscene overhaul across Missions 0-8 and opening intro",
     "Shared 3D vehicle destruction, Ucilev 3-phase boss fight, and Northern Ridge sniper finale",
-    "Authoritative multiplayer with bore/playit tunneling, KRAPNET Terminal UI, and Outfitter"
+    "Authoritative multiplayer with 5 asymmetric arenas, Bomb Defusal mode, UDP hole-punching, bore/playit tunneling, KRAPNET Terminal UI, and Outfitter"
   ]
 }

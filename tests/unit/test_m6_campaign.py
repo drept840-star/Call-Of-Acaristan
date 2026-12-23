@@ -284,27 +284,30 @@ class ShotContractTests(unittest.TestCase):
         self.assertNotIn("title_card", _meta.M6_FILM_SCENES)
 
     def test_ending_chain_matches_the_doc(self):
-        shots = _meta.mission6_ending_shots
-        self.assertEqual([s["scene"] for s in shots], [
-            "m6_customs_return", "m6_customs_terminal",
+        call = _meta.M6_MID_CUTSCENES["the_call"]
+        self.assertEqual([s["scene"] for s in call], [
+            "m6_customs_terminal",
             "m6_radio_vasile", "m6_radio_vasile", "m6_radio_vasile",
             "m6_radio_vasile",
-            "m6_radio_silence", "m6_radio_maru", "m6_cut_line",
-            "m6_helicopter", "title_card"])
-        text = "\n".join(s.get("text", "") for s in shots)
+            "m6_radio_silence", "m6_radio_maru", "m6_cut_line"])
+        text = "\n".join(s.get("text", "") for s in call)
         for line in ("Route 12 went out on your code.",
                      "...Three hundred men, Biribel. They'd have purged every one. I chose the many.",
                      "You'd have done the same.",
                      "Retardovici is at the mansion in two nights.",
                      "Not tonight. Go to ground."):
             self.assertIn(line, text)
-        for shot in shots:
+        for shot in call:
             if shot["scene"] in ("m6_radio_vasile", "m6_radio_maru"):
                 self.assertTrue(shot["radio"], shot["scene"])
+        self.assertTrue(call[0]["auto_advance"])
+        self.assertTrue(call[5]["auto_advance"])    # the silence
+        self.assertTrue(call[7]["auto_advance"])    # the cut line
+        shots = _meta.mission6_ending_shots
+        self.assertEqual([s["scene"] for s in shots], [
+            "m6_helicopter", "title_card"])
         self.assertTrue(shots[0]["auto_advance"])
-        self.assertTrue(shots[6]["auto_advance"])   # the silence
-        self.assertTrue(shots[8]["auto_advance"])   # the cut line
-        self.assertEqual(shots[9]["min_ms"], 12000)
+        self.assertEqual(shots[0]["min_ms"], 8800)
 
     def test_boxcar_dialogue_is_verbatim(self):
         text = "\n".join(s.get("text", "")
@@ -490,19 +493,19 @@ class TrainSceneTests(unittest.TestCase):
     def test_skip_and_handoff_are_idempotent(self):
         STATE.mission6_stage = _meta.STAGE_TRAIN
         STATE.m6_train_active = True
-        self.scene.t = 1.0
-        self.assertFalse(self.scene.handle_event(
-            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e)))
         self.scene.t = 2.1
+        for key in (pygame.K_e, pygame.K_SPACE, pygame.K_RETURN, pygame.K_h):
+            self.assertFalse(self.scene.handle_event(
+                pygame.event.Event(pygame.KEYDOWN, key=key)))
+        self.assertTrue(self.scene.active())
         with patch.object(_world, "volkov", lambda: None):
-            self.assertTrue(self.scene.handle_event(
-                pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e)))
+            self.assertTrue(self.scene.skip())
             self.assertFalse(self.scene.force_finish("win"))
         self.assertEqual(STATE.mission6_stage, _meta.STAGE_TRAIN)
         self.assertEqual(STATE.m6_train_result, "skip")
         self.assertTrue(STATE.m6_volkov_dead)
         self.assertFalse(STATE.m6_train_active)
-        # skipping the cinematic lands in the yard fight, not the ending
+        # programmatic skip still lands in the yard fight, not the ending
         self.assertTrue(STATE.m6_yard_active)
         self.assertFalse(STATE.request_mission6_ending)
         _yard.force_finish("win")
@@ -610,7 +613,43 @@ class TrainSceneTests(unittest.TestCase):
         self.assertLess(_train.FREIGHT_END_X + 0.3, lo, "buffer stop on the road")
         for cx, _kind, _col in _train._FREIGHT_CARS:
             self.assertLess(cx + _train._FREIGHT_L * 0.5 + 0.4, lo)
-        self.assertLess(_train.SIGNAL_BOX[0] + 1.6, lo, "signal box on the road")
+        self.assertLess(_train.SIGNAL_BOX[0] + _train.SIGNAL_BOX_SIZE[0] * 0.5, lo,
+                        "signal box on the road")
+
+    def test_signal_box_is_walkable_and_climax_chains_three_phases(self):
+        # Signal Box doorway and interior terminal position must be walkable
+        door_x = _train.SIGNAL_BOX[0] + 1.10
+        door_z = _train.SIGNAL_BOX[1] + _train.SIGNAL_BOX_SIZE[1] * 0.5
+        self.assertFalse(_yard._blocked(door_x, door_z, 0.08),
+                         "Signal Box doorway blocked")
+        tx, tz = _yard.TERMINAL
+        self.assertFalse(_yard._blocked(tx, tz, 0.08),
+                         "Signal Box interior terminal blocked")
+        # 3-phase flow: fight -> terminal -> the_call -> exfil -> ending
+        STATE.mission6_stage = _meta.STAGE_TRAIN
+        STATE.request_mission6_ending = False
+        STATE.request_m6_cutscene = None
+        _yard.begin()
+        sc = _yard.scene()
+        sc.wave = 2
+        sc.pending = []
+        for g in sc.guards:
+            g["alive"] = False
+        sc.pos = (tx, 0.08, tz)
+        sc.update(keys={})
+        self.assertEqual(sc.phase, "terminal")
+        self.assertTrue(sc.near_terminal)
+        sc.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e))
+        self.assertEqual(STATE.request_m6_cutscene, "the_call")
+        self.assertFalse(STATE.request_mission6_ending)
+        self.assertTrue(_flow.on_m6_cutscene_done("the_call"))
+        self.assertEqual(sc.phase, "exfil")
+        self.assertTrue(STATE.m6_yard_active)
+        sc.exfil_t = _yard.EXFIL_READY_S + 0.5
+        sc.pos = (_yard.EXFIL_BOARD_PT[0], 0.04, _yard.EXFIL_BOARD_PT[1])
+        sc.update(keys={})
+        self.assertTrue(STATE.request_mission6_ending)
+        self.assertFalse(STATE.m6_yard_active)
 
     def test_torch_guards_walk_between_the_tracks_and_stop_short(self):
         # strip between the carriage track's ballast and the siding's
@@ -686,6 +725,16 @@ class TrainSceneTests(unittest.TestCase):
         self.assertFalse(scene.volkov_failed)
         self.assertTrue(STATE.m6_volkov_dead)
         self.assertTrue(scene.ucilev_fired, "the signal-tower shot never fired")
+        # 6-shot timeline ordering and total ~21.5 s cinematic duration
+        self.assertEqual(_train.CINE_SHOT1_END, 2.8)
+        self.assertEqual(_train.CINE_SHOT2_END, 9.5)
+        self.assertEqual(_train.CINE_SHOT3_END, 13.0)
+        self.assertEqual(_train.CINE_SHOT4_END, 15.2)
+        self.assertEqual(_train.CINE_SHOT5_END, 18.0)
+        self.assertEqual(_train.CINE_SHOT6_END, 21.5)
+        self.assertLess(_train.DOORS_AT, _train.DEPART_AT)
+        self.assertLess(_train.DEPART_AT, _train.FADE_AT)
+        self.assertLess(_train.FADE_AT, _train.DURATION)
         scene.force_finish("win")
         self.assertIn("reached the train", STATE.active_mission_outcome)
 
@@ -907,7 +956,7 @@ class StagingAndExposureTests(unittest.TestCase):
         _w3.font_terminal_small = cfg.font_terminal_small
         m6films._cache["failed"], m6films._cache["err"] = False, None
         surface = pygame.Surface((WIDTH, HEIGHT))
-        radio_v1 = next(s for s in _meta.mission6_ending_shots
+        radio_v1 = next(s for s in _meta.M6_MID_CUTSCENES["the_call"]
                         if s.get("scene") == "m6_radio_vasile"
                         and "Three hundred" in s.get("text", ""))
         cabin = next(s for s in _meta.mission6_intro_shots
@@ -1092,10 +1141,13 @@ class YardSceneTests(unittest.TestCase):
         self.assertEqual(run()[:2], (pos, hp))
 
     def test_a_bot_can_fight_through_to_the_terminal(self):
-        """Aim at the nearest Guard in sight, fire, walk the route round the
-        siding's east end to the signal box, use the terminal."""
+        """Aim at the nearest Guard in sight, fire, walk round the siding's
+        east end, enter the Signal Box doorway to access the terminal, then
+        complete the Phase 3 exfil dash to Maru's gunship."""
         sc = self.scene
-        route = [(22.6, -5.0), (22.6, -12.4), _yard.TERMINAL]
+        door_x = _train.SIGNAL_BOX[0] + 1.10
+        route = [(22.6, -5.0), (22.6, -12.4), (door_x, -12.4),
+                 (door_x, _yard.TERMINAL[1]), _yard.TERMINAL]
         wp = 0
         for _ in range(60 * 240):
             if not sc.active():
@@ -1115,18 +1167,31 @@ class YardSceneTests(unittest.TestCase):
                 sc.firing = True
             want = None
             if wp < len(route):
-                tx, tz = route[wp]
-                dx, dz = tx - sc.pos[0], tz - sc.pos[2]
-                d = math.hypot(dx, dz)
-                if d < 0.5:
-                    wp += 1
+                # Hold outside the Signal Box doorway while Wave 3 Guards remain
+                if wp == 3 and not sc._all_clear():
+                    want = None
                 else:
-                    want = (dx / d, dz / d)
+                    tx, tz = route[wp]
+                    dx, dz = tx - sc.pos[0], tz - sc.pos[2]
+                    d = math.hypot(dx, dz)
+                    if d < 0.45:
+                        wp += 1
+                    else:
+                        want = (dx / d, dz / d)
             if sc.near_terminal:
                 sc.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e))
                 break
             sc.update(self._key_state(sc, want))
         self.assertEqual(sc.wave, 2)
         self.assertEqual(sc._living(), 0, "Guards left standing")
+        self.assertEqual(STATE.request_m6_cutscene, "the_call")
+        self.assertFalse(STATE.request_mission6_ending)
+        # Resume Phase 3 exfil and sprint/board Maru's gunship
+        self.assertTrue(_flow.on_m6_cutscene_done("the_call"))
+        sc = _yard.scene()
+        self.assertEqual(sc.phase, "exfil")
+        sc.exfil_t = _yard.EXFIL_READY_S + 0.5
+        sc.pos = (_yard.EXFIL_BOARD_PT[0], 0.04, _yard.EXFIL_BOARD_PT[1])
+        sc.update(self._key_state(sc, None))
         self.assertEqual(sc.result, "win")
         self.assertTrue(STATE.request_mission6_ending)

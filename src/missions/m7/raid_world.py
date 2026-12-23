@@ -832,6 +832,13 @@ class WellWreck:
                        rot_z(-14.0 if sx > 0 else 14.0))
             self._stubs = st
             _COL.update(tin=F._t("tin", F.ROOF_METAL))
+        static_phase = self.phase in ("idle", "settled")
+        is_gl = getattr(r, "backend", "") == "gl"
+        if static_phase and is_gl:
+            cached = getattr(self, "_packed_cache", None)
+            if cached is not None and cached[0] == self.phase:
+                r.add_resident(cached[1])
+                return
         w = Mesh()
         if self.phase != "idle" and self._stubs is not None:
             w.add(self._stubs)
@@ -849,11 +856,18 @@ class WellWreck:
                 (bob[0], bob[1] + 0.11, bob[2] + 0.012), (bob[0], bob[1] + 0.11, bob[2] - 0.012)],
                F.WOOD_D, 2, True)
         w.add(F.well_bucket(), t=bob)
-        _w.add(r, w)
+        if static_phase and is_gl:
+            faces = [(f[0], f[1], f[2], f[3], None, f[4]) for f in w.faces]
+            arr = r.pack(w.verts, faces)
+            self._packed_cache = (self.phase, arr)
+            r.add_resident(arr)
+        else:
+            self._packed_cache = None
+            _w.add(r, w)
 
 
 _COL = {}
-_TIN_PTS = ((-1, 2.3, -0.7), (1, 2.3, -0.7), (1, 2.8, 0), (-1, 2.8, 0), (-1, 2.3, 0.7), (1, 2.3, 0.7))
+_TIN_PTS = ((-1, 2.24, -0.7), (1, 2.24, -0.7), (1, 2.78, 0), (-1, 2.78, 0), (-1, 2.24, 0.7), (1, 2.24, 0.7))
 _TIN_QUADS = ((0, 1, 2, 3), (4, 5, 2, 3))
 _TIN_LINKS = tuple((i, j, math.dist(_TIN_PTS[i], _TIN_PTS[j]))
                    for i in range(6) for j in range(i + 1, 6))

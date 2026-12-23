@@ -16,6 +16,7 @@ Axes: x east, y up, z north.  An M2 tile (col, row) sits at ``tile(col, row)``;
 the M2 gantry deck centres on x 3.6, z 57.1.
 """
 import math
+from functools import lru_cache
 import random
 
 from engine3d import (Mesh, POSES, blend, box, clamp, disc_xz, ik, m_mul,
@@ -165,7 +166,7 @@ def _floor(r):
     service yard and the control building's lot."""
     from missions.m2 import draw3d as M2D
     looks = {".": ("pavement", ASPHALT), "g": ("grass", W7._v(W7.GRASS, -26)),
-             "d": ("dirt", W7._v(P.TRACK_D, -30)), "s": ("concrete", YARD), "O": ("concrete", LOT),
+             "d": ("ballast", (58, 57, 56)), "s": ("concrete", YARD), "O": ("concrete", LOT),
              "X": ("concrete", LOT)}
     m = Mesh()
     for row in range(80):
@@ -179,7 +180,11 @@ def _floor(r):
                 g = "g" if row in (0, 79) or col in (0, 69) else "O"
             if M2D._GARDEN.collidepoint(col, row) and row <= 6:
                 g = "g"
-            name, base = looks.get(g, ("pavement", ASPHALT))
+            if g == "d" and col >= 17:
+                # Highway westbound lanes stay dark weathered asphalt under lane markings
+                name, base = ("pavement", (45, 47, 51))
+            else:
+                name, base = looks.get(g, ("pavement", ASPHALT))
             k = 1.0 + (((col * 73856093) ^ (row * 19349663)) % 9 - 4) * 0.012
             col3 = tuple(max(0, min(255, int(c * k))) for c in base)
             face = W7._t("grass", col3) if name == "grass" else _t(name, col3, tint=name != "concrete")
@@ -269,29 +274,64 @@ def _gantry(r):
 
 
 def _tanker():
-    """M2's burnt-out tanker, years on: chassis, split shell, ribs."""
+    """M2's burnt-out tanker on Route 12: ruptured steel hull, gutted cab, recessed embers."""
+    from game import tanker3d
     _xz, L, W = TANKER
-    m = Mesh()
-    black, rust = (24, 21, 19), (60, 34, 24)
-    m.add(box(L * 0.95, 0.35, W * 0.8, black, center=(0.0, 0.45, 0.0)))
-    m.add(box(L * 0.16, 1.1, W * 0.9, (34, 28, 24), center=(-L * 0.4, 0.95, 0.0)))
-    for side in (-1, 1):
-        m.add(box(L * 0.66, 0.6, 0.12, _t("rust", rust), center=(L * 0.1, 0.95, side * W * 0.42)))
-    for i in range(8):
-        x = -L * 0.22 + i * (L * 0.66) / 7.0
-        h = 0.8 + (i * 5 % 7) * 0.12
-        for side in (-1, 1):
-            m.add(box(0.1, h, 0.1, rust if i % 3 else black, center=(x, 0.6 + h / 2.0, side * W * 0.36)))
-        m.add(box(0.1, 0.1, W * 0.72, black, center=(x, 0.6 + h, 0.0)))
-    return m
+    return tanker3d.build_wreck(L, W, weathered=True, embers=True, seed=12)
+
+
+@lru_cache(None)
+def squad():
+    from engine3d import Humanoid
+    from missions.m2.sniper3d import SPECS  # lazy: reuse the original cast definitions
+    return tuple(Humanoid(dict(SPECS[key])) for key in ("gabi", "seby", "darius"))
+
+
+def _memory_car(r, index, col):
+    """Keep both time periods resident so the road can change on a single frame."""
+    (x, z), yaw, _ = CARS[index]
+    for past in (False, True):
+        m = Mesh()
+        if not past:
+            m.add(quad_xz(x-1.8, z-2.4, x+1.8, z+2.4, 0.015,
+                          tex("scorch", like=(30, 28, 28), tint=True), layer=1, seg=4.8))
+        m.add(_wreck(col, not past), rot_y(yaw), (x, 0, z))
+        if hasattr(r, "add_resident"):
+            faces = [(f[0], f[1], f[2], f[3], None, f[4]) for f in m.faces]
+            _cache["convoy", index, past] = r.pack(m.verts, faces)
+        else:
+            _cache["convoy", index, past] = m
+
+
+def _convoy(r, past):
+    for i in (0, 1, 2):
+        (x, z), yaw, _ = CARS[i]
+        if not r.visible_sphere((x, 0.75, z), 3.2):
+            continue
+        model = _cache["convoy", i, past]
+        if hasattr(r, "add_resident"):
+            r.add_resident(model)
+        else:
+            _w.add(r, model)
+        if past:
+            from cutscenes import m6fx3d as fx  # lazy: same glow as the truck
+            a = math.radians(yaw)
+            for dx in (-0.64, 0.64):
+                lamp = (x + dx*math.cos(a) + 2.16*math.sin(a), 0.67,
+                        z + 2.16*math.cos(a) - dx*math.sin(a))
+                r.add_sprite(lamp, fx.glow((255, 215, 136), 0.6, 0,
+                                            intensity=1.2, max_px=32), layer=fx.FX_LAYER)
 
 
 def _wrecks(r):
     rng = random.Random(1212)
     pal = [(112, 40, 36), (60, 74, 92), (140, 132, 112)]
     scorch = tex("scorch", like=(30, 28, 28), tint=True)
-    for (cx, cz), yaw, burned in CARS:
+    for index, ((cx, cz), yaw, burned) in enumerate(CARS):
         col = rng.choice(pal)
+        if index < 3:
+            _memory_car(r, index, col)
+            continue
         if burned:
             r.bake(quad_xz(cx - 1.8, cz - 2.4, cx + 1.8, cz + 2.4, 0.015, scorch, layer=1, seg=4.8))
         r.bake(_wreck(col, burned), rot_y(yaw), (cx, 0.0, cz))
@@ -641,7 +681,7 @@ def _fill(r):
 
 
 def _fortifications(r):
-    """Guard checkpoint additions on Route 12: sandbag emplacements + burnt tanker embers."""
+    """Guard checkpoint additions on Route 12: sandbag emplacements."""
     bag = _t("stubble", (124, 114, 92))
     trim = (72, 66, 56)
     m = Mesh()
@@ -651,8 +691,6 @@ def _fortifications(r):
             sub.add(box(w, 0.34, dp, bag, center=(0.0, row_y, 0.0), seg=1.2))
         sub.add(box(ln * 0.92, 0.08, dp * 1.05, trim, center=(0.0, 0.39, 0.0)))
         m.add(sub, rot_y(yaw), (bx, 0.0, bz))
-    (tx, tz), L, W = TANKER
-    m.add(box(L * 0.44, 0.08, W * 0.36, (186, 68, 28), center=(tx - 0.5, 0.52, tz), emissive=True))
     r.bake(m)
 
 
@@ -669,11 +707,10 @@ def renderer():
     _gantry(r)
     _wrecks(r)
     _fortifications(r)
+    from .. import arcade  # lazy: M8-only booth canopy
+    arcade.toll_hall(r)
     _country(r)
     _fill(r)
-    x, z, yaw = TRUCK_AT
-    from missions.m8.revenge import chase_set as CS
-    r.bake(CS.tractor(), rot_y(yaw), (x, 0.0, z))
     r.bake(_ladder())
     _cache["r"] = (r, None, 0)
     return _cache["r"]
@@ -826,16 +863,39 @@ def ladder_climb(hum, u):
     return pose, pos, 0.0, rung_idx
 
 
-def frame(eye, tgt, fov, lights=(), t=0, size=None):
+def _tractor_mesh():
+    m = _cache.get("tractor_mesh")
+    if m is None:
+        from missions.m8.revenge import chase_set as CS
+        tx, tz, tyaw = TRUCK_AT
+        m = Mesh()
+        m.add(CS.tractor(), rot_y(tyaw), (tx, 0.0, tz))
+        _cache["tractor_mesh"] = m
+    return m
+
+
+def parked_rows(r):
+    """The parked tractor never moves. Descent still draws its own animated rig."""
+    key = ("parked", id(r))
+    if key not in _cache:
+        mesh = _tractor_mesh()
+        faces = [(f[0], f[1], f[2], f[3], None, f[4]) for f in mesh.faces]
+        _cache[key] = r.pack(mesh.verts, faces)
+    return _cache[key]
+
+
+def frame(eye, tgt, fov, lights=(), t=0, size=None, roll=0.0, draw_truck=True, memory=False):
     """Open a frame on the set from ``eye`` toward ``tgt``; returns the renderer.
-    ``size`` is the films' letterbox buffer; play frames go back to ``RES``."""
+    ``size`` is the films' letterbox buffer; play frames go back to ``RES``.
+    Set ``draw_truck=False`` when a cutscene animates Bodi's tractor dynamically."""
     r = renderer()[0]
     r.resize(*(size or RES))
-    r.set_camera(eye, tgt, fov, 0.0)
+    r.set_camera(eye, tgt, fov, roll)
     r.fog, r.fog_start, r.fog_end = FOG, FOG_START, FOG_END
     r.light = Light(**LIGHT)
     try:
-        r.set_lights(list(lights))
+        all_l = list(lights)
+        r.set_lights(all_l[:8] if getattr(r, "_mobile_fast", False) else all_l)
     except Exception:
         pass
     from cutscenes import m5fx3d as _sky  # lazy: numpy stack
@@ -844,24 +904,38 @@ def frame(eye, tgt, fov, lights=(), t=0, size=None):
     from . import chase_set as _cs        # hard stratus streaks, not soft ellipse bands
     _cs.stratus(r, r.surface, t, DUSK_CLOUDS)
     r.begin()
+    ld = r.light.dir
+    r.set_sun_shadow((-ld[0], -ld[1], -ld[2]), (tgt[0], 0.0, tgt[2]), 26.0,
+                     k=0.50, col=(0.18, 0.16, 0.26), depth_span=55.0)
+    r.volumetrics = 0.50
+    r.rain_ripples = 0.0
+    r.ground_bounce = (0.26, 0.26, 0.30)
+    r.fog_scatter = ((ld[0], max(0.18, ld[1]), ld[2]), (44, 34, 48))
     r.add_static()
+    _convoy(r, memory)
+    if draw_truck and r.visible_sphere((TRUCK_AT[0], 1.6, TRUCK_AT[1]), 6.5):
+        if hasattr(r, "add_resident"):
+            r.add_resident(parked_rows(r))
+        else:
+            _w.add(r, _tractor_mesh())
     return r
 
 
-def present(r, surface):
+def present(r, surface, overlay_fn=None):
     """Flush the frame and upscale it crisp onto the canvas."""
     from cutscenes import m6fx3d as _fx  # lazy: numpy stack
+    from game import fpv3d as _fpv
+    from game import grade3d_luts as _luts
     if getattr(r, "backend", "") == "gl":
         r.hdr = True
-        r.flush_to(surface, post={
+    _fpv.present_with_overlay(
+        r, surface, r.surface,
+        post={
             "bloom": 0.26, "bloom_knee": 0.96,
-            "lut": _fx.cine_curve(), "dither_step": _fx.DITHER_STEP,
-        })
-        return
-    surf = r.surface
-    r.flush(surf)
-    try:
-        _fx.grade_cine(surf)
-    except Exception:
-        pass
-    _fx.present_crisp(surf, surface)
+            "lut": _fx.cine_curve(), "lut3d": _luts.preset("moon_estate"),
+            "dither_step": _fx.DITHER_STEP,
+        },
+        sw_grade=_fx.grade_cine,
+        sw_present=_fx.present_crisp,
+        overlay_fn=overlay_fn,
+    )

@@ -15,6 +15,8 @@ MILLISECONDS, as in m5fx3d.
 """
 from collections import OrderedDict
 import math
+import os
+import sys
 
 import pygame
 
@@ -233,6 +235,8 @@ def glow(col, radius_m, t=0, pulse=0.0, flicker=0.0, seed=0, core=None, intensit
             "core_boost": 0.38 if core else 0.0, "core_r": 0.14,
             "far_fade": 65.0, "far_span": 20.0, "hdr": 1.35 if core else 1.15,
         }
+    else:
+        draw._gl_spec = {"kind": "noop"}
     _tag(draw)
     draw.bounds_m = (radius_m, radius_m)
     draw.bounds_cap_px = (max_px, max_px)
@@ -260,6 +264,8 @@ def beacon(col, radius_m=0.35, t=0, period_ms=1500.0, phase=0.0,
             "radius_m": float(radius_m), "max_px": 12.0, "power": 2.0,
             "peak": 0.62, "core_boost": 0.5, "core_r": 0.35, "hdr": 1.4,
         }
+    else:
+        draw._gl_spec = {"kind": "noop"}
     _tag(draw)
     draw.bounds_m = (radius_m, radius_m)
     draw.bounds_cap_px = (12, 12)
@@ -298,6 +304,8 @@ def window_glow(col, w_m, h_m, intensity=0.55, t=0, flicker=0.0, seed=0,
             "rx_m": float(w_m * 1.05), "ry_m": float(h_m * 1.05), "max_px": 260.0,
             "power": 3.0, "peak": _SOFT_PEAK, "rim": rim, "hdr": 1.2,
         }
+    else:
+        draw._gl_spec = {"kind": "noop"}
     _tag(draw)
     draw.light_soft = True      # a window's bleed, anchor-gated not per-pixel
     draw.bounds_m = (w_m * 1.05, h_m * 1.05)
@@ -334,6 +342,10 @@ def flash(age_ms, col=(255, 236, 200), radius_m=3.0, dur_ms=420):
                 "power": 2.0, "peak": _SOFT_PEAK, "core_boost": 0.5, "core_r": 0.16,
                 "hdr": 2.2 * _m5.flash_scale(),
             }
+        else:
+            draw._gl_spec = {"kind": "noop"}
+    else:
+        draw._gl_spec = {"kind": "noop"}
     _tag(draw)
     draw.bounds_m = (radius_m * 1.2, radius_m * 1.2)
     draw.bounds_cap_px = (90, 90)
@@ -363,6 +375,8 @@ def haze(col, radius_m=3.0, t=0, seed=0, intensity=0.16):
             "radius_m": float(radius_m * (1.0 + 0.05 * math.sin(t * 0.0009 + seed))),
             "max_px": 140.0, "power": 2.6, "peak": _SOFT_PEAK, "hdr": 1.0,
         }
+    else:
+        draw._gl_spec = {"kind": "noop"}
     _tag(draw)
     draw.light_soft = True          # fog scatters in front of geometry
     draw.bounds_m = (radius_m * 1.06, radius_m * 1.06)
@@ -463,6 +477,32 @@ def powder(t, seed=0, spread_m=3.0, intensity=0.5, col=(188, 200, 220), puffs=14
             stops = ((0.0, _m5._scale(col, kk)), (1.0, _m5._scale(col, kk * 0.25)))
             _m5._add_at(s, _halo_img(stops, rad, int(rad * 0.7), power=2.4,
                                      levels=8, peak=_SOFT_PEAK), int(x), int(y))
+
+    def _gl_surf(sx, sy, scale, z):
+        out = []
+        for i in range(puffs):
+            u = (math.sin(i * 12.9898 + seed * 78.233) * 43758.5453) % 1.0
+            v = (math.sin(i * 39.346 + seed * 11.135) * 24634.6345) % 1.0
+            a = u * 6.2832
+            life = ((t * 0.00045) + v) % 1.0
+            rr = spread_m * (0.25 + 0.75 * life) * scale
+            rad = int(min(90, (0.35 + 0.55 * life) * spread_m * 0.32 * scale))
+            if rad < 3:
+                continue
+            k = intensity * (1.0 - life) ** 1.4
+            kk = round(k * 0.5 * 16.0) / 16.0
+            if kk <= 0.01:
+                continue
+            x = sx + math.cos(a) * rr
+            y = sy + math.sin(a) * rr * 0.22 - life * 0.25 * spread_m * scale
+            stops = ((0.0, _m5._scale(col, kk)), (1.0, _m5._scale(col, kk * 0.25)))
+            ry = max(2, int(rad * 0.7))
+            img = _halo_img(stops, rad, ry, power=2.4, levels=8, peak=_SOFT_PEAK)
+            iw, ih = img.get_size()
+            out.append((("m6_pow", stops, iw, ih), img, int(x - iw * 0.5), int(y - ih * 0.5), iw, ih, True))
+        return out
+
+    draw._gl_surf = _gl_surf
     _tag(draw)
     draw.light_soft = True
     draw.bounds_m = (spread_m * 1.3, spread_m * 0.6)
@@ -558,6 +598,20 @@ def apply_lut(surface, lut, np):
         del arr
 
 
+def _mobile_fast_fx():
+    if os.environ.get("ACA_FAST_2D", "").strip() == "1":
+        return True
+    env = os.environ.get("ACA_MOBILE_3D_FAST", "").strip().lower()
+    if env in ("1", "true", "on"):
+        return True
+    return bool(
+        sys.platform == "android"
+        or os.environ.get("ANDROID_ARGUMENT")
+        or os.environ.get("ANDROID_PRIVATE")
+        or os.environ.get("P4A_BOOTSTRAP")
+    )
+
+
 def present_crisp(src, dst):
     """Hard-pixel upscale of the internal frame to the screen: nearest x2,
     then a box filter down (sharp bilinear), so the 1.5625 ratio keeps every
@@ -565,6 +619,11 @@ def present_crisp(src, dst):
     w, h = src.get_size()
     if (w, h) == dst.get_size():
         dst.blit(src, (0, 0))
+        return
+    if _mobile_fast_fx():
+        # Single-pass scale on mobile avoids allocating a 2x intermediate buffer
+        # and running a CPU bilinear downscale every frame (~15-25 ms saved).
+        pygame.transform.scale(src, dst.get_size(), dst)
         return
     mid = _CACHE.get("present_mid")
     if mid is None or mid.get_size() != (w * 2, h * 2):
@@ -599,6 +658,8 @@ def grade_cine(surface):
     met a 0.5 ambient; this puts the colour back without lifting shadows the
     way m6world3d.grade's gamma does.  Numpy is optional: skip cleanly.
     """
+    if _mobile_fast_fx():
+        return
     try:
         import numpy as np
     except Exception:

@@ -120,12 +120,27 @@ def music_tick():
         return                              # the kill scores its own beats
     if _trap.active():
         phase = getattr(_trap.scene(), "phase", "")
-        cue = "gantry" if phase in ("clear", "climb", "catwalk") else "trap"
+        if phase in ("clear", "climb", "catwalk"):
+            cue = None
+        elif phase in ("approach", "advance1"):
+            cue = "twelve"
+        elif phase == "advance2":
+            cue = "four"
+        else:
+            cue = "afterimage"
     elif _chase.active():
         cs = getattr(_chase.scene(), "cutscene", None)
         cue = cs.get("music", "chase") if cs else "chase"
     elif _mansion.active():
-        cue = "mansion"
+        phase = _mansion.scene().phase
+        if phase in ("hall", "andrei", "gallery"):
+            cue = "glass"
+        elif phase in ("blackout", "study_door", "study", "to_terrace"):
+            cue = "absence"
+        elif phase in ("helipad", "liftoff"):
+            cue = "flight"
+        else:
+            cue = "procession"
     elif _flight.active():
         cue = "flight_boss" if getattr(_flight.scene(), "cp", 0) >= 4 else "flight"
     elif _ridge.active():

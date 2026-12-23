@@ -5,6 +5,7 @@ import math
 import pygame
 
 from core.config import HEIGHT, WIDTH, font_terminal, font_terminal_small
+from game import fpv3d as _fpv
 from missions.m6 import hud3d as H
 from missions.m6 import yard_hud as U
 from missions.m7 import raid_hud as RH
@@ -92,22 +93,23 @@ def minimap(surface, s):
 
 
 def callouts(surface, s):
+    from ui.radio import draw_comms_card
     live = [c for c in s.lines if s.t - c[0] < c[3]][-2:]
-    y = HEIGHT - 212
+    y = 84
     for t0, who, text, dur in live:
         k = min(1.0, (dur - (s.t - t0)) / 0.4, (s.t - t0) / 0.15 + 0.05)
         alpha = int(255 * max(0.0, min(1.0, k)))
-        H._text(surface, font_terminal_small, who + ":", SPEAKER.get(who, H.TEXT),
-                (WIDTH // 2 - 6, y), "topright", alpha)
-        H._text(surface, font_terminal_small, text, H.TEXT, (WIDTH // 2 + 2, y), "topleft", alpha)
-        y += 20
+        rect = draw_comms_card(surface, who, text, x=18, y=y, alpha=alpha,
+                               accent=SPEAKER.get(who, H.TEXT))
+        if rect is not None:
+            y = rect.bottom + 6
 
 
 def _tactical_status(surface, s, cx):
     truck = s.active_truck()
     if truck is not None:
         w, h = 260, 11
-        x, y = cx - w // 2, 58
+        x, y = cx - w // 2, 78
         frac = max(0.0, min(1.0, truck["hp"] / max(1.0, truck["max_hp"])))
         fill_col = (232, 66, 48) if frac < 0.35 else (204, 88, 56)
         pygame.draw.rect(surface, (14, 18, 24), (x - 2, y - 2, w + 4, h + 4))
@@ -125,7 +127,7 @@ def _tactical_status(surface, s, cx):
         if s.in_floodlight(s.px, s.pz):
             msg = "EXPOSED IN FLOODLIGHT  -  OVERWATCH LOCK"
         H._text(surface, font_terminal_small, msg, (255, 86, 74),
-                (cx, 96), "midtop", int(255 * pulse))
+                (cx + 56, 103), "midtop", int(255 * pulse))
 
 
 def _grenade_warnings(surface, s):
@@ -185,7 +187,11 @@ def draw(surface, s):
     rel_tot = s.reload_total() if hasattr(s, "reload_total") else s.RELOAD_S
     slot_prog, slot_count = s.reload_shell_info() if hasattr(s, "reload_shell_info") else (None, None)
     if s.phase not in ("climb", "catwalk"):
-        U.reticle(surface, int(3 * s.recoil - 2 * s.ads))
+        fp_on = bool(getattr(s, "_fp_active", lambda: False)())
+        if not (fp_on and s.ads > 0.82 and not s.reloading
+                and getattr(s, "swapping", 0.0) <= 0.0
+                and getattr(s, "wall_k", 0.0) < 0.08):
+            U.reticle(surface, int(3 * s.recoil - 2 * s.ads))
         H.crosshair(surface, 0, lines=False,
                     reload_frac=(1.0 - s.reloading / rel_tot) if s.reloading else 0.0,
                     hit_age=s.t - s.hit_mark)
@@ -200,7 +206,8 @@ def draw(surface, s):
                  slot_prog=slot_prog, slot_count=slot_count)
     if s.phase not in ("climb", "catwalk"):
         H._text(surface, font_terminal_small, "[Q] SWAP WEAPON", (156, 152, 138),
-                (WIDTH - 32, HEIGHT - 28), "bottomright", 200)
+                (WIDTH - 28, HEIGHT - 148), "bottomright", 200)
+        _fpv.draw_view_pill(surface, _fpv.is_story_fp(), x_right=28, y_bottom=118)
     RH.bodi_clock(surface, s)
     callouts(surface, s)
     if s.cp_toast and s.t - s.cp_toast < 2.6:

@@ -36,7 +36,8 @@ import random
 import pygame
 from engine.assets import load_image as _load_image  # RPE6 D5: raw loads via engine.assets
 
-from core.config import WIDTH, HEIGHT, SPEAKER_COLORS
+from core.config import WIDTH, HEIGHT, SPEAKER_COLORS, font_terminal_small
+from core import subtitles_i18n as _i18n
 from ui import pixfont
 from engine.text import T as _T  # RPE6 Phase 4 text table
 
@@ -72,6 +73,10 @@ AMBER_BG = (44, 26, 8)
 LED_OFF = (36, 42, 36)
 LED_GREEN = (110, 236, 120)
 LED_RED = (240, 64, 52)
+MIN_BONE = (232, 230, 220)
+MIN_ACCENT = (86, 224, 134)
+MIN_CRIT = (224, 74, 62)
+MIN_BG = (10, 14, 18, 220)
 
 PREFS = {
     "radio_text_size": 1,
@@ -92,6 +97,7 @@ PORTRAIT_KEYS = {
     "OLD WOMAN": "old_woman", "HUNGRY KID": "hungry_kid", "NARRATOR": "narrator",
     "PA SYSTEM": "pa_system", "INTERCEPT": "intercept", "RADIO": "radio",
     "RADIO VOICE": "radio", "SYSTEM": "system", "LOYALIST COMMS": "loyalist_comms",
+    "ALEX": "alex", "BODI": "bodi", "UCILEV": "ucilev",
 }
 
 
@@ -131,6 +137,17 @@ def _base(speaker):
     s = (speaker or "").upper().strip()
     cut = s.find("(")
     return s[:cut].strip() if cut > 0 else s
+
+
+def _display_body(entry):
+    """Translate a radio entry's body text for display (preserving self-cut breaks)."""
+    if entry.get("cut") and entry.get("orig_body"):
+        tr_full = _i18n.tr_line(entry["orig_body"])
+        frac = max(0.0, min(1.0, float(entry.get("cut_frac", 1.0))))
+        cut_n = max(3, int(round(len(tr_full) * frac)))
+        said = tr_full[:cut_n].rstrip(" ,.;:!?…-")
+        return (said + "-") if said else _i18n.tr_line(entry.get("body") or "")
+    return _i18n.tr_line(entry.get("body") or "")
 
 
 def accent_for(speaker, fallback=(150, 170, 190)):
@@ -441,16 +458,18 @@ class RadioTransmission:
         sw, sh = surface.get_size()
         scale = max(0.75, min(sw / WIDTH, sh / HEIGHT))
         u = unit_for(scale)
-        f_body = body_font(PREFS.get("radio_text_size", 1), u)
+        size_idx = PREFS.get("radio_text_size", 1)
+        f_body = body_font(size_idx, u)
         f_lab = _label_font(u)
         chip = PORTRAIT_PX * u
         pad = 4 * u
-        panel_w = int(min(sw * 0.49, 490 * scale))
+        base_w = 516 if size_idx == 2 else 490
+        panel_w = int(min(sw * (0.52 if size_idx == 2 else 0.49), base_w * scale))
         win_x = pad + u + chip + u + 4 * u + u
         win_w = panel_w - win_x - pad - u
         text_w = win_w - 6 * u
         plate_h = (f_lab.cap + 2) * u
-        head_h = plate_h + 2 * u
+        head_h = plate_h + (4 * u if size_idx == 2 else 3 * u)
         return {"scale": scale, "u": u, "f_body": f_body, "f_lab": f_lab, "chip": chip,
                 "pad": pad, "panel_w": panel_w, "win_x": win_x, "win_w": win_w,
                 "text_w": text_w, "plate_h": plate_h, "head_h": head_h,
@@ -459,12 +478,12 @@ class RadioTransmission:
     @staticmethod
     def panel_height(m, n_rows):
         u = m["u"]
-        win_h = 2 * u + m["head_h"] + n_rows * m["row_h"]
+        win_h = 3 * u + m["head_h"] + n_rows * m["row_h"]
         return max(m["chip"] + 2 * u + 2 * m["pad"], win_h + 2 * u + 2 * m["pad"])
 
     # -- drawing ----------------------------------------------------------
     def draw(self, surface, live=None, allowed=True, clock=None, queued=0,
-             channel=None, anchor="hud", bar_h=0, force_text=False):
+             channel=None, anchor="hud", bar_h=0, force_text=False, minimal=False):
         if clock is None:
             clock = self.last_clock
         self.last_clock = clock
@@ -474,6 +493,22 @@ class RadioTransmission:
         sw, sh = surface.get_size()
         m = self.metrics(surface)
         scale = m["scale"]
+        if minimal or anchor in ("top_right", "top_center", "upper_left"):
+            panel_w = int(min(sw * 0.36, 332 * scale))
+            margin_x = int(18 * scale)
+            top_y = int(84 * scale) if anchor == "upper_left" else int(22 * scale)
+            if anchor == "top_right":
+                x0 = sw - panel_w - int(28 * scale)
+            elif anchor == "top_center":
+                x0 = (sw - panel_w) // 2
+            elif anchor == "upper_left":
+                x0 = margin_x
+            else:
+                x0 = int(HUD_ANCHOR_X * scale)
+            if self.cur is not None:
+                return self._draw_live_minimal(
+                    surface, self.cur, clock, x0, top_y, panel_w, m, channel, force_text)
+            return None
         if anchor == "letterbox":
             x0 = (sw - m["panel_w"]) // 2
             one = self.panel_height(m, 1)
@@ -508,11 +543,132 @@ class RadioTransmission:
             stack_y = self._draw_history(surface, h, x0, stack_y, m, a)
         return drawn
 
+    def _draw_live_minimal(self, surface, cur, clock, x0, top_y, panel_w, m, channel, force_text):
+        """Borderless 2-color tactical codec anchored cleanly at top-right or top-center."""
+        u = m["u"]
+        chip = PORTRAIT_PX * u
+        pad = max(8, 5 * u)
+        f_mono = font_terminal_small
+        age = clock - cur["start"]
+        a_in = _ease_out(age / IN_MS)
+        a_out = 1.0
+        try:
+            from core.state import STATE as _st
+            rm = bool(getattr(_st, "reduced_motion", False))
+        except Exception:
+            rm = False
+        slide_y = 0.0 if rm else (1.0 - a_in) * -12.0
+        if self.out_at is not None:
+            k = min(1.0, (clock - self.out_at) / OUT_MS)
+            a_out = 1.0 - k
+            if not rm:
+                slide_y += -6.0 * k
+        alpha = max(0.0, min(1.0, a_in * a_out))
+        crit = (cur.get("priority") or 0) >= 1
+        acc = MIN_CRIT if crit else MIN_ACCENT
+        win_x = pad + chip + 12
+        text_w = max(120, panel_w - win_x - pad)
+        show_text = force_text or PREFS.get("subtitles", True) or not cur.get("vo_ms")
+        body = _display_body(cur)
+        rows = _wrap(body, f_mono, text_w) if show_text else []
+        vo = cur.get("vo_ms") or 0
+        type_ms = vo * 0.92 if vo else max(1, len(body)) * TYPE_MS_PER_CHAR
+        n_vis = len(body) if type_ms <= 0 or cur.get("cut") else int(len(body) * min(1.0, age / type_ms))
+        vis_rows, left = [], n_vis
+        for r in rows:
+            if left <= 0:
+                break
+            vis_rows.append(r[:left])
+            left -= len(r) + 1
+        scrolled = max(0, len(vis_rows) - MAX_ROWS)
+        vis_rows = vis_rows[scrolled:]
+        row_h = f_mono.get_linesize()
+        n_rows = max(1, min(MAX_ROWS, len(rows))) if show_text else 0
+        head_h = max(18, f_mono.get_height() + 4)
+        panel_h = max(chip + pad * 2, pad * 2 + head_h + 4 + n_rows * row_h)
+
+        key = ("min_strip", panel_w, panel_h)
+        base = _chassis.get(key)
+        if base is None:
+            if len(_chassis) > 32:
+                _chassis.clear()
+            base = _chassis[key] = pygame.Surface((panel_w, panel_h), pygame.SRCALPHA)
+            base.fill((11, 12, 14, 198))
+            pygame.draw.rect(base, (54, 44, 32, 240), (0, 0, panel_w, panel_h), 1)
+            pygame.draw.line(base, (156, 104, 48, 255), (panel_w - 6, 0), (panel_w - 1, 0), 1)
+            pygame.draw.line(base, (156, 104, 48, 255), (panel_w - 1, 0), (panel_w - 1, 5), 1)
+            pygame.draw.line(base, (156, 104, 48, 255), (panel_w - 6, panel_h - 1), (panel_w - 1, panel_h - 1), 1)
+            pygame.draw.line(base, (156, 104, 48, 255), (panel_w - 1, panel_h - 6), (panel_w - 1, panel_h - 1), 1)
+        s = base.copy()
+        spk_col = cur.get("color") or SPEAKER_COLORS.get(_base(cur["speaker"]), acc)
+        bar_col = MIN_CRIT if crit else spk_col
+        s.fill(bar_col, (0, 0, STRIPE_W, panel_h))
+
+        # Portrait well (nearest-neighbour 2x pixel portrait + subtle scanlines)
+        scr = pygame.Rect(pad, pad, chip, chip)
+        s.fill((14, 22, 18), scr)
+        tuning = age < STATIC_MS
+        if not tuning or age > STATIC_MS * 0.55:
+            s.blit(_portrait(cur["speaker"], chip, acc), scr.topleft)
+        s.blit(_screen_overlay(chip, u), scr.topleft)
+        if tuning:
+            k = 1.0 - age / STATIC_MS
+            rng = random.Random(int(clock // 40) * 7919 + len(body))
+            n_px = int(chip * chip / (u * u) * 0.35 * k)
+            av = int(170 * k)
+            for _ in range(n_px):
+                nx = scr.x + rng.randrange(0, max(1, scr.w // u)) * u
+                ny = scr.y + rng.randrange(0, max(1, scr.h // u)) * u
+                v = rng.randrange(70, 220)
+                s.fill((v, v, v, av), (nx, ny, u, u))
+
+        # Header: callsign badge + live signal bars + frequency readout
+        hx, hy = win_x, pad
+        if PREFS.get("radio_speaker_names", True) and cur["speaker"]:
+            name = _i18n.tr_speaker(_base(cur["speaker"]))
+            nt = f_mono.render(name, True, (10, 14, 18))
+            plate = pygame.Rect(hx, hy, nt.get_width() + 10, head_h)
+            s.fill(acc, plate)
+            s.blit(nt, (plate.x + 5, plate.y + (head_h - nt.get_height()) // 2))
+            hx = plate.right + 8
+        busy = (_vo_busy() and vo > 0 and self.out_at is None) or (n_vis < len(body) and self.out_at is None)
+        for i in range(6):
+            lv = (0.28 + 0.72 * abs(math.sin(clock * (0.011 + i * 0.0037) + i * 1.7)
+                                    * math.sin(clock * 0.0047 + i))) if busy else 0.14
+            bh = max(2, int(round((head_h - 4) * lv)))
+            s.fill(acc if busy else (46, 56, 52), (hx + i * 4, hy + head_h - 2 - bh, 2, bh))
+        _net, freq = _split_channel(channel or _channel_label())
+        if freq:
+            ft = f_mono.render(freq, True, acc)
+            s.blit(ft, (panel_w - pad - ft.get_width(), hy + (head_h - ft.get_height()) // 2))
+
+        # Body rows in unified monospace bone with 1px shadow
+        by = hy + head_h + 4
+        for i, r in enumerate(vis_rows):
+            ra = 130 if (scrolled and i == 0) else 255
+            t_img = f_mono.render(r, True, MIN_BONE)
+            sh_img = f_mono.render(r, True, (6, 8, 10))
+            if ra != 255:
+                t_img, sh_img = t_img.copy(), sh_img.copy()
+                t_img.set_alpha(ra)
+                sh_img.set_alpha(ra)
+            s.blit(sh_img, (win_x + 1, by + i * row_h + 1))
+            s.blit(t_img, (win_x, by + i * row_h))
+        if show_text and n_vis < len(body) and (clock // 220) % 2 == 0 and vis_rows:
+            last = vis_rows[-1]
+            cxp = win_x + f_mono.size(last)[0] + 2
+            s.fill(acc, (cxp, by + (len(vis_rows) - 1) * row_h + 2, 5, max(8, f_mono.get_height() - 4)))
+
+        s.set_alpha(int(255 * alpha))
+        yy = top_y + int(slide_y)
+        surface.blit(s, (x0, yy))
+        return pygame.Rect(x0, yy, panel_w, panel_h)
+
     def _draw_history(self, surface, h, x0, bottom, m, alpha):
         u, font, panel_w = m["u"], m["f_lab"], m["panel_w"]
         acc = accent_for(h["speaker"], h["color"])
-        name = _base(h["speaker"]) if PREFS.get("radio_speaker_names", True) else ""
-        body = (h["body"] or "").replace("\n", " ")
+        name = _i18n.tr_speaker(_base(h["speaker"])) if PREFS.get("radio_speaker_names", True) else ""
+        body = _display_body(h).replace("\n", " ")
         name_w = font.size(name)[0] + 3 * u if name else 0
         room = panel_w - 8 * u - name_w
         while font.size(body)[0] > room and len(body) > 4:
@@ -550,7 +706,7 @@ class RadioTransmission:
             slide += -10 * k
         alpha = max(0.0, min(1.0, a_in * a_out))
         show_text = force_text or PREFS.get("subtitles", True) or not cur.get("vo_ms")
-        body = cur["body"] or ""
+        body = _display_body(cur)
         rows = _wrap(body, f_body, m["text_w"]) if show_text else []
         # typewriter, paced to the clip when there is one
         vo = cur.get("vo_ms") or 0
@@ -598,7 +754,7 @@ class RadioTransmission:
         hx, hy = win.x + 3 * u, win.y + 2 * u
         plate_h = m["plate_h"]
         if PREFS.get("radio_speaker_names", True) and cur["speaker"]:
-            name = _base(cur["speaker"])
+            name = _i18n.tr_speaker(_base(cur["speaker"]))
             nw = f_lab.size(name)[0]
             plate = pygame.Rect(hx, hy, nw + 4 * u, plate_h)
             s.fill(acc, plate)
@@ -756,7 +912,7 @@ def draw_channel_card(surface, rect, speaker, freq, selected, clock, key="1", ac
 TRANSMISSION = RadioTransmission()
 
 
-def draw_radio(surface, anchor="hud", bar_h=0, force_text=False):
+def draw_radio(surface, anchor="hud", bar_h=0, force_text=False, minimal=False):
     """Per-frame entry point for mission HUDs (via ui.hud.draw_pinned_radio)."""
     try:
         from core import interactions as I
@@ -764,7 +920,92 @@ def draw_radio(surface, anchor="hud", bar_h=0, force_text=False):
         return None
     return TRANSMISSION.draw(surface, live=I.live_line(), allowed=I.radio_allowed(),
                              clock=I.radio_clock(), queued=I.queue_depth(),
-                             anchor=anchor, bar_h=bar_h, force_text=force_text)
+                             anchor=anchor, bar_h=bar_h, force_text=force_text,
+                             minimal=minimal)
+
+
+_COMMS_CACHE = {}
+
+
+def draw_comms_card(surface, speaker, text, *, x=18, y=84, width=326,
+                    alpha=255, accent=None):
+    """Option C upper-left tactical comms card shared by 3D combat callouts.
+
+    Draws a compact charcoal/amber card with the speaker's crisp pixel portrait,
+    speaker-colored left accent stripe, callsign header and cleanly wrapped body.
+    Returns the drawn pygame.Rect so callers can stack 1-2 active lines cleanly.
+    """
+    if not text or alpha <= 4:
+        return None
+    if not PREFS.get("subtitles", True):
+        return None
+    f_mono = font_terminal_small
+    who = str(speaker or "").strip()
+    base_who = _base(who) if who else ""
+    disp_who = _i18n.tr_speaker(base_who or who.upper()) if who else ""
+    disp_text = _i18n.tr_line(str(text))
+    acc = tuple(accent or SPEAKER_COLORS.get(base_who) or AMBER)
+    w = int(width)
+    show_names = bool(PREFS.get("radio_speaker_names", True))
+    ckey = (who, disp_text, w, acc, show_names, _i18n.lang())
+    card = _COMMS_CACHE.get(ckey)
+    if card is None:
+        if len(_COMMS_CACHE) >= 32:
+            _COMMS_CACHE.pop(next(iter(_COMMS_CACHE)))
+        pad = 9
+        # Integer nearest-neighbour portrait (24 * 2 = 48px)
+        chip = PORTRAIT_PX * 2
+        tx = pad + chip + 10
+        text_w = max(120, w - tx - pad)
+        rows = _wrap(disp_text, f_mono, text_w)[:MAX_ROWS]
+        row_h = max(15, f_mono.get_linesize())
+        head_h = max(15, f_mono.get_height() + 2) if (show_names and who) else 0
+        card_h = max(chip + pad * 2, pad * 2 + head_h + len(rows) * row_h + 2)
+
+        key = ("comms_card", w, card_h)
+        base = _chassis.get(key)
+        if base is None:
+            if len(_chassis) > 48:
+                _chassis.clear()
+            base = _chassis[key] = pygame.Surface((w, card_h), pygame.SRCALPHA)
+            base.fill((11, 12, 14, 198))
+            pygame.draw.rect(base, (54, 44, 32, 240), (0, 0, w, card_h), 1)
+            pygame.draw.line(base, (156, 104, 48, 255), (w - 6, 0), (w - 1, 0), 1)
+            pygame.draw.line(base, (156, 104, 48, 255), (w - 1, 0), (w - 1, 5), 1)
+            pygame.draw.line(base, (156, 104, 48, 255), (w - 6, card_h - 1), (w - 1, card_h - 1), 1)
+            pygame.draw.line(base, (156, 104, 48, 255), (w - 1, card_h - 6), (w - 1, card_h - 1), 1)
+        card = base.copy()
+        card.fill(acc, (0, 0, STRIPE_W, card_h))
+
+        # Crisp 2x integer-scaled pixel bust portrait
+        py = (card_h - chip) // 2
+        scr = pygame.Rect(pad, py, chip, chip)
+        card.fill((16, 20, 24), scr)
+        card.blit(_portrait(who, chip, acc), scr.topleft)
+        pygame.draw.rect(card, (76, 90, 104), scr, 1)
+
+        ty = pad
+        if head_h:
+            nt = f_mono.render(disp_who, True, acc)
+            sh = f_mono.render(disp_who, True, (6, 8, 10))
+            card.blit(sh, (tx + 1, ty + 1))
+            card.blit(nt, (tx, ty))
+            ty += head_h
+        for i, r in enumerate(rows):
+            t_img = f_mono.render(r, True, MIN_BONE)
+            sh_img = f_mono.render(r, True, (6, 8, 10))
+            card.blit(sh_img, (tx + 1, ty + i * row_h + 1))
+            card.blit(t_img, (tx, ty + i * row_h))
+        try:
+            if pygame.display.get_surface() is not None:
+                card = card.convert_alpha()
+        except Exception:
+            pass
+        _COMMS_CACHE[ckey] = card
+
+    card.set_alpha(max(0, min(255, int(alpha))) if alpha < 255 else None)
+    surface.blit(card, (int(x), int(y)))
+    return pygame.Rect(int(x), int(y), w, card.get_height())
 
 
 def recent_lines(n=10):

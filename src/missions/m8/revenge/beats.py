@@ -86,7 +86,15 @@ def current():
 
 def update(keys=None, dt=1.0 / 60.0):
     _S["t"] += dt
-    down = bool(keys is not None and keys[pygame.K_RETURN])
+    from core.state import STATE
+    tap = False
+    if getattr(STATE, "_m8_beat_tap", False):
+        STATE._m8_beat_tap = False
+        tap = True
+    down = bool(
+        (keys is not None and (keys[pygame.K_RETURN] or keys[pygame.K_SPACE] or keys[pygame.K_e]))
+        or tap
+    )
     if down and not _S["enter"]:
         lines = M.BEATS.get(_S["stage"], ())
         _S["line"] += 1
@@ -170,11 +178,14 @@ def _plate(surface, stage, title=False):
     surface.blit(bar, (0, HEIGHT - PLATE_H))
     label = font_terminal_small.render(M.STAGE_LABELS.get(stage, stage.upper()), True, (150, 190, 110))
     surface.blit(label, (40, HEIGHT - PLATE_H + 10))
+    from core import subtitles_i18n as _i18n
     lines = M.BEATS.get(stage, ())
     if lines and not title:
         who, text = lines[min(_S["line"], len(lines) - 1)]
         col = SPEAKER_COL.get(who, (214, 206, 182))
-        msg = (who + ":  " + text) if who else text
+        disp_who = _i18n.tr_speaker(who) if who else ""
+        disp_txt = _i18n.tr_line(text)
+        msg = (disp_who + ":  " + disp_txt) if disp_who else disp_txt
         img = font_terminal.render(msg, True, col)
         if img.get_width() > WIDTH - 80:
             img = font_terminal_small.render(msg, True, col)

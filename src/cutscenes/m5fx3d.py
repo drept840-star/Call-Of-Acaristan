@@ -202,6 +202,8 @@ def glow(col, radius_m, t=0, pulse=0.0, flicker=0.0, seed=0, core=None, intensit
             "power": 2.2, "core_r": 0.22, "core_boost": 1.0 if core is not None else 0.0,
             "peak": 1.0, "hdr": 1.05, "m5_tail": True,
         }
+    else:
+        draw._gl_spec = {"kind": "noop"}
     draw.bounds_m = (radius_m, radius_m)
     draw.bounds_cap_px = (min(max_px, 28), min(max_px, 28))
     return draw
@@ -250,6 +252,14 @@ def scope_glint(strength, col=(255, 236, 210)):
         pygame.draw.line(s, c, (sx - ln, sy), (sx + ln, sy), 1)
         pygame.draw.line(s, c, (sx, sy - ln * 0.45), (sx, sy + ln * 0.45), 1)
         pygame.draw.circle(s, _scale(col, strength), (int(sx), int(sy)), max(1, int(rad * 0.25)))
+    if strength > 0.02:
+        draw._gl_spec = {
+            "kind": "halo", "col": _scale(col, strength), "core": _scale(col, min(1.0, strength * 1.2)),
+            "radius_m": float(0.55 * (0.6 + 0.6 * strength)), "max_px": 130.0,
+            "power": 2.2, "core_r": 0.16, "core_boost": 1.0, "peak": 1.0, "hdr": 1.8, "m5_tail": True,
+        }
+    else:
+        draw._gl_spec = {"kind": "noop"}
     return draw
 
 
@@ -271,6 +281,30 @@ def wet_reflection(col, t, seed=0, length_m=2.4, width_m=0.35, intensity=0.5):
             y = sy + f * ln
             _add_at(s, _ellipse(_scale(col, k), max(2, w * (1.0 - 0.4 * f)), max(2, ln / n * 0.9)),
                     x, y)
+
+    def _gl_surf(sx, sy, scale, z):
+        w = width_m * scale
+        ln = length_m * scale
+        if w < 1.0:
+            return ()
+        out = []
+        n = 9
+        for i in range(n):
+            f = i / (n - 1)
+            k = intensity * (1.0 - f) ** 1.4 * (0.75 + 0.25 * math.sin(t * 0.009 + i * 1.9 + seed))
+            if k <= 0.03:
+                continue
+            x = sx + math.sin(t * 0.0045 + i * 1.3 + seed) * w * 0.45
+            y = sy + f * ln
+            sc = _q(_scale(col, k))
+            rx = max(2, min(260, _bucket(max(2, w * (1.0 - 0.4 * f)))))
+            ry = max(2, min(260, _bucket(max(2, ln / n * 0.9))))
+            img = _ellipse(sc, rx, ry)
+            iw, ih = img.get_size()
+            out.append((("m5_wr", sc, rx, ry), img, int(x - iw * 0.5), int(y - ih * 0.5), iw, ih, True))
+        return out
+
+    draw._gl_surf = _gl_surf
     return draw
 
 
@@ -289,6 +323,24 @@ def dust_motes(t, seed=0, count=26, spread_m=(1.6, 1.4), col=(150, 140, 120)):
             y = sy + (((uy + 1.0 + t * 0.00004 * b) % 2.0) - 1.0) * ay
             tw = 0.55 + 0.45 * math.sin(t * 0.002 + ph * 3.0)
             _add_at(s, _halo(_scale(col, b * tw), max(2, scale * 0.012)), x, y)
+
+    def _gl_surf(sx, sy, scale, z):
+        ax, ay = spread_m[0] * scale, spread_m[1] * scale
+        if ax < 4:
+            return ()
+        rad = max(2, min(24, _bucket(max(2, scale * 0.012))))
+        out = []
+        for ux, uy, b, ph in motes:
+            x = sx + (ux + 0.08 * math.sin(t * 0.0005 + ph)) * ax
+            y = sy + (((uy + 1.0 + t * 0.00004 * b) % 2.0) - 1.0) * ay
+            tw = 0.55 + 0.45 * math.sin(t * 0.002 + ph * 3.0)
+            sc = _q(_scale(col, b * tw), 24)
+            img = _halo(sc, rad)
+            iw, ih = img.get_size()
+            out.append((("m5_dm", sc, rad), img, int(x - iw * 0.5), int(y - ih * 0.5), iw, ih, True))
+        return out
+
+    draw._gl_surf = _gl_surf
     draw.bounds_m = (spread_m[0] * 1.1 + 0.05, spread_m[1] * 1.1 + 0.05)
     return draw
 
@@ -323,6 +375,8 @@ def flash(age_ms, col=(255, 236, 200), radius_m=3.0, dur_ms=420):
             "radius_m": float(radius_m * (0.6 + 0.6 * k)), "max_px": 220.0,
             "power": 2.2, "peak": 1.0, "hdr": 2.1 * flash_scale(), "m5_tail": True,
         }
+    else:
+        draw._gl_spec = {"kind": "noop"}
     draw.bounds_m = (radius_m * 1.2, radius_m * 1.2)
     draw.bounds_cap_px = (220, 220)
     return draw
@@ -403,6 +457,15 @@ def light_shaft(col, height_m=5.0, top_m=0.9, bot_m=2.1, t=0, seed=0,
             if kk <= 0.015:
                 continue
             _add_at(s, _halo(_scale(col, kk), w, 2.4), sx + sway * f, sy + f * h)
+    k = intensity * _flick(t, seed, 0.10)
+    if k > 0.015:
+        draw._gl_spec = {
+            "kind": "shaft", "col": _scale(col, k),
+            "top_m": float(top_m), "bot_m": float(bot_m), "height_m": float(height_m),
+            "sway_m": float(math.sin(t * 0.0011 + seed * 2.3) * tilt * bot_m),
+        }
+    else:
+        draw._gl_spec = {"kind": "noop"}
     return draw
 
 
@@ -448,6 +511,21 @@ def glint(col, radius_m=0.35, t=0, seed=0, intensity=0.8, rate=1.0):
     return draw
 
 
+def _cig_puff_surf(alpha_q):
+    key = ("cig_puff", int(alpha_q))
+    s = _CACHE.get(key)
+    if s is None:
+        r = 26
+        s = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
+        mul = max(0.0, min(1.0, alpha_q / 255.0))
+        for i in range(r, 0, -1):
+            f = (1 - i / r) ** 1.6
+            pygame.draw.circle(s, (176, 172, 168, int(120 * f * mul)), (r, r), i)
+        if len(_CACHE) < 512:
+            _CACHE[key] = s
+    return s
+
+
 def cig_smoke(t, seed=0, drift=(0.12, -0.5), intensity=0.30, life_ms=2600):
     """A lit cigarette's wisp: puffs that expand, rise and fade. Alpha-blended
     (smoke DIMS, so it must not be additive). Anchor at the ember."""
@@ -480,6 +558,28 @@ def cig_smoke(t, seed=0, drift=(0.12, -0.5), intensity=0.30, life_ms=2600):
                 img = pygame.transform.scale(strip, (int(r * 2), int(r * 2)))
                 img.set_alpha(min(255, a))
                 s.blit(img, (int(px - r), int(py - r)))
+
+    def _gl_surf(sx, sy, scale, z):
+        if scale < 2.0 or scale > 2000.0:
+            return ()
+        out = []
+        for ph, sp, off in puffs:
+            age = ((t / float(life_ms) + ph) % 1.0)
+            if age <= 0.02:
+                continue
+            rise = age * 0.45 * scale * sp
+            px = sx + (drift[0] + math.sin(off + age * 5.0) * 0.35) * age * scale * sp
+            py = sy - rise + drift[1] * age * scale * 0.3
+            r = (0.8 + age * 2.0) * scale / 6.0
+            a = int(150 * intensity / 0.30 * (1 - age) ** 1.4)
+            if a > 4 and r > 0.6:
+                aq = max(16, min(255, (min(255, a) // 16) * 16))
+                sz = min(220, max(2, int(r * 2)))
+                out.append((("cig_puff", aq), _cig_puff_surf(aq),
+                            int(px - sz * 0.5), int(py - sz * 0.5), sz, sz, False))
+        return out
+
+    draw._gl_surf = _gl_surf
     return draw
 
 

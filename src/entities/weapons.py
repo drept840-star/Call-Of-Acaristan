@@ -9,6 +9,7 @@ from core.config import (
     ENEMY_HEAR_RADIUS, get_scaled_mouse,
 )
 from core.state import STATE
+from core.camera import clamp_bullet_spawn
 from fx.effects import spawn_particles, shake, hit_stop
 from core.user_settings import SETTINGS
 from entities.art_cache import get_shadow, get_glow
@@ -255,6 +256,19 @@ def _solid_walls():
         if d.collision_rect:
             out.append(d.collision_rect)
     return out
+
+
+def _bullet_spawn_walls():
+    # M1 rounds pass chain-link fences (_m1_sight_walls excludes chain-link).
+    if getattr(STATE, "active_mission", "") == "MISSION1":
+        base = getattr(STATE, "_m1_sight_walls", None)
+        if base:
+            out = list(base)
+            for d in STATE.doors:
+                if d.collision_rect:
+                    out.append(d.collision_rect)
+            return out
+    return _solid_walls()
 def start_reload():
     if _mission2_actions_blocked():
         return
@@ -349,39 +363,57 @@ def handle_shoot():
     p = STATE.player
 
     # ── Aim assist (Gameplay → Aim Assist setting) ──
-    # Snap the player's aim slightly toward the closest visible enemy that's
-    # already near the cursor line. Magnet strength is small (~6° max swing)
-    # so it feels like a forgiveness window, not auto-targeting.
+    # Desktop PC keeps a subtle 7° forgiveness window; mobile locks onto the
+    # active aim-assist target (matching the crosshair/lock diamond) or falls
+    # back to a 26° cone and 0.88 pull for thumb aiming.
     if SETTINGS.aim_assist and STATE.enemies:
-        best = None
-        best_diff = math.radians(7.0)  # 7° cone
+        _mob_aa = False
+        _mob_locked = None
+        try:
+            from mobile import aim_assist as _mob_aa_mod, is_mobile as _is_mob_aa
+            _mob_aa = _is_mob_aa()
+            if _mob_aa:
+                _mob_locked = _mob_aa_mod.locked_enemy_2d()
+        except Exception:
+            pass
         px, py = p.rect.centerx, p.rect.centery
-        cur_angle = p.angle
         solid = _solid_walls()
-        for e in STATE.enemies:
-            if e.hp <= 0:
-                continue
-            ex, ey = e.rect.centerx, e.rect.centery
-            dist = math.hypot(ex - px, ey - py)
-            if dist > 500 or dist < 40:
-                continue
-            target_angle = math.atan2(ey - py, ex - px)
-            # Wrap-around safe angle diff
-            diff = math.atan2(math.sin(target_angle - cur_angle),
-                              math.cos(target_angle - cur_angle))
-            adiff = abs(diff)
-            if adiff < best_diff and not _wall_blocks_line(px, py, ex, ey, solid):
-                best_diff = adiff
-                best = (target_angle, diff)
-        if best is not None:
-            # Pull halfway toward the target (smooth, not snap)
-            p.angle = cur_angle + best[1] * 0.5
+        if _mob_locked is not None and not _wall_blocks_line(
+                px, py, _mob_locked[0], _mob_locked[1], solid):
+            p.angle = math.atan2(_mob_locked[1] - py, _mob_locked[0] - px)
+        else:
+            best = None
+            best_diff = math.radians(26.0 if _mob_aa else 7.0)
+            min_d = 12.0 if _mob_aa else 40.0
+            max_d = 580.0 if _mob_aa else 500.0
+            pull_k = 0.88 if _mob_aa else 0.5
+            cur_angle = p.angle
+            for e in STATE.enemies:
+                if e.hp <= 0:
+                    continue
+                ex, ey = e.rect.centerx, e.rect.centery
+                dist = math.hypot(ex - px, ey - py)
+                if dist > max_d or dist < min_d:
+                    continue
+                target_angle = math.atan2(ey - py, ex - px)
+                # Wrap-around safe angle diff
+                diff = math.atan2(math.sin(target_angle - cur_angle),
+                                  math.cos(target_angle - cur_angle))
+                adiff = abs(diff)
+                if adiff < best_diff and not _wall_blocks_line(px, py, ex, ey, solid):
+                    best_diff = adiff
+                    best = (target_angle, diff)
+            if best is not None:
+                p.angle = cur_angle + best[1] * pull_k
 
     if hasattr(p, "barrel_tip"):
         bx, by = p.barrel_tip()
     else:
         bx = p.rect.centerx + math.cos(p.angle) * 39
         by = p.rect.centery + math.sin(p.angle) * 39
+    bx, by = clamp_bullet_spawn(
+        p.rect.centerx, p.rect.centery, bx, by, _bullet_spawn_walls()
+    )
 
     # OS 12: slightly slower bullet, longer range.
     # Damage history:
@@ -487,11 +519,11 @@ def handle_shoot():
     STATE.shots_fired += 1
 
     if is_os12:
-        audio.play("gunshot", volume=0.8)  # louder, heavier
+        audio.play("gunshot_rifle", volume=0.82)  # heavy AK-pattern assault rifle crack
     elif is_k9:
-        audio.play("gunshot", volume=0.34)  # suppressed SMG thump
+        audio.play("gunshot_suppressed", volume=0.58)  # authentic suppressed SMG thump
     else:
-        audio.play("gunshot", volume=0.7)
+        audio.play("gunshot", volume=0.74)  # dry crisp service pistol crack
 
     # Auto-reload on empty (Gameplay → Auto-Reload)
     if SETTINGS.auto_reload:
@@ -530,7 +562,7 @@ def handle_melee():
         STATE.melee_damage = 78
     STATE.melee_duration = STATE.melee_timer   # lets draw code compute 0..1 swing progress
     STATE.melee_hit_done = False
-    audio.play("melee_hit", volume=0.6)
+    audio.play("melee_swing", volume=0.48)
 def handle_throw_bottle():
     # M3 has no molotov simulation. Block creation here (both RMB and G use
     # this handler), otherwise its 3D renderer displays a frozen ghost bottle
@@ -816,9 +848,10 @@ def switch_weapon():
         return
     if not _player_has_firearm():
         return   # melee-only weapon - nothing to switch to
-    # Mission 3: pistol <-> K-9 swap once both are carried.
+    # Mission 3 (once sidearm is acquired) and M4-M6: pistol <-> K-9 swap.
+    _active_m = getattr(STATE, "active_mission", "")
     if (getattr(STATE, "k9_unlocked", False)
-            and getattr(STATE, "mission3_sidearm_acquired", False)):
+            and (_active_m != "MISSION3" or getattr(STATE, "mission3_sidearm_acquired", False))):
         if getattr(STATE, "weapon_swap_timer", 0) > 0:
             return
         target = "k9_smg" if STATE.current_weapon == "pistol" else "pistol"

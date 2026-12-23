@@ -228,6 +228,21 @@ def fireball_sprite(
         surf.blit(body_s, (ox, oy))
         surf.blit(add_s, (ox, oy), special_flags=pygame.BLEND_RGB_ADD)
 
+    def _gl_surf(sx, sy, scale, z):
+        if alpha_q <= 0:
+            return ()
+        diam = max(4, min(max_px, int(rad_m * 2.0 * scale)))
+        body_s, add_s = _get_scaled_fireball(v, phase, diam, alpha_q)
+        bw, bh = body_s.get_size()
+        ox = int(sx - bw * 0.5)
+        oy = int(sy - bh * 0.5)
+        occ = max(0.0, float(z) - rad_m * 0.8)
+        return (
+            (("bs_fb_b", v, phase, bw, alpha_q), body_s, ox, oy, bw, bh, False, 1.0, False, occ, occ),
+            (("bs_fb_a", v, phase, bw, alpha_q), add_s, ox, oy, bw, bh, True, 1.35, False, occ, occ),
+        )
+
+    draw._gl_surf = _gl_surf
     draw.bounds_m = (rad_m * 1.05, rad_m * 1.05)
     draw.bounds_cap_px = (max_px + 4, max_px + 4)
     draw.phys_occ = True
@@ -250,6 +265,16 @@ def flash_sprite(rad_m: float, k: float, max_px: int = 260):
             special_flags=pygame.BLEND_RGB_ADD,
         )
 
+    def _gl_surf(sx, sy, scale, z):
+        if kq <= 0:
+            return ()
+        diam = max(4, min(max_px, int(rad_m * 2.0 * scale)))
+        img = _get_scaled_flash("flash", diam, diam, kq)
+        iw, ih = img.get_size()
+        occ = max(0.0, float(z) - rad_m)
+        return ((("bs_fl", iw, ih, kq), img, int(sx - iw * 0.5), int(sy - ih * 0.5), iw, ih, True, 1.6, False, occ, occ),)
+
+    draw._gl_surf = _gl_surf
     draw.bounds_m = (rad_m * 1.05, rad_m * 1.05)
     draw.bounds_cap_px = (max_px + 4, max_px + 4)
     draw.phys_occ = True
@@ -272,6 +297,18 @@ def ground_flash_sprite(rad_m: float, k: float, max_px: int = 280):
             (int(sx - img.get_width() * 0.5), int(sy - img.get_height() * 0.5)),
             special_flags=pygame.BLEND_RGB_ADD,
         )
+
+    def _gl_surf(sx, sy, scale, z):
+        if kq <= 0:
+            return ()
+        w_px = max(6, min(max_px, int(rad_m * 2.0 * scale)))
+        h_px = max(4, int(round(w_px * 0.38)))
+        img = _get_scaled_flash("ground", w_px, h_px, kq)
+        iw, ih = img.get_size()
+        occ = max(0.0, float(z) - max(0.8, rad_m * 0.9))
+        return ((("bs_gf", iw, ih, kq), img, int(sx - iw * 0.5), int(sy - ih * 0.5), iw, ih, True, 1.4, False, occ, occ),)
+
+    draw._gl_surf = _gl_surf
 
     draw.bounds_m = (rad_m * 1.05, rad_m * 0.42)
     draw.bounds_cap_px = (max_px + 4, int(max_px * 0.42) + 4)

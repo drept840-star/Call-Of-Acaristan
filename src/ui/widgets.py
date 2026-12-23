@@ -173,7 +173,7 @@ class ModernButton:
 
         # Always-visible chevron prefix
         chevron_col = C_ORANGE if (self.is_hovered or self.is_selected) else (110, 110, 110)
-        chevron = font_btn.render(_T("widgets.text"), True, chevron_col)
+        chevron = font_btn.render(_T("widgets.text"), False, chevron_col)
         surface.blit(chevron, (self.x - 15, actual_y + 4))
 
         # Solid orange left bar + hover background - only when active.
@@ -182,14 +182,12 @@ class ModernButton:
                              (actual_x - 15, actual_y, 5, self.height))
             surface.blit(_btn_hover_bg, (actual_x - 5, actual_y))
 
-        # Scaled text. Pygame doesn't do sub-pixel scale cleanly on SysFont,
-        # so we round to the nearest int. The 1.04x gain is small but reads
-        # clearly in motion.
-        text_surf = font_btn.render(self.text, True, text_color)
+        # Crisp nearest-neighbour scale (never smoothscale) to preserve pixel edges.
+        text_surf = font_btn.render(self.text, False, text_color)
         if self.scale > 1.01:
             new_w = max(1, int(text_surf.get_width() * self.scale))
             new_h = max(1, int(text_surf.get_height() * self.scale))
-            text_surf = pygame.transform.smoothscale(text_surf, (new_w, new_h))
+            text_surf = pygame.transform.scale(text_surf, (new_w, new_h))
         surface.blit(text_surf, (actual_x, actual_y + 4))
 
         # Click flash overlay - white tint that fades over 180ms.
@@ -216,11 +214,12 @@ class ModernButton:
 
     def is_clicked(self, event, mp):
 
-        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and self.is_hovered:
-
-            audio.play("menu_click", volume=0.5)
-            self.press()
-            return True
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if self.rect.collidepoint(mp):
+                self.is_hovered = True
+                audio.play("menu_click", volume=0.5)
+                self.press()
+                return True
 
         return False
 
@@ -286,17 +285,19 @@ for hx in range(0, 60, 4):
 
 # Subtitle / accent fonts
 
-_subtitle_font = pygame.font.SysFont("Consolas", 18, bold=True)
+from ui import kit as _kit  # lazy-safe: kit only imports core.config
 
-_tagline_font = pygame.font.SysFont("Consolas", 14, italic=True)
+_subtitle_font = _kit.font(18, "bold")
 
-_footer_font = pygame.font.SysFont("Consolas", 12)
+_tagline_font = _kit.font(14, "regular")
 
-_classification_font = pygame.font.SysFont("Consolas", 11, bold=True)
+_footer_font = _kit.font(11, "regular")
 
-_micro_font = pygame.font.SysFont("Consolas", 10)
+_classification_font = _kit.font(11, "bold")
 
-_glyph_font = pygame.font.SysFont("Consolas", 10, bold=True)
+_micro_font = _kit.font(11, "regular")
+
+_glyph_font = _kit.font(11, "bold")
 
 # Decorative corner ticks - drawn directly to the overlay so they're free at runtime
 

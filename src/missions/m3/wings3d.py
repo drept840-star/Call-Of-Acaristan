@@ -483,10 +483,10 @@ LAMPS = {
 # The grade's multiply floor per wing: lower than the cell block's but the
 # wings are wider rooms, so the dark between lamps must still read.
 AMBIENT = {
-    "comms": (118, 130, 136),
-    "archives": (132, 126, 118),
-    "killorder": (122, 126, 134),
-    "broadcast": (116, 122, 138),
+    "comms": (148, 158, 164),
+    "archives": (158, 152, 144),
+    "killorder": (150, 154, 162),
+    "broadcast": (146, 152, 166),
 }
 POOL_K = {"room": 0.45, "cor": 0.5, "relay": 0.5, "srv": 0.45, "bat": 0.48, "atr": 0.5, "stk": 0.45,
           "vault": 0.5, "lobby": 0.5, "dock": 0.55, "studio": 0.5}

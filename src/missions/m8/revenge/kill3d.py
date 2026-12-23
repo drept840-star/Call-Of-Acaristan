@@ -16,7 +16,6 @@ force_finish; on_kill_done("shot") exactly once.
 
 import bisect
 import math
-import random
 
 import pygame
 
@@ -32,6 +31,7 @@ from missions.m7 import raid3d as R
 
 from . import chase3d as C
 from . import kill_cine as CINE
+from . import kill_gore as GORE
 from . import set3d as S3
 
 VX, VY, VZ = S3.VASILE_AT
@@ -47,8 +47,8 @@ EYE = (BX + 0.55, VY + 1.74, BZ + 0.34)
 # EYE (previously it pulled backwards, ending even farther behind him).
 INTRO_EYE = (BX + 0.97, VY + 1.80, BZ + 0.56)
 FOV = 46.0
-AIM_YAW, AIM_PITCH, SENS = 12.0, 20.0, 0.10
-INTRO_S, RAISE_S = 1.1, 0.55
+AIM_YAW, AIM_PITCH, SENS, AIM_YAW_SENS = 4.0, 13.0, 0.085, 0.035
+INTRO_S, RAISE_S = 0.70, 0.0
 # His line types out at CPS from LINE_AT seconds into the aim, with PAUSE after
 # each full stop. It stops on a half-word and waits. The player can fire once
 # the price has landed (FIRE_N characters); the shot cuts the line off wherever
@@ -56,29 +56,26 @@ INTRO_S, RAISE_S = 1.1, 0.55
 LINE = ("Son. Maru's team goes in tonight. I'm the one who cuts the cameras. "
         "Kill me, and they walk in blind. I'm still proud of you. "
         "I'm so proud of what you've becom")
-LINE_AT, CPS, PAUSE, BODI_S = 0.45, 15.5, 0.35, 6.0
+LINE_AT, CPS, PAUSE, BODI_S = 0.20, 19.5, 0.22, 3.2
 FIRE_N = LINE.index("blind.") + len("blind.")
 _T = [0.0]
 for _c in LINE:
     _T.append(_T[-1] + 1.0 / CPS + (PAUSE if _c == "." else 0.0))
-DEATH_S, QUIET_S, FADE_S = CINE.DEATH_S["chest"], 3.0, 1.2
-LOWER_S, HITSTOP_S = 0.85, 0.055
+DEATH_S, QUIET_S, FADE_S = CINE.DEATH_S["chest"], 1.15, 0.70
+LOWER_S, HITSTOP_S = 0.75, 0.045
 KNEE_AT, COLLAPSE_AT, GROUND_AT, SETTLED_AT = CINE.KNEE_AT, 2.5, CINE.GROUND_AT["chest"], 5.6
 CAP_HOLD_S, CAP_OUT_S = 1.8, 0.7
 BLOOD = ((118, 12, 16), (82, 8, 12), (148, 22, 24), (56, 5, 8))
+LAST_KILL_MODE = "chest"
 
 
 def _pool_mesh(cx, cz, rad, col, y, seed=0):
-    m = Mesh()
-    pts = []
-    for i in range(10):
-        a = math.tau * i / 10.0
-        wob = 0.78 + 0.32 * math.sin(i * 2.7 + seed)
-        px = cx + math.cos(a) * rad * wob * 1.18
-        pz = clamp(cz + math.sin(a) * rad * wob, S3.CATWALK_Z - 0.65, S3.CATWALK_Z + 0.65)
-        pts.append((px, y, pz))
-    m.face(pts, col, 1, True)
-    return m
+    return GORE._pool_mesh(cx, cz, rad, col, y, seed)
+
+
+def draw_aftermath(r, t_ms, mode=None):
+    """Shared corpse + catwalk aftermath renderer for ``m8films._body``."""
+    GORE.draw_aftermath(r, t_ms, mode or LAST_KILL_MODE)
 
 _CIG_MESH = None
 
@@ -198,6 +195,8 @@ class KillScene:
         self.done = False
         self.result = None
         self.audio = None
+        self._gore = GORE.KillGore()
+        self._veil = None
         self._reset()
 
     def _reset(self):
@@ -210,11 +209,7 @@ class KillScene:
         self.hits = self.shots = 0
         self.nutshot = self.headshot = False
         self.mode = "chest"
-        self.blood_burst = None
-        self.floor_stains = []
-        self._exit_mesh = None
-        self._drip_at = 0.0
-        self.hit_t = self.fire_t = -9.0
+        self.hit_t = self.fire_t = self.slam_t = self._bodi_shot_t = -9.0
         self.kick = self.fade = 0.0
         self.firing = False
         self.aim_t = None
@@ -229,14 +224,22 @@ class KillScene:
         self._flash_basis = None
         self._bodi_flash_basis = None
         self._bodi_muzzle = None
+        self._bodi_rounds = 0
         self._finisher_done = False
         self._pump_snd_done = False
+        self._shell_ejected = False
         self._knee_snd_done = False
+        self._cough_done = False
+        self._slam_done = False
         self._walk_steps = 0
+        self._last_drip_ev = 0
+        self._impact_cam0 = None
+        self._reticle_pt = None
         self.stop_until = -9.0
         self.blood = []
         self.cig = None
-        self.lb = 0.8
+        self.lb = 1.0
+        self._gore.reset()
 
     # --- lifecycle -------------------------------------------------------------
 
@@ -354,7 +357,7 @@ class KillScene:
             return
         if event.type == pygame.MOUSEMOTION and self.can_fire():
             dx, dy = event.rel
-            self.yaw_off = clamp(self.yaw_off + dx * SENS, -AIM_YAW, AIM_YAW)
+            self.yaw_off = clamp(self.yaw_off + dx * AIM_YAW_SENS, -AIM_YAW, AIM_YAW)
             self.pitch_off = clamp(self.pitch_off - dy * SENS, -AIM_PITCH, AIM_PITCH)
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and self.can_fire():
             self._fire()
@@ -389,21 +392,7 @@ class KillScene:
             self._snd("bed", "kill_wind")
         if self.phase == "aim" and self.t - self.aim_t - LINE_AT >= _T[-1] + BODI_S:
             self._fire("bodi")
-        keep = []
-        for b in self.blood:
-            b[4] *= max(0.0, 1.0 - 1.4 * sdt)
-            b[6] *= max(0.0, 1.0 - 1.4 * sdt)
-            b[5] -= 9.2 * sdt
-            b[1] += b[4] * sdt
-            b[2] += b[5] * sdt
-            b[3] += b[6] * sdt
-            if b[2] <= VY + 0.012:
-                if (S3.CATWALK_Z - 0.66 <= b[3] <= S3.CATWALK_Z + 0.66
-                        and len(self.floor_stains) < 95):
-                    self.floor_stains.append((b[1], b[3], b[7] * 1.9, b[8]))
-            elif self.t - b[0] < 1.4:
-                keep.append(b)
-        self.blood = keep
+        # Cigarette tumble physics
         if self.cig is not None and not self.cig["rest"]:
             c = self.cig
             c["vy"] -= 9.8 * sdt
@@ -435,30 +424,81 @@ class KillScene:
             age = self.wound_age()
             fin_t = CINE.FINISHER_AT.get(self.mode)
             end_s = CINE.DEATH_S.get(self.mode, DEATH_S)
-            if self.mode != "headshot" and not self._knee_snd_done and age >= KNEE_AT:
+            gnd_t = CINE.GROUND_AT.get(self.mode, GROUND_AT)
+            vdx = CINE.vasile_dx(self.mode, age)
+            head_w = self._live_head_world()
+
+            # Bodi's 3-round upward OS-12 burst (1:1 real-time sync; self.shots stays 1)
+            if self.mode == "bodi":
+                for r_idx, t_r in enumerate(CINE.BODI_BURST_AT[1:], start=1):
+                    if self._bodi_rounds <= r_idx and age >= t_r:
+                        self._bodi_rounds = r_idx + 1
+                        self._bodi_shot_t = self.t
+                        self.hit_t = self.t
+                        self.hits = r_idx + 1
+                        if r_idx == 2:
+                            self.stop_until = self.real + 0.035
+                        b_hit = (VX - 0.03 * r_idx, VY + 1.32 + 0.18 * r_idx, VZ + 0.08 * r_idx)
+                        self._snd("bodi_shot", r_idx)
+                        self._gore.on_bodi_round(r_idx, b_hit)
+                        self._snd("body_hit", self.hits, r_idx == 2, False, 0.5)
+
+            # Knees slamming onto steel grating
+            if self.mode in ("chest", "nutshot") and not self._knee_snd_done and age >= KNEE_AT:
                 self._knee_snd_done = True
                 self._play_single("m8_fall_light", 0.48)
+
+            # Wet blood-cough convulsion spray
+            cough_t = CINE.COUGH_AT.get(self.mode)
+            if cough_t is not None and not self._cough_done and age >= cough_t:
+                self._cough_done = True
+                self._gore.on_cough(head_w)
+                self._snd("cough_blood")
+
+            # Biribel pump rack, red shell eject, bloody bootsteps, and point-blank finisher
             if fin_t is not None:
-                w_shift = 0.20 if self.mode == "nutshot" else 0.0
+                w_shift = 0.47 if self.mode == "nutshot" else 0.0
                 if not self._pump_snd_done and age >= CINE.PUMP_START + w_shift + 0.08:
                     self._pump_snd_done = True
                     self._snd("pump")
+                if not self._shell_ejected and age >= CINE.PUMP_START + w_shift + 0.15:
+                    self._shell_ejected = True
+                    self._gore.on_pump_eject((BX - 0.24, VY + 1.24, BZ - 0.12))
                 w0 = CINE.WALK_START + w_shift
                 if self._walk_steps < 2 and age >= w0 + 0.18 + self._walk_steps * 0.48:
                     self._snd("step", self._walk_steps, True)
+                    bx_st = BX - 0.48 * (self._walk_steps + 1)
+                    self._gore.add_bootprint(bx_st, BZ - 0.04 + 0.08 * self._walk_steps)
                     self._walk_steps += 1
                 if not self._finisher_done and age >= fin_t:
                     self._trigger_finisher()
-            if 0.18 < age < (fin_t or 2.60) and age >= self._drip_at:
-                self._drip_at = age + 0.09
-                dy = 0.56 if self.nutshot else 1.02 if self.headshot else 0.78
-                self.blood.append([self.t, VX - 0.05 + (age * 17 % 1.0 - 0.5) * 0.14,
-                                   VY + dy, VZ - 0.03,
-                                   0.0, -0.4, 0.0, 0.028, BLOOD[1]])
+
+            # Dead-weight slam onto the steel grating
+            if not self._slam_done and age >= gnd_t:
+                self._slam_done = True
+                self.slam_t = self.t
+                self._gore.on_body_slam(VX + vdx, VZ - 0.03,
+                                        head_blown=(self.headshot or self._finisher_done))
+                self._snd("body_slump")
+
+            if self._gore.update(sdt, age, head_pos=head_w, vdx=vdx):
+                self._snd("shell_clink")
+            if self._gore.drip_events > self._last_drip_ev:
+                self._last_drip_ev = self._gore.drip_events
+                if age >= gnd_t + 0.2:
+                    self._snd("grate_drip", -0.10)
+
             if age >= end_s:
                 self.phase = "closing"
                 self.closing_t = self.death_t + end_s
         if self.phase == "closing":
+            age = self.wound_age()
+            vdx = CINE.vasile_dx(self.mode, age)
+            if self._gore.update(sdt, age, vdx=vdx):
+                self._snd("shell_clink")
+            if self._gore.drip_events > self._last_drip_ev:
+                self._last_drip_ev = self._gore.drip_events
+                self._snd("grate_drip", -0.10)
             elapsed = self.t - self.closing_t
             end = QUIET_S
             self.fade = clamp((elapsed - end) / FADE_S, 0.0, 1.0)
@@ -479,7 +519,8 @@ class KillScene:
     def vasile_spot(self):
         """(x, deck Y, z, yaw, hit height) at the same mark used for drawing."""
         _pose, dz, yaw, h = self._react()
-        return VX, VY, VZ + dz, yaw, h
+        vdx = CINE.vasile_dx(self.mode, self.wound_age()) if self.death_t is not None else 0.0
+        return VX + vdx, VY, VZ + dz, yaw, h
 
     def _hit_capsule(self):
         """A torso/head volume that folds down with the actual collapse.
@@ -506,8 +547,10 @@ class KillScene:
     def _fire(self, by="biribel"):
         """The one round, from Biribel or (if he hesitates) Bodi below: it lands
         on the torso and cuts his line off."""
+        global LAST_KILL_MODE
         if self.phase != "aim" or self.death_t is not None:
             return
+        self._impact_cam0 = CINE.standoff_camera(self.t, INTRO_S)
         self.cut = self.typed()
         self.cut_real = self.real
         d = self.aim_dir()
@@ -535,23 +578,26 @@ class KillScene:
             self.mode = "nutshot"
         else:
             self.mode = "chest"
+        LAST_KILL_MODE = self.mode
         self.shots += 1
         if by == "bodi":
-            self._snd("guard_shot", -0.25, 4.0)     # close at the gantry foot
+            self._bodi_rounds = 1
+            self._bodi_shot_t = self.t
+            self._snd("bodi_shot", 0)               # 1:1 synced 3-round upward OS-12 burst
+            self.stop_until = self.real             # no mid-burst slowmo stutter on shot 1
         else:
             self.fire_t = self.t
             self.kick = 1.0
-            self._snd("shot")
+            self._snd("kill_blast", self.headshot)
+            self.stop_until = self.real + (0.060 if self.headshot else HITSTOP_S)
         self.hits += 1
         self.hit_t = self.t
-        self.stop_until = self.real + HITSTOP_S
-        single_shot = self.mode in ("headshot", "bodi")
-        fall_in = max(0.25, CINE.GROUND_AT[self.mode] - 0.08)
-        self._snd("body_hit", self.hits, self.headshot, single_shot, fall_in)
-        self._spray(d, hit)
-        self.blood_burst = (self.t, (hit[0] - 0.28, hit[1], hit[2]))
-        self._exit_mesh = self._build_exit_splat()
-        self._drip_at = 0.18
+        self._snd("body_hit", self.hits, self.headshot, False, 0.5)
+        if by == "bodi":
+            exit_d = (-0.12, 0.64, 0.76)
+        else:
+            exit_d = d
+        self._gore.on_first_shot(self.mode, hit, exit_d)
         try:
             places, _joints, root = _w.hum("vasile").pose_world(
                 dict(PERFORMANCE[0][1]), (VX, VY, VZ), 90.0, rifle_on=False)
@@ -560,8 +606,10 @@ class KillScene:
             cx, cy, cz = (off[i] + head_org[i] + root[i] for i in range(3))
         except Exception:
             cx, cy, cz = VX + 0.16, VY + 1.72, VZ - 0.05
-        self.cig = dict(x=cx, y=cy, z=cz, vx=0.45, vy=0.35, vz=-0.35,
-                        yaw=108.0, pitch=12.0, vyaw=240.0, vpitch=520.0, rest=False)
+        cig_mul = 2.1 if self.headshot else 1.0
+        self.cig = dict(x=cx, y=cy, z=cz,
+                        vx=0.45 * cig_mul, vy=0.52 * cig_mul, vz=-0.38 * cig_mul,
+                        yaw=108.0, pitch=12.0, vyaw=320.0 * cig_mul, vpitch=620.0 * cig_mul, rest=False)
         self.death_t = self.t
         self.phase = "wounded"
         self._choose("shot" if by == "biribel" else "bodi")
@@ -575,6 +623,12 @@ class KillScene:
         except Exception:
             pass
 
+    def _live_head_world(self):
+        pose, dz, yaw, _h = self._react()
+        wound, flags = self._vasile_wound_flags()
+        vdx = CINE.vasile_dx(self.mode, self.wound_age()) if self.death_t is not None else 0.0
+        return CINE.vasile_head_world(pose, dz, yaw, wound=wound, flags=flags, dx=vdx)
+
     def _trigger_finisher(self):
         """Automatic point-blank Fallow 12 finisher after Biribel's walk-up."""
         self._finisher_done = True
@@ -583,51 +637,11 @@ class KillScene:
         self.hits = 2
         self.kick = 1.0
         self.stop_until = self.real + 0.065
-        self._snd("shot", True, True)               # m8_shot_slow: deep close blast + tail
-        fall_in = max(0.30, CINE.GROUND_AT[self.mode] - self.wound_age() - 0.08)
-        self._snd("body_hit", 2, True, True, fall_in)
-        fin_hit = (VX, VY + 1.08, VZ - 0.03)
-        self._spray((-0.94, -0.34, 0.0), fin_hit)
-        self.blood_burst = (self.t, (fin_hit[0] - 0.24, fin_hit[1], fin_hit[2]))
-
-    def _spray(self, d, at):
-        hx, hy, hz = at
-        rng = random.Random(self.shots * 31 + (7 if self.headshot else 3 if self.nutshot else 0))
-        # High-velocity 12-gauge exit cone blasting out behind him (-x)
-        for _ in range(38):
-            speed = rng.uniform(2.6, 7.6)
-            self.blood.append([self.t, hx - 0.12, hy, hz,
-                               d[0] * speed + rng.uniform(-0.8, 0.3),
-                               rng.uniform(-0.5, 1.4), d[2] * speed + rng.uniform(-1.3, 1.3),
-                               rng.uniform(0.025, 0.060), rng.choice(BLOOD)])
-        # Front/side splash & dark clots
-        for _ in range(18):
-            speed = rng.uniform(0.9, 2.8)
-            self.blood.append([self.t, hx, hy, hz,
-                               rng.uniform(-1.2, 1.4), rng.uniform(0.1, 1.3),
-                               rng.uniform(-1.2, 1.2),
-                               rng.uniform(0.022, 0.055), rng.choice(BLOOD)])
-
-    def _build_exit_splat(self):
-        rng = random.Random(901 + (2 if self.headshot else 1 if self.nutshot else 0))
-        m = Mesh()
-        for i in range(28):
-            x = VX - 0.15 - rng.random() ** 0.75 * 2.1
-            z = clamp(VZ + rng.uniform(-0.58, 0.58), S3.CATWALK_Z - 0.62, S3.CATWALK_Z + 0.62)
-            rw, rd = rng.uniform(0.05, 0.22), rng.uniform(0.03, 0.12)
-            col = rng.choice(((64, 7, 10), (96, 12, 16), (48, 5, 8)))
-            m.face([(x - rw, VY + 0.008, z - rd), (x + rw, VY + 0.008, z - rd * 0.7),
-                    (x + rw * 0.8, VY + 0.008, z + rd), (x - rw * 0.7, VY + 0.008, z + rd * 0.8)],
-                   col, 1, True)
-        # Splatters across the back catwalk railing behind him
-        for _ in range(7):
-            x = VX - rng.uniform(0.4, 2.0)
-            y = VY + rng.uniform(0.25, 1.05)
-            z = S3.CATWALK_Z + 0.68
-            r = rng.uniform(0.04, 0.11)
-            m.face([(x - r, y - r, z), (x + r, y - r, z), (x + r, y + r, z), (x - r, y + r, z)],
-                   (72, 8, 12), 2, True)
-        return m
+        self._snd("kill_blast", True)               # point-blank 12-gauge + cranial shatter + tinnitus
+        self._snd("body_hit", 2, True, False, 0.5)
+        head_w = self._live_head_world()
+        fin_hit = (head_w[0], head_w[1] + 0.10, head_w[2])
+        self._gore.on_finisher(fin_hit)
 
     # --- staging --------------------------------------------------------------
 
@@ -647,19 +661,18 @@ class KillScene:
 
     def camera(self):
         shot, elapsed = self.cine()
-        if shot == "intro":
-            # Match the final Old Friends shot's side and eyeline, then push
-            # in to the planted shoulder position rather than pulling back.
-            k = _ease(self.t / INTRO_S)
-            eye = _point(INTRO_EYE, EYE, k)
-            target = _point((VX, VY + 1.5, VZ), (VX, VY + 1.0, VZ), k)
-            return eye, target, 32.0 + (FOV - 32.0) * k
+        if self.death_t is None:
+            # Continuous sideways framing from m8_friends_raise straight into
+            # the standoff and trigger pull (zero shoulder jump cuts).
+            return CINE.standoff_camera(self.t, INTRO_S)
         head_w = None
         if shot in ("grate", "finisher"):
-            pose, dz, yaw, _h = self._react()
-            wound, flags = self._vasile_wound_flags()
-            head_w = CINE.vasile_head_world(pose, dz, yaw, wound=wound, flags=flags)
-        return CINE.camera(self.mode, self.wound_age(), head_w=head_w)
+            head_w = self._live_head_world()
+        return CINE.camera(
+            self.mode, self.wound_age(), head_w=head_w,
+            fire_age=self.t - self.fire_t, slam_age=self.t - self.slam_t,
+            impact_cam0=self._impact_cam0,
+        )
 
     def _lights(self):
         try:
@@ -667,20 +680,27 @@ class KillScene:
             flash_mul = 0.45 if getattr(SETTINGS, "flash_reduction", False) else 1.0
         except Exception:
             flash_mul = 1.0
-        out = []
+        # Motivated Route 12 sodium bounce + cold dawn rim so wet blood and
+        # shattered skull/bone edges stay stark against Vasile's dark coat.
+        out = [
+            {"pos": (VX + 1.35, VY + 0.65, VZ - 1.85), "color": (255, 174, 108),
+             "intensity": 0.40, "range": 7.5},
+            {"pos": (VX - 1.65, VY + 2.05, VZ + 1.55), "color": (150, 184, 242),
+             "intensity": 0.34, "range": 6.8},
+        ]
         f_age = self.t - self.fire_t
-        if 0.0 <= f_age < 0.08:
-            k = (1.0 - f_age / 0.08) * flash_mul
+        if 0.0 <= f_age < 0.11:
+            k = (1.0 - f_age / 0.11) * flash_mul
             lpos = self._muzzle or (BX - 0.8, VY + 1.35, BZ)
-            out.append({"pos": lpos, "color": (255, 206, 134),
-                        "intensity": 1.65 * k, "range": 6.5})
+            out.append({"pos": lpos, "color": (255, 214, 152),
+                        "intensity": 2.35 * k, "range": 7.5})
         if self.death_t is not None and self.mode == "bodi":
-            age = self.wound_age()
-            if 0.0 <= age < 0.08:
-                k = (1.0 - age / 0.08) * flash_mul
+            b_age = self.t - self._bodi_shot_t
+            if 0.0 <= b_age < 0.09:
+                k = (1.0 - b_age / 0.09) * flash_mul
                 bpos = self._bodi_muzzle or (CINE.BODI_POS[0], 1.55, CINE.BODI_POS[2] + 0.6)
                 out.append({"pos": bpos, "color": (255, 200, 128),
-                            "intensity": 1.25 * k, "range": 5.5})
+                            "intensity": 1.45 * k, "range": 6.0})
         return out
 
     def draw(self, surface):
@@ -689,6 +709,8 @@ class KillScene:
         tm = int(self.t * 1000.0)
         eye, tgt, fov = self.camera()
         r = S3.frame(eye, tgt, fov, self._lights())
+        if getattr(r, "backend", "") == "gl":
+            r.wetness = 0.35
         del _w.LAST[:]
         self._draw_gore(r, tm)
         self._draw_vasile(r, tm)
@@ -704,36 +726,65 @@ class KillScene:
         if self.death_t is not None and self.mode == "bodi" and self._bodi_flash_basis is not None:
             age = self.wound_age()
             tip, fvec, rx, ry = self._bodi_flash_basis
-            if 0.0 <= age < 0.075:
-                T3.handheld_flash(r, tm, tip, fvec, rx, ry, age * 0.45, 61, "shotgun")
-            if 0.0 <= age < 0.095:
-                k_tr = age / 0.095
-                dst = (VX, VY + 1.24, VZ)
-                pa = _point(tip, dst, max(0.0, k_tr - 0.55))
-                pb = _point(tip, dst, min(1.0, k_tr + 0.25))
-                r.add_line3d(pa, pb, (255, 224, 156), 2, layer=2)
+            b_age = self.t - self._bodi_shot_t
+            if 0.0 <= b_age < 0.075:
+                T3.handheld_flash(r, tm, tip, fvec, rx, ry, b_age * 0.45, 61, "shotgun")
+            for r_idx, t_r in enumerate(CINE.BODI_BURST_AT):
+                el = age - t_r
+                if 0.0 <= el < 0.095:
+                    k_tr = el / 0.095
+                    dst = (VX - 0.03 * r_idx, VY + 1.18 + 0.18 * r_idx, VZ + 0.08 * r_idx)
+                    pa = _point(tip, dst, max(0.0, k_tr - 0.55))
+                    pb = _point(tip, dst, min(1.0, k_tr + 0.25))
+                    r.add_line3d(pa, pb, (255, 224, 156), 2, layer=2)
         if self.flash_at is not None and self.t - self.flash_at[0] < 0.08:
             r.add_sprite(self.flash_at[1], _fx.glow((255, 220, 170), 0.2, tm, intensity=0.9,
                                                     max_px=16), layer=_fx.FX_LAYER)
+        if self.can_fire():
+            d = self.aim_dir()
+            t_v = (VX - EYE[0]) / d[0] if abs(d[0]) > 1e-4 else 3.18
+            aim_pt = (
+                VX,
+                clamp(EYE[1] + d[1] * t_v, VY + 0.15, VY + 2.02),
+                clamp(EYE[2] + d[2] * t_v, VZ - 0.35, VZ + 0.35),
+            )
+            sx, sy, ok = self._project(r, aim_pt)
+            if ok:
+                is_nut = _capsule_distance(EYE, d, (VX, VY + 0.92, VZ), (VX, VY + 0.95, VZ), 0.13) is not None
+                is_head = (not is_nut) and _capsule_distance(EYE, d, (VX, VY + 1.62, VZ), (VX, VY + 1.82, VZ), 0.16) is not None
+                zone = "head" if is_head else ("groin" if is_nut else "chest")
+                self._reticle_pt = (int(sx), int(sy), zone)
+            else:
+                self._reticle_pt = None
+        else:
+            self._reticle_pt = None
         S3.present(r, surface)
-        self._draw_blood(r, surface)
+        self._draw_flash_pulse(surface)
         draw_vignette(surface, 125)
         self._letterbox(surface)
         self._hud(surface)
 
-    def _draw_blood(self, r, surface):
-        for t0, x, y, z, _vx, _vy, _vz, size, col in self.blood:
-            sx, sy, ok = self._project(r, (x, y, z))
-            if not ok:
-                continue
-            try:
-                depth = r.to_cam((x, y, z))[2]
-            except Exception:
-                continue
-            age = (self.t - t0) / 1.1
-            px = int(clamp(size * (1.0 - 0.5 * age) * r.focal / max(depth, 0.1)
-                           * WIDTH / float(r.w), 1.0, 9.0))
-            surface.fill(col, (int(sx) - px // 2, int(sy) - px // 2, px, px))
+    def _get_veil(self):
+        if self._veil is None:
+            self._veil = pygame.Surface((WIDTH, HEIGHT))
+        return self._veil
+
+    def _draw_flash_pulse(self, surface):
+        """Brief restrained flashbulb/arterial screen pulse on point-blank shots."""
+        f_age = self.t - self.fire_t
+        if not (0.0 <= f_age < 0.085):
+            return
+        try:
+            from core.user_settings import SETTINGS
+            if getattr(SETTINGS, "flash_reduction", False):
+                return
+        except Exception:
+            pass
+        k = (1.0 - f_age / 0.085) ** 1.6
+        veil = self._get_veil()
+        veil.fill((176, 46, 36) if (self._finisher_done or self.headshot) else (220, 168, 112))
+        veil.set_alpha(int(54 * k))
+        surface.blit(veil, (0, 0))
 
     def _letterbox(self, surface):
         h = int(HEIGHT * 0.115 * R._ease(clamp(self.lb, 0.0, 1.0)))
@@ -762,48 +813,33 @@ class KillScene:
     def _draw_vasile(self, r, tm):
         pose, dz, yaw, _height = self._react()
         speaking = (self.death_t is None and 0 < self.typed() < len(LINE)) or (
-            self.nutshot and 0.72 <= self.wound_age() <= 1.35
+            self.nutshot and 0.54 <= self.wound_age() <= 1.65
         )
         mouth = abs(math.sin(self.t * 10.0)) * 0.25 if speaking else 0.0
         wound, flags = self._vasile_wound_flags()
-        _w.actor(r, "vasile", pose, (VX, VY, VZ + dz), yaw, tm, seed=71,
-                 amp=0.0 if self.death_t is not None else 0.15, rifle_on=False,
-                 expression=self._face(), mouth=mouth, hd=True, wound=wound,
-                 bloody=self.hits > 0, flags=flags, shadow=(2, -0.30))
+        age = self.wound_age()
+        vdx = CINE.vasile_dx(self.mode, age) if self.death_t is not None else 0.0
+        head_blown = (self.death_t is not None) and (self.headshot or self._finisher_done)
+        GORE.draw_vasile(
+            r, pose, (VX + vdx, VY, VZ + dz), yaw, tm,
+            mode=self.mode, age=age, hits=self.hits,
+            expression=self._face(), mouth=mouth, wound=wound, flags=flags,
+            head_blown=head_blown, cough_done=self._cough_done,
+            bodi_hits=max(1, self._bodi_rounds),
+            amp=0.0 if self.death_t is not None else 0.15,
+        )
 
     def _draw_gore(self, r, tm):
         if self.death_t is None:
             return
         age = self.wound_age()
-        if self._exit_mesh is not None:
-            _w.add(r, self._exit_mesh)
-        if self.floor_stains:
-            m = Mesh()
-            for x, z, rad, col in self.floor_stains:
-                m.face([(x - rad, VY + 0.010, z - rad), (x + rad, VY + 0.010, z - rad),
-                        (x + rad, VY + 0.010, z + rad), (x - rad, VY + 0.010, z + rad)],
-                       col, 1, True)
-            _w.add(r, m)
-        if age > 0.25:
-            k1 = clamp((age - 0.25) / 2.4, 0.0, 1.0)
-            r1 = 0.08 + 0.36 * k1
-            _w.add(r, _pool_mesh(VX - 0.06, VZ - 0.03, r1, (54, 5, 9), VY + 0.007, 1.1))
-            _w.add(r, _pool_mesh(VX - 0.06, VZ - 0.03, r1 * 0.68, (92, 10, 15), VY + 0.009, 2.3))
-        pool2_at = max(0.95, CINE.GROUND_AT.get(self.mode, GROUND_AT) - 0.20)
-        if age > pool2_at:
-            k2 = clamp((age - pool2_at) / 3.6, 0.0, 1.0)
-            r2 = 0.10 + 0.54 * k2
-            px = VX - (0.76 if (self.headshot or self._finisher_done) else 0.45)
-            _w.add(r, _pool_mesh(px, VZ - 0.03, r2, (52, 5, 9), VY + 0.007, 3.7))
-            _w.add(r, _pool_mesh(px, VZ - 0.03, r2 * 0.65, (88, 10, 14), VY + 0.009, 4.9))
-        if self.blood_burst is not None:
-            el = self.t - self.blood_burst[0]
-            if el < 0.36:
-                f = 1.0 - el / 0.36
-                r.add_sprite(self.blood_burst[1],
-                             _fx.glow((168, 12, 16), 0.25 + 0.55 * (1.0 - f), tm,
-                                      core=(210, 26, 28), intensity=1.15 * f, max_px=56),
-                             layer=_fx.FX_LAYER)
+        self._gore.draw(
+            r, tm,
+            age=age,
+            ground_at=CINE.GROUND_AT.get(self.mode, GROUND_AT),
+            head_blown=(self.headshot or self._finisher_done),
+            vdx=CINE.vasile_dx(self.mode, age),
+        )
 
     def _draw_cig(self, r, tm):
         c = self.cig
@@ -822,16 +858,15 @@ class KillScene:
     def _draw_player(self, r, tm):
         key = ("biribel", OUTFIT_GUARD)
         if self.death_t is None:
-            flags = ("shotgun",)
+            flags = ("shotgun", "nopump")
             hum = _w.hum(key, flags=flags)
-            ready = R._held(hum, POSES["ready"], "shotgun", "ready", ("m7player", "ready"))
-            aimed = R._held(hum, POSES["ready"], "shotgun", "aim", ("m7player", "aim"))
-            amount = _ease((self.t - INTRO_S) / RAISE_S)
-            pose = _mix(ready, aimed, amount)
+            sp_off = -0.72 * self.pitch_off
+            base = dict(POSES["ready"], spine=8.0 + sp_off, head_p=-0.55 * self.pitch_off)
+            pose = R._shotgun_hold(hum, base, "aim", ("m7player_sg", "aim"), 0.0)
             pos = (BX, VY, BZ)
-            yaw = BYAW + _wrap(self.base_yaw + self.yaw_off * 0.35 - BYAW) * amount
+            yaw = BYAW + _wrap(self.base_yaw + self.yaw_off * 0.40 - BYAW)
             pump_k = 0.0
-            draw_pump = False
+            draw_pump = True
         else:
             pos, yaw, pose, pump_k, draw_pump = CINE.biribel_state(
                 self.mode, self.wound_age(), self.base_yaw, self.yaw_off, self.t - self.fire_t,
@@ -889,14 +924,25 @@ class KillScene:
 
     def _hud(self, surface):
         if self.can_fire():
-            U.reticle(surface, int(2 * self.kick))
-            self._text(surface, "Click to fire", HEIGHT - 150, small=True, alpha=0.7)
+            if self._reticle_pt is not None:
+                rx, ry, zone = self._reticle_pt
+                col = (218, 86, 78) if zone in ("head", "groin") else (234, 228, 214)
+                gap = 4 + int(2 * self.kick)
+                arm = 6
+                pygame.draw.line(surface, col, (rx - gap - arm, ry), (rx - gap, ry), 1)
+                pygame.draw.line(surface, col, (rx + gap, ry), (rx + gap + arm, ry), 1)
+                pygame.draw.line(surface, col, (rx, ry - gap - arm), (rx, ry - gap), 1)
+                pygame.draw.line(surface, col, (rx, ry + gap), (rx, ry + gap + arm), 1)
+                surface.fill(col, (rx, ry, 2, 2))
+            else:
+                U.reticle(surface, int(2 * self.kick))
+            self._text(surface, "Click to fire", HEIGHT - 124, small=True, alpha=0.72)
         for t0, who, text, duration in self.lines:
             if self.real - t0 < duration:
                 self._text(surface, (who + ":  " if who else "") + text, HEIGHT - 105)
         self._caption(surface)
         if self.fade > 0.0:
-            veil = pygame.Surface((WIDTH, HEIGHT))
+            veil = self._get_veil()
             veil.fill((0, 0, 0))
             veil.set_alpha(int(255 * self.fade))
             surface.blit(veil, (0, 0))
@@ -912,14 +958,16 @@ class KillScene:
         if self.cut_real is not None:
             el = self.real - self.cut_real
             if self.nutshot:
-                if el >= 3.50:
+                if el >= 2.55:
                     return
-                if el < 0.75:
-                    a = clamp(1.0 - (el - 0.45) / 0.23, 0.0, 1.0)
+                if el < 0.55:
+                    a = clamp(1.0 - (el - 0.30) / 0.22, 0.0, 1.0)
+                elif el < 0.68:
+                    return
                 else:
                     text = "Coward."
-                    a = min(clamp((el - 0.75) / 0.12, 0.0, 1.0),
-                            clamp(1.0 - (el - 2.85) / 0.65, 0.0, 1.0))
+                    a = min(clamp((el - 0.68) / 0.10, 0.0, 1.0),
+                            clamp(1.0 - (el - 2.10) / 0.45, 0.0, 1.0))
             else:
                 out = el - CAP_HOLD_S
                 if out >= CAP_OUT_S:

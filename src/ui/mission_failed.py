@@ -40,15 +40,20 @@ ERROR = (242, 113, 101)
 
 @lru_cache(maxsize=20)
 def _font(size, display=False, bold=False):
-    name = "Oswald.ttf" if display else ("IBMPlexMono-Bold.ttf" if bold else "IBMPlexMono-Regular.ttf")
-    path = resource_path(os.path.join("assets", "fonts", name))
-    if os.path.exists(path):
-        return pygame.font.Font(path, size)
+    candidates = (
+        ("Jersey15-Regular.ttf", "Oswald.ttf")
+        if display
+        else ("DepartureMono-Regular.otf", "IBMPlexMono-Bold.ttf" if bold else "IBMPlexMono-Regular.ttf")
+    )
+    for name in candidates:
+        path = resource_path(os.path.join("assets", "fonts", name))
+        if os.path.exists(path):
+            return pygame.font.Font(path, size)
     return pygame.font.SysFont("Impact" if display else "Consolas", size, bold=bold)
 
 
 def _text(surf, text, x, y, size=14, color=INK, display=False, bold=False):
-    image = _font(size, display, bold).render(str(text), True, color)
+    image = _font(size, display, bold).render(str(text), False, color)
     surf.blit(image, (x, y))
     return image.get_rect(topleft=(x, y))
 

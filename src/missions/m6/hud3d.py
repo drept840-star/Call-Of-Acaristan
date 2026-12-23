@@ -74,6 +74,10 @@ def diamond(surface, x, y, col, size=6, width=0):
 
 # ── top left: the objective ───────────────────────────────────────────────
 def objective(surface, head, sub=None, dist=None, accent=ACCENT):
+    from core import subtitles_i18n as _i18n
+    head = _i18n.tr_objective(str(head))
+    if sub:
+        sub = _i18n.tr_objective(str(sub))
     x, y = MARGIN, MARGIN
     _chevron(surface, x + 2, y + 9, accent)
     r = _text(surface, font_terminal_small, head.upper(), TEXT, (x + 14, y))

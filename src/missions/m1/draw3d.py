@@ -52,12 +52,12 @@ CUT_STEP = 0.125                 # cut level change per frame: a wall sinks or r
 WALK_RAD_PER_M = 2.6
 CORPSE_FALL = 30
 
-NIGHT = dict(direction=(-0.30, 0.85, -0.42), ambient=0.30, diffuse=0.44, sky=0.08,
-             tint=(0.80, 0.88, 1.05))
+NIGHT = dict(direction=(-0.30, 0.85, -0.42), ambient=0.48, diffuse=0.46, sky=0.08,
+             tint=(0.92, 0.95, 1.02))
 VOID = (8, 9, 12)
 # grade floor per 2D grading zone (``draw._m1_wing_name``): the 2D warehouse
-# is warm tungsten, the slums a cool but not blue night
-AMBIENT = {"warehouse": (122, 112, 102), "slums": (106, 122, 158)}
+# is warm tungsten, the slums a cool night
+AMBIENT = {"warehouse": (156, 148, 138), "slums": (152, 164, 190)}
 CONTAINER_COLS = ((122, 44, 36), (44, 66, 100), (112, 66, 38), (92, 94, 96))
 IPA = (80, 60, 50)               # core.config.C_IPA_UNIFORM
 MAG = (50, 55, 45)               # core.config.C_MAG_UNIFORM
@@ -155,20 +155,29 @@ def render_world(surface, v, actors=None, lit=None, film=None):
     from cutscenes import m6fx3d as _fx
     from cutscenes import m6world3d as _w
     from engine3d import Light
+    from game import perf_governor as _pg
     r, buf = _w.rend(*td.buffer_res(CAM), hdr=True)
-    saved = (r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, getattr(r, "hdr", False))
+    saved = (r.light, r.fog, r.fog_start, r.fog_end, r.light_cap,
+             getattr(r, "light_albedo", False), getattr(r, "light_gain", 1.0),
+             getattr(r, "hdr", False))
     tm = _now_ms()
     try:
+        _pg.apply(r)
         r.light = Light(**NIGHT)
-        r.fog, r.fog_start, r.fog_end = VOID, 32.0, 64.0
+        r.fog, r.fog_start, r.fog_end = VOID, 40.0, 90.0
         r.light_cap = 64
+        r.light_albedo = True
+        r.light_gain = 1.1
         wing = _d._m1_wing_name()
-        r.wetness = 0.55 if wing == "slums" else 0.15
-        r.height_fog = (0.034, 0.0, 1.5, (14, 18, 28)) if wing == "slums" else (0.015, 0.0, 1.3, (16, 14, 12))
         v.apply(r)
         if getattr(r, "backend", "") != "gl":
             buf.fill(VOID)
         r.begin()
+        r.wetness = 0.42 if wing == "slums" else 0.10
+        r.rain_ripples = 0.55 if wing == "slums" else 0.0
+        r.lens_rain = 0.24 if (wing == "slums" and film is None) else 0.0
+        r.ground_bounce = (0.28, 0.34, 0.44) if wing == "slums" else (0.32, 0.30, 0.28)
+        r.height_fog = (0.022, 0.0, 1.4, (14, 18, 28)) if wing == "slums" else (0.012, 0.0, 1.3, (16, 14, 12))
         first = _w.static_scene(r, ("m1_td3d", id(mission1_map)))
         ok = False
         try:
@@ -198,6 +207,7 @@ def render_world(surface, v, actors=None, lit=None, film=None):
             r.flush_to(surface, bg=VOID, post={
                 "bloom": 0.24, "bloom_knee": 0.98,
                 "grade3d": (v, all_l, AMBIENT[_d._m1_wing_name()]),
+                "char_lift": 0.85,
             })
             return True
         r.flush(buf, bg=VOID)
@@ -208,7 +218,8 @@ def render_world(surface, v, actors=None, lit=None, film=None):
         _cache["view"] = None
         return False
     finally:
-        r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, shdr = saved
+        r.light, r.fog, r.fog_start, r.fog_end, r.light_cap, sla, slg, shdr = saved
+        r.light_albedo, r.light_gain = sla, slg
         if hasattr(r, "hdr"):
             r.hdr = shdr
     _fx.present_crisp(buf, surface)
@@ -357,10 +368,10 @@ def _bands():
     """Floor bands (y0, y1, colour) in sim px, north to south."""
     T = TILE_SIZE
     pave_n, road, pave_s, yard = _d._M1_PAVE_N, _d._M1_ROAD, _d._M1_PAVE_S, _d._M1_YARD
-    return ((0, pave_n[1], (56, 56, 55)), (road[0], road[1], (30, 31, 34)),
-            (pave_s[0], pave_s[1], (55, 55, 53)), (yard[0], (M1_STREET_ROW + 1) * T, (46, 46, 44)),
-            ((M1_STREET_ROW + 1) * T, 21 * T, (41, 40, 37)), (21 * T, 30 * T, (50, 47, 43)),
-            (30 * T, MAP_H * T, (32, 32, 34)))
+    return ((0, pave_n[1], (62, 62, 60)), (road[0], road[1], (44, 47, 52)),
+            (pave_s[0], pave_s[1], (60, 60, 58)), (yard[0], (M1_STREET_ROW + 1) * T, (52, 52, 50)),
+            ((M1_STREET_ROW + 1) * T, 21 * T, (46, 45, 42)), (21 * T, 30 * T, (56, 53, 48)),
+            (30 * T, MAP_H * T, (42, 43, 46)))
 
 
 def _floor_col(y):
@@ -919,8 +930,6 @@ def _night_lights():
         out.append(("pool", (hx, 0.0, hz), col, reach * 0.72, _POOL_K.get(fam, 0.45)))
         if fam != "dk":
             out.append(("glow", (hx, hy, hz), col, 0.7, 0.55))
-        if fam in ("sl", "fl"):
-            out.append(("reflect", (hx, 0.0, hz - 0.3), col, 0.68, 0.44))
     for kind, c0, r0, w, h, var in _wall_boxes():
         if kind != "facade":
             continue
@@ -932,7 +941,6 @@ def _night_lights():
             x, _, z = to3(col * T + T / 2.0, (r0 + 1) * T)
             out.append(("glow", (x, 1.9, z - 0.05), WINDOW_WARM, 0.95, 0.5))
             out.append(("pool", (x, 0.0, z - 1.0), WINDOW_WARM, 1.4, 0.32))
-            out.append(("reflect", (x, 0.0, z - 0.45), WINDOW_WARM, 0.42, 0.24))
     for row in range(MAP_H):
         for col in range(MAP_W):
             ch = _glyph(col, row)
@@ -947,7 +955,6 @@ def _night_lights():
             for side in (-1, 1):
                 p = (tail_x, 0.7, cz + side * 0.62)
                 out.append(("glow", p, TAIL_RED, 0.42, 0.3 if truck else 0.55))
-                out.append(("reflect", (p[0], 0.0, p[2] - 0.2), TAIL_RED, 0.26, 0.22))
     _cache["night"] = out
     return out
 
@@ -981,7 +988,6 @@ def _dyn_lights(flashes, tm):
         x, _, z = to3(col * T + T / 2.0, row * T + T / 2.0)
         k = _flicker(tm, col * 7 + row)
         out.append(("fire", (x, 1.05, z), FIRE_ORANGE, 1.85, 0.95 * k))
-        out.append(("reflect", (x, 0.0, z - 0.4), FIRE_ORANGE, 0.5, 0.25 * k))
     return out
 
 
@@ -1314,8 +1320,26 @@ def _body(r, hum, x, y, angle, rig, mode, key, flashes=None, flash=False, tint=N
         pose = td.apply_swap_pose(pose, k)
     if flash and swap is None:
         pose["rifle_p"] = pose.get("rifle_p", 0.0) - 6.0
-    joints = r.add_humanoid(hum, pose, to3(x, y), td.yaw_rad(angle), rifle_on=True,
+    k9_rel_p = None
+    if (key == "player" and rig == "k9_smg" and melee is None and swap is None
+            and getattr(STATE, "is_reloading", False)):
+        from game import k9_reload as _k9r
+        dur = max(1.0, float(getattr(STATE, "reload_duration", 72) or 72))
+        k9_rel_p = max(0.0, min(1.0, 1.0 - getattr(STATE, "reload_timer", 0) / dur))
+        k9_dry = getattr(STATE, "k9_ammo_in_mag", 0) <= 0
+        pose = _k9r.apply_rig_reload_pose(pose, k9_rel_p, dry=k9_dry)
+    at = to3(x, y)
+    yaw = td.yaw_rad(angle)
+    joints = r.add_humanoid(hum, pose, at, yaw, rifle_on=(k9_rel_p is None),
                             tint=tint, shadow=(1, -0.5))
+    if k9_rel_p is not None:
+        from ui import mp3d
+        places, _j, root = hum.pose_world(pose, at, yaw, rifle_on=True)
+        rslot = next((pl for pl in places if pl[0] == 16), None)
+        if rslot is not None:
+            bm, mm, ma, mg = mp3d.k9_split()
+            _k9r.draw_k9_in_slot(r, bm, mm, ma, mg, rslot[2], rslot[3],
+                                 root, k9_rel_p, dry=k9_dry, tint=tint)
     if flash and joints and flashes is not None:
         mz = joints.get("muzzle")
         if mz is not None:
@@ -1907,8 +1931,16 @@ def _overlay(q, v):
         q.submit(_UiPassDraw(tinnitus, "m1.death"), _L.OVERLAY_WORLD, sort_key=(4, 0))
     if STATE.gc_flash_timer > 0 and not getattr(STATE, "reduced_motion", False):
         def flash(s):
-            f = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-            f.fill((255, 255, 255, min(255, STATE.gc_flash_timer * 22)))
+            f = _cache.get("m1_flash_surf")
+            if f is None or f.get_size() != (WIDTH, HEIGHT):
+                f = pygame.Surface((WIDTH, HEIGHT))
+                f.fill((255, 255, 255))
+                try:
+                    f = f.convert()
+                except Exception:
+                    pass
+                _cache["m1_flash_surf"] = f
+            f.set_alpha(min(255, STATE.gc_flash_timer * 22))
             s.blit(f, (0, 0))
         q.submit(_UiPassDraw(flash, "m1.flash"), _L.OVERLAY_WORLD, sort_key=(5, 0))
     if STATE.breach_stage in (3, 4):

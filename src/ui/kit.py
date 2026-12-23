@@ -5,6 +5,7 @@ everything else) and the few chrome pieces every menu screen repeats: the art
 backdrop, framed panels, headers, key hints and toasts. Drawing only - no
 state, no input.
 """
+from collections import OrderedDict
 import os
 import pygame
 from core.config import HEIGHT, WIDTH, bg_image, resource_path
@@ -28,12 +29,44 @@ BAD = (236, 104, 78)
 
 _FONT_DIR = os.path.join(resource_path("assets"), "fonts")
 _FACES = {
-    "display": "Oswald.ttf",
-    "regular": "IBMPlexMono-Regular.ttf",
-    "semibold": "IBMPlexMono-SemiBold.ttf",
-    "bold": "IBMPlexMono-Bold.ttf",
+    "display": ("Jersey15-Regular.ttf", "Oswald.ttf"),
+    "regular": ("DepartureMono-Regular.otf", "IBMPlexMono-Regular.ttf"),
+    "semibold": ("DepartureMono-Regular.otf", "IBMPlexMono-SemiBold.ttf"),
+    "bold": ("DepartureMono-Regular.otf", "IBMPlexMono-Bold.ttf"),
 }
 _fonts = {}
+_text_cache = OrderedDict()
+_panel_cache = OrderedDict()
+
+
+def _opt_alpha(s):
+    try:
+        return s.convert_alpha()
+    except Exception:
+        return s
+
+
+class _CrispFont:
+    """Hard-edged (antialias=False) font wrapper for consistent pixel crispness."""
+    __slots__ = ("_f",)
+
+    def __init__(self, f):
+        self._f = f
+
+    def render(self, text, antialias, color, background=None):
+        if background is None:
+            image = self._f.render(text, False, color)
+        else:
+            image = self._f.render(text, False, color, background)
+        # Keep antialiasing off, but return a 24/32-bit surface so legacy
+        # smoothscale/compositing call sites do not break on 8-bit text.
+        try:
+            return image.convert_alpha() if image.get_flags() & pygame.SRCALPHA else image.convert()
+        except Exception:
+            return image
+
+    def __getattr__(self, name):
+        return getattr(self._f, name)
 
 
 def font(size, weight="regular"):
@@ -41,18 +74,42 @@ def font(size, weight="regular"):
     key = (size, weight)
     f = _fonts.get(key)
     if f is None:
-        path = os.path.join(_FONT_DIR, _FACES[weight])
-        try:
-            f = pygame.font.Font(path, size)
-        except (OSError, FileNotFoundError):
-            f = pygame.font.SysFont("Consolas", size, bold=weight != "regular")
+        candidates = _FACES.get(weight, _FACES["regular"])
+        if isinstance(candidates, str):
+            candidates = (candidates,)
+        raw = None
+        for fname in candidates:
+            path = os.path.join(_FONT_DIR, fname)
+            try:
+                if os.path.isfile(path):
+                    raw = pygame.font.Font(path, size)
+                    break
+            except (OSError, FileNotFoundError):
+                pass
+        if raw is None:
+            raw = pygame.font.SysFont("Consolas", size, bold=weight != "regular")
+        f = _CrispFont(raw)
         _fonts[key] = f
     return f
 
 
+def _render_cached(label, size, color, weight="regular"):
+    """Cached immutable glyph surface for immediate blits (never mutate alpha)."""
+    key = (label, size, tuple(color), weight)
+    s = _text_cache.get(key)
+    if s is None:
+        s = font(size, weight).render(label, True, color)
+        if len(_text_cache) >= 512:
+            _text_cache.popitem(last=False)
+        _text_cache[key] = s
+    else:
+        _text_cache.move_to_end(key)
+    return s
+
+
 def text(surface, label, x, y, size=13, color=DIM, weight="regular", align="left"):
     """Blit *label*; returns its rect. align: left, right (x is the right edge), center."""
-    s = font(size, weight).render(label, True, color)
+    s = _render_cached(label, size, color, weight)
     if align == "right":
         x -= s.get_width()
     elif align == "center":
@@ -79,7 +136,7 @@ def _scanlines():
         s = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         for y in range(0, HEIGHT, 3):
             pygame.draw.line(s, (0, 0, 0, 34), (0, y), (WIDTH, y))
-        _cache["scan"] = s
+        _cache["scan"] = _opt_alpha(s)
     return s
 
 
@@ -91,7 +148,7 @@ def _vignette():
         for i, a in enumerate((70, 44, 26, 12)):
             pad = i * 18
             pygame.draw.rect(s, (0, 0, 0, a), (pad, pad, WIDTH - 2 * pad, HEIGHT - 2 * pad), 18)
-        _cache["vig"] = s
+        _cache["vig"] = _opt_alpha(s)
     return s
 
 
@@ -106,7 +163,7 @@ def backdrop(surface, dim=214):
     if wash is None:
         wash = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         wash.fill((*INK, dim))
-        _cache[key] = wash
+        _cache[key] = _opt_alpha(wash)
     surface.blit(wash, (0, 0))
 
 
@@ -126,11 +183,21 @@ def ticks(surface, rect, color=AMBER, size=12, width=2):
 
 def panel(surface, rect, alpha=236, spine=True):
     """Framed plate: hard drop shadow, 1px edge, amber spine and corner ticks."""
-    shadow = pygame.Surface(rect.size, pygame.SRCALPHA)
-    shadow.fill((0, 0, 0, 150))
+    pkey = (tuple(rect.size), int(alpha))
+    pair = _panel_cache.get(pkey)
+    if pair is None:
+        shadow = pygame.Surface(rect.size, pygame.SRCALPHA)
+        shadow.fill((0, 0, 0, 150))
+        plate = pygame.Surface(rect.size, pygame.SRCALPHA)
+        plate.fill((*PLATE, alpha))
+        pair = (_opt_alpha(shadow), _opt_alpha(plate))
+        if len(_panel_cache) >= 32:
+            _panel_cache.popitem(last=False)
+        _panel_cache[pkey] = pair
+    else:
+        _panel_cache.move_to_end(pkey)
+    shadow, plate = pair
     surface.blit(shadow, (rect.x + 6, rect.y + 6))
-    plate = pygame.Surface(rect.size, pygame.SRCALPHA)
-    plate.fill((*PLATE, alpha))
     surface.blit(plate, rect.topleft)
     pygame.draw.rect(surface, EDGE, rect, 1)
     if spine:
@@ -142,9 +209,8 @@ def header(surface, rect, eyebrow, title, tag=None, sub=None):
     """Eyebrow / Oswald title / rule at the top of *rect*. Returns the y below the rule."""
     x = rect.x + 28
     text(surface, eyebrow, x, rect.y + 16, 11, AMBER, "bold")
-    t = font(34, "display")
-    surface.blit(t.render(title, True, (0, 0, 0)), (x + 2, rect.y + 32))
-    surface.blit(t.render(title, True, TEXT), (x, rect.y + 30))
+    surface.blit(_render_cached(title, 34, (0, 0, 0), "display"), (x + 2, rect.y + 32))
+    surface.blit(_render_cached(title, 34, TEXT, "display"), (x, rect.y + 30))
     if tag:
         tw = font(11, "bold").size(tag)[0] + 22
         chip = pygame.Rect(rect.right - 28 - tw, rect.y + 16, tw, 22)
@@ -167,13 +233,19 @@ def section(surface, label, x, y, width):
 
 
 def key_hints(surface, items, right, y, color=MUTED):
-    """Right-aligned row of [KEY] label pairs ending at *right*."""
+    """Right-aligned row of [KEY] label pairs ending at *right* (PC only)."""
+    try:
+        from mobile import is_mobile as _is_mob_kh
+        if _is_mob_kh():
+            return
+    except Exception:
+        pass
     x = right
     for key, label in reversed(items):
-        lab = font(11).render(label, True, color)
+        lab = _render_cached(label, 11, color, "regular")
         x -= lab.get_width()
         surface.blit(lab, (x, y + 3))
-        k = font(10, "bold").render(key, True, DIM)
+        k = _render_cached(key, 10, DIM, "bold")
         box = pygame.Rect(0, y, k.get_width() + 12, 19)
         box.right = x - 6
         pygame.draw.rect(surface, PLATE_HI, box)
@@ -190,14 +262,13 @@ def button(surface, rect, label, hot=False, primary=False):
     if hot or primary:
         pygame.draw.rect(surface, ORANGE if hot else AMBER_DIM, (rect.x, rect.y, 3, rect.h))
     col = AMBER if (hot or primary) else TEXT
-    f = font(14, "bold")
-    s = f.render(label, True, col)
+    s = _render_cached(label, 14, col, "bold")
     surface.blit(s, (rect.centerx - s.get_width() // 2, rect.centery - s.get_height() // 2))
 
 
 def toast(surface, label, y, color=AMBER):
     """Centered notice pill."""
-    s = font(14, "bold").render(label, True, color)
+    s = _render_cached(label, 14, color, "bold")
     box = pygame.Rect(0, y, s.get_width() + 36, s.get_height() + 14)
     box.centerx = WIDTH // 2
     pygame.draw.rect(surface, PLATE, box)

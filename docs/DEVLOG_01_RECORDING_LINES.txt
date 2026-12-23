@@ -1,0 +1,182 @@
+PART 6    Multiplayer for one
+
+Record 94–110 in assets/voice/DEVLOOGG. One file per take, M4A or WAV.
+No time limit. Leave a beat on either side. Skip the notes in brackets.
+
+[Pick up after “so I added multiplayer.” Sound like you just found a bug.]
+
+94  There’s a slight problem with multiplayer.
+
+95  You need multiple people.
+
+96  So I called the guy who asked me to add a story.
+
+97  [Farther from the mic, like take 58] I’m busy.
+
+98  [Normal voice] Okay. So I opened the game twice.
+
+[Two local game windows. Leave the clicking to the edit.]
+
+99  On the left, we’ve got me.
+
+100  And on the right, we’ve got a very promising young Romanian developer.
+
+101  [Beat] Also me.
+
+102  Now, here’s the bit I actually wanted to test.
+
+103  If I stand behind this box, in third person, I can see the other guy.
+
+104  But if I press V...
+
+[Cut to first person. Allow one beat of silence.]
+
+105  [Flat] Box.
+
+106  So I moved over to this window.
+
+107  Turns out you can shoot through those.
+
+108  [Mildly offended] Apparently, so can he.
+
+[Cut to the other Sebi at the keyboard.]
+
+109  [Farther away, same voice as 97] Good game.
+
+110  [Normal voice] I lost to a guy who was busy.
+
+[Hard cut to a slow, majestic orbit around the pig. Part 7 starts there.]
+
+PART 7    Things absolutely nobody asked for
+
+Draft takes 111–124. Start over the pig orbit. No time limits.
+
+111  [Nature documentary voice] This is a pig.
+
+112  You’ve actually met him twice already.
+
+113  And at some point during development, I had to decide what the back of this pig looks like.
+
+114  [Tiny pause] Anyway, I’ve been very productive.
+
+115  See that phone on the desk?
+
+116  I could’ve just put a button there that says “Call.”
+
+117  Instead, I put a whole rotary phone in my shooter.
+
+118  And yes...
+
+[Let the dial and its sound play.]
+
+119  You can actually dial it.
+
+120  I also made touch controls.
+
+121  [Slowly, as the thought occurs to you] So in theory, you could use a phone...
+
+122  ...to use a worse phone.
+
+123  And the weirdest part is, I actually really like working on stuff like this.
+
+124  It’s a great way to avoid fixing whatever the hell this is.
+
+[Hard cut to the original missing-rifle outtake from the devlog shoot.]
+
+PART 8    Can I beat my own game?
+
+125  So after spending all this time making a shooter, I realized something.
+
+126  I should probably be good at it.
+
+127  Right?
+
+128  The challenge is simple. Clear the first warehouse without taking a single hit.
+
+129  I literally know where everyone is.
+
+130  I know what weapons they have.
+
+131  I KNOW HOW THEY THINK.
+
+132  Apparently, they know how I think too.
+
+133  Okay. New strategy.
+
+134  Violence.
+
+135  You know what's actually weird though?
+
+136  I've played this game so many times that I genuinely have no idea what it's like to play it for the first time.
+
+137  And that's probably the biggest problem I have right now.
+
+138  Because there's something I need to talk about.
+
+PART 9    A quieter minute
+
+Draft takes 139–150. These are personal. Only record words you actually mean. Change or skip anything that feels off.
+
+139  I used AI to make a lot of this game.
+
+140  And yeah, people have called it AI slop.
+
+141  [Take a breath] I’ve said it myself.
+
+142  The thing I keep thinking about, though...
+
+143  ...is what if I finally release it, and nobody plays it?
+
+144  Like, I’ll sit here worrying about whether a pig looks right from the back.
+
+145  And I don’t even know if anyone’s gonna get to the farm.
+
+146  [Let that sit] I’d really like somebody to get to the farm.
+
+147  I wanna see what they do when they get to that radio.
+
+148  Which channel they pick.
+
+149  And whether they spend ten minutes messing around with the animals first.
+
+150  [Back to your usual voice] Because, honestly, fair enough.
+
+[Let the farm ambience breathe. No fake comments or invented player numbers.]
+
+PART 10    One warehouse
+
+Draft takes 151–163. No announcement of a release date or link is assumed.
+
+151  So, if you’ve made it this far, I’ve got a small favor to ask.
+
+152  If you get to play Call of Acaristan, tell me where you stopped.
+
+153  Seriously. If you quit after five minutes, I wanna know what happened in minute four.
+
+154  And if you make videos, I’d love to see you play it.
+
+155  Mostly because I wanna see somebody else meet the Witness.
+
+[Leave a beat for a very short callback. Then let the music build.]
+
+156  Anyway, this is what I started with.
+
+157  One warehouse.
+
+158  A couple of enemies.
+
+159  And that’s about it.
+
+[The editor takes over for the big gameplay montage. No talking over the best shots.]
+
+160  [Understated] I think I might’ve overcomplicated it.
+
+161  I’m Sebi. Thanks for watching.
+
+[Logo. Fade to black. Wait. Pig.]
+
+162  Oh, right. The pig.
+
+163  His name is—
+
+[Cut off immediately, just like Part 1. Optional extra 164 ONLY once a playable link is confirmed and actually in the description: “You can play it from the link in the description.” Otherwise leave it out.]

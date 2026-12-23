@@ -181,6 +181,11 @@ def _enter_boxcar():
 
 def _request_ending():
     """The train is the last playable beat; the ending film takes it from here."""
+    try:
+        from core.save_system import record_campaign_choice
+        record_campaign_choice("m6_alarm", bool(getattr(STATE, "m6_alarm_triggered", False)))
+    except Exception:
+        pass
     STATE.request_mission6_ending = True
 
 
@@ -296,8 +301,10 @@ def handle_interact():
 
 
 def on_m6_cutscene_done(key):
-    """app.py: the mid-mission film finished (or was skipped)."""
+    """app.py: a mid-mission film finished (or was skipped)."""
     STATE.request_m6_cutscene = None
+    if key == "the_call":
+        return _enter_yard_exfil()
     if key != "boxcar":
         return False
     if getattr(STATE, "mission6_stage", None) != STAGE_BOXCAR:
@@ -360,8 +367,33 @@ def _enter_yard():
         _request_ending()
 
 
+def on_yard_terminal():
+    """Yard Phase 2 -> 'The Call' mid-cutscene inside the Signal Box."""
+    if getattr(STATE, "request_mission6_ending", False):
+        return False
+    STATE.m6_yard_active = False
+    STATE.request_m6_cutscene = "the_call"
+    return True
+
+
+def _enter_yard_exfil():
+    """'The Call' done -> Yard3D Phase 3 playable dash to Maru's gunship."""
+    if getattr(STATE, "request_mission6_ending", False):
+        return False
+    _set_objective("Sprint across the tracks and board Maru's extraction chopper.")
+    STATE.m6_yard_active = True
+    try:
+        from . import yard3d as _yard
+        _yard.begin_exfil()
+        return True
+    except Exception:
+        STATE.m6_yard_active = False
+        _request_ending()
+        return False
+
+
 def on_yard_done(result="win"):
-    """Yard fight handoff: the terminal shot opens the ending film."""
+    """Yard exfil handoff: boarding Maru's gunship opens the finale shots."""
     if getattr(STATE, "request_mission6_ending", False):
         return False
     STATE.m6_yard_active = False

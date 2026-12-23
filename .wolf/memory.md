@@ -6,6 +6,12 @@ description: chronological action log per session, consolidated weekly
 > Chronological action log. Hooks and AI append to this file automatically.
 > Old sessions are consolidated by the daemon weekly.
 
+## 2026-12-22
+
+| Time | Summary | File(s) | Outcome |
+|------|---------|---------|---------|
+| 23:01 | M8 Duty helipad: kept the in-game VIP helicopter cleanly closed by removing the clipped standing Retardovici actor draw in MansionScene._draw_heli() | src/missions/m8/duty/mansion3d.py, tests/unit/test_m8_duty_mansion.py, docs/ARCHITECTURE_MAP.md | compileall OK, 14/14 unit tests OK, ae_normalize OK, before/after render verified |
+
 ## 2026-11-19
 
 | Time | Summary | File(s) | Outcome |
@@ -3672,3 +3678,55 @@ description: chronological action log per session, consolidated weekly
 | Time | Action | File(s) | Outcome | ~Tokens |
 |------|--------|---------|---------|--------|
 | 01:12 | Shared 3D vehicle explosion rework: procedural cached fireball/flash sprites (`blast_sprites.py`), dust skirt, delayed fire mounts, duller hot debris, no shockwave ring, removed duplicate truck blast in `trap3d`, updated API snapshot + map | src/engine/render3d/blast_sprites.py, src/engine/render3d/vehicle_destruction.py, src/missions/m8/revenge/trap3d.py, tests/api/engine_api.json, docs/ARCHITECTURE_MAP.md | compileall OK; test_vehicle_destruction 6/6; M8 tests 48/48; ae_api_snapshot OK (94/700); smoke --fast OK; GL contact sheets verified | - |
+| 22:36 | Fixed 2.5D top-down lighting, tex_scale, reflect zebra ladders, fog, light_albedo/char_lift across M1-M5 & Walk + M2 road/barrier detail | topdown3d.py, walk3d.py, m1..m5/draw3d.py, m3/wings3d.py, ARCHITECTURE_MAP.md | compileall, ae_normalize, GL screenshots M1-M6/Walk OK | ~15000 |
+| 22:51 | Created independent Sebi cast rig and captured the first devlog with safehouse intro | tools/sebi.py, outputs/devlog_01/, docs/ARCHITECTURE_MAP.md | 34 media decode checks passed, 3 unrelated fast smoke failures | ~16000 |
+| 23:05 | Recut Devlog 01 to actual DEVLOOGG voice takes with optional subtitles and GL mouth animation | outputs/devlog_01, docs/ARCHITECTURE_MAP.md | 39.4 s decoded, 20 cleaned takes, original preserved | ~6200 |
+| 01:33 | Devlog Part 2 edited with VO 21-37, fixed overlapping mouth and re-rendered opening and alpha clips | tools/sebi.py, outputs/devlog_01/, docs/ARCHITECTURE_MAP.md | 3148 frames decoded, 28 jaw checks passed, 3 existing smoke and W1 failures | ~12000 |
+| 01:37 | Reshot Biribel checkpoint with rifle and wrote Part 3 VO 38-56 | outputs/devlog_01/, docs/ARCHITECTURE_MAP.md | Both MP4 cuts decoded and matched retake at 3 frames each | ~4800 |
+| 01:55 | Devlog Part 3 GL animation and mix with takes 38-56 | outputs/devlog_01/, docs/ARCHITECTURE_MAP.md | Both cuts decoded, 5106 frame CRCs matched, -16.3 LUFS | ~7600 |
+| 01:57 | Part 4 campaign recording sheet | outputs/devlog_01/Voice/Part_4_Lines.txt, docs/ARCHITECTURE_MAP.md | Checked 20 take numbers and VO_214 | ~1500 |
+| 02:11 | Devlog Part 4, campaign captures and takes 57-76 plus VO_214 | outputs/devlog_01/, docs/ARCHITECTURE_MAP.md | 7498 frame CRCs matched, two existing host and radio smoke failures | ~6600 |
+| 02:30 | Part 5 Depot 114 recording sheet | outputs/devlog_01/Voice/Part_5_Lines.txt, docs/ARCHITECTURE_MAP.md | Verified 17 take numbers, flashlight and heartbeat mechanics | ~1100 |
+| 02:43 | Devlog Part 5, Depot 114 and pulse audio with takes 77-93 | outputs/devlog_01/, docs/ARCHITECTURE_MAP.md | 9281 frame CRCs matched, three existing host and radio smoke failures | ~6100 |
+| 02:48 | Devlog handoff, transcript and recording sheets for 6-10 | docs/DEVLOG_01_HANDOFF.md, docs/DEVLOG_01_RECORDING_LINES.txt, outputs/devlog_01/Voice/ | Verified 144 cues and 94-163 sequence | ~4800 |
+| 12:43 | Devlog Part 6 and rough 7-10 | outputs/devlog_01, docs/DEVLOG_01_HANDOFF.md, docs/ARCHITECTURE_MAP.md | 10688 decoded frames matched. Next 111-124. Two prior smoke failures. | - |
+| 12:53 | Devlog Part 6 recut | outputs/devlog_01/work/sixb_*, docs/DEVLOG_01_HANDOFF.md, docs/ARCHITECTURE_MAP.md | 10536 frame CRCs matched. Three known smoke failures. | - |
+| 13:05 | Devlog warehouse footage | work/warehouse_*, docs/DEVLOG_01_HANDOFF.md, docs/ARCHITECTURE_MAP.md | Six shot mixes changed. Verified 10536 frame CRCs. Four smoke failures. | - |
+| 13:20 | Devlog Part 7 and mic cleanup | work/seven_*, docs/DEVLOG_01_HANDOFF.md, docs/ARCHITECTURE_MAP.md | Verified 11738 frame CRCs. Two smoke failures. Next 125-138. | - |
+| 13:36 | Devlog full audio cleanup | work/quiet_*, docs/DEVLOG_01_HANDOFF.md, docs/ARCHITECTURE_MAP.md | Restored voice, effects and score. 11738 frames and 184 cues matched. Two existing smoke failures. | - |
+| 14:03 | Part 8 warehouse challenge | docs/DEVLOG_01_HANDOFF.md | Synced takes 125-138 and shot plan. | - |
+| 14:25 | Devlog Part 8 warehouse no-hit | outputs/devlog_01/work/eight_*, docs/DEVLOG_01_HANDOFF.md, docs/ARCHITECTURE_MAP.md | Local 1080p30 exports verified, 13215 frames and 205 cues. Clean master retained. | - |
+| 14:30 | Devlog original mic sound | work/natural_mic.py, docs/DEVLOG_01_HANDOFF.md, docs/ARCHITECTURE_MAP.md | Replaced denoised narration from raw audio in Parts 1-8 and full edit. All nine video and subtitle tracks matched. | - |
+| 14:52 | Devlog Part 9 | outputs/devlog_01/work/nine_*, docs/DEVLOG_01_HANDOFF.md, docs/ARCHITECTURE_MAP.md | Local 1080p30 movies verified, 14656 frames, 224 cues, natural mic master preserved. | - |
+| 17:52 | Devlog Part 10 and full local edit | outputs/devlog_01/work/ten_*, docs/DEVLOG_01_HANDOFF.md, docs/ARCHITECTURE_MAP.md | 18,194 frames, 262 cues, 10:06.47, original mic sound. Prior chapters verified unchanged. | - |
+| 18:15 | Volkov suggestions box | outputs/devlog_01/work/ten_volkov.py and ten_edit.py | Opening 135 frames replaced. Original audio and 734 following frames retained. | - |
+| 18:21 | Devlog Part 10 montage revision | outputs/devlog_01/work/ten_cinema.py and ten_recut.py | Volkov opening plus new 42.8s sequence. Verified 18,194 frames and unchanged audio and captions. | - |
+| 18:27 | Devlog YouTube draft | outputs/devlog_01/YouTube/ and Devlog_01_YouTube.zip | Verified 16:9 art, title, 12 chapters and local ZIP. Nothing uploaded. | - |
+| 18:31 | In-engine thumbnail | outputs/devlog_01/work/ten_thumbnail.py | GL-rendered Sebi, helicopter and pig. Verified JPEG and replacement ZIP. | - |
+| 18:43 | Romanian localization | outputs/devlog_01/YouTube/ro/ and Devlog_01_RO.zip | Verified 262 timed cues and 12 chapter titles against the 10:06 cut. | - |
+| 19:10 | Devlog portrait promos | outputs/devlog_01/work/shorts_*.py and YouTube/Shorts | Verified 3 cuts, GL covers, bilingual SRT and 29-file ZIP. Local only. | - |
+| 00:20 | Devlog cleanup | outputs/devlog_01 | Removed five superseded combined cuts and their player links. | - |
+| 01:20 | Local Devlog 01 thumbnail | outputs/devlog_01/work/cover_v2.py | Verified GL JPEG and ZIP against original, no online edits. | - |
+| 16:23 | George recording prep | assets/voice/SHORTS/01_George/Lines.txt | Nine VO cues verified. | - |
+| 16:40 | George 01 | outputs/Meanwhile/01_George | Verified original GL short, nine takes, cover, stereo mix and two subtitle tracks. Local only. | - |
+| 17:06 | George revision 2 | outputs/Meanwhile/01_George/work/george.py | Reblocked sit-up, prop grips, greetings and pointing. | - |
+| 19:21 | Enemy POV | outputs/Meanwhile/02_Enemy | 12-take Short, two-sided pause menu and rewind. | - |
+| 20:00 | Enemy POV revision 2 | outputs/Meanwhile/02_Enemy/work | Continuous staging, 347-frame crate check and revised sound. | - |
+| 21:25 | itch.io page | outputs/itch_io | Compact description and local responsive preview. | - |
+| 22:12 | Loading Short | outputs/Meanwhile/03_Loading | Original construction sets, eight takes, music and bilingual package. | - |
+| 22:26 | Loading Short revision 2 | outputs/Meanwhile/03_Loading | Grounded city set, adjusted camera paths, matched audio, verified media and archived first cut. | - |
+
+## Session: 2026-12-23 20:00
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-12-23 20:00
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-12-23 20:07
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|

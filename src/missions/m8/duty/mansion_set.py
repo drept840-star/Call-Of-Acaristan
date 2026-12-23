@@ -20,6 +20,7 @@ Areas (all floors are listed in ``mansion_world.FLOORS``):
   helicopter waits.
 """
 import math
+from functools import lru_cache
 
 from cutscenes import m6fx3d as _fx
 from cutscenes import m7world3d as W7
@@ -967,6 +968,16 @@ def _terrace(m):
             m.add(box(0.36, 0.3, 0.36, (255, 226, 160), center=(s * 8.6, FF + 1.75, z), emissive=True))
 
 
+@lru_cache(None)
+def portrait():
+    frame = Mesh()
+    frame.add(MP.president_portrait(2.55, 3.04, (79, 35, 29)))
+    for side in (-1, 1):
+        frame.add(box(0.075, 3.25, 0.09, (211, 165, 71), center=(1.34*side, 0, 0)))
+        frame.add(box(2.75, 0.075, 0.09, (211, 165, 71), center=(0, 1.59*side, 0)))
+    return frame
+
+
 def _build(r):
     # Bake shell, hall, each interior room, terrace, then grounds separately so
     # Early-Z order stays intact while off-screen rooms and surroundings cull.
@@ -979,6 +990,10 @@ def _build(r):
         fn(m)
         if m.faces:
             r.bake(m)
+    from .. import arcade  # lazy: balcony finishes
+    gallery = Mesh()
+    arcade.gallery(gallery)
+    r.bake(gallery)
     ENV.bake_surroundings(r, car_fn=car_mesh)
 
 
@@ -1159,7 +1174,7 @@ def _wall_monitors_mesh(cams_alive, surge=0):
 
 def draw_dynamic_props(r, tm, cams_alive=True, front_open=False, study_open=False,
                        terrace_open=False, chandeliers=None, cars=None, crates=None,
-                       rack_state=None, monitor_surge=0, study_open_u=None):
+                       rack_state=None, monitor_surge=0, study_open_u=None, powered=True):
     """Per-frame screens, doors, chandeliers, cars and the glows.
 
     ``chandeliers``: list of (x, y, z) or None per chandelier (None = fallen
@@ -1230,6 +1245,8 @@ def draw_dynamic_props(r, tm, cams_alive=True, front_open=False, study_open=Fals
         if getattr(r, "frustum_cull", True) and not r.visible_sphere(c, 1.4):
             continue
         _put_packed_yaw(r, "chandelier", chandelier_mesh, c, tm * 0.002)
+        if not powered:
+            continue
         r.add_sprite((c[0], c[1] - 0.1, c[2]), _fx.glow((255, 214, 152), 1.6, int(tm), intensity=0.6,
                                                         max_px=64), layer=_fx.FX_LAYER)
     if cars is None:
@@ -1309,32 +1326,48 @@ def frame(eye, tgt, fov, lights=(), t=0, size=None, chandeliers_up=(True, True),
     r.set_camera(eye, tgt, fov, roll)
     r.fog, r.fog_start, r.fog_end = FOG, FOG_START, FOG_END
     r.light = _INDOOR if _indoors(eye) else _OUTDOOR
+    mob_fast = bool(getattr(r, "_mobile_fast", False))
     try:
-        r.set_lights(list(lights) + house_lights(chandeliers_up, sec_light=sec_light, near=tgt))
+        all_l = list(lights) + house_lights(chandeliers_up, sec_light=sec_light, near=tgt)
+        r.set_lights(all_l[:8] if mob_fast else all_l)
     except Exception:
         pass
     try:
-        r.set_pools(pools(chandeliers_up, sec_light=sec_light, near=tgt))
+        all_p = pools(chandeliers_up, sec_light=sec_light, near=tgt)
+        r.set_pools(all_p[:8] if mob_fast else all_p)
     except Exception:
         pass
     W7.sky(r, r.surface, t, "night")
     r.begin()
+    indoor = _indoors(eye)
+    if not indoor:
+        ld = r.light.dir
+        r.set_sun_shadow((-ld[0], -ld[1], -ld[2]), (tgt[0], 0.0, tgt[2]), 30.0,
+                         k=0.56, col=(0.12, 0.16, 0.28), depth_span=55.0)
+        r.wind_strength = 0.55
+        r.rain_ripples = 0.55
+        r.ground_bounce = (0.28, 0.34, 0.46)
+        r.fog_scatter = ((-ld[0], max(0.18, ld[1]), -ld[2]), (30, 42, 68))
+    else:
+        r.ground_bounce = (0.40, 0.36, 0.30)
+    r.volumetrics = 0.60
     r.add_static()
     return r
 
 
-def present(r, surface):
+def present(r, surface, overlay_fn=None):
+    from game import fpv3d as _fpv
+    from game import grade3d_luts as _luts
     if getattr(r, "backend", "") == "gl":
         r.hdr = True
-        r.flush_to(surface, post={
+    _fpv.present_with_overlay(
+        r, surface, r.surface,
+        post={
             "bloom": 0.26, "bloom_knee": 0.96,
-            "lut": _fx.cine_curve(), "dither_step": _fx.DITHER_STEP,
-        })
-        return
-    surf = r.surface
-    r.flush(surf)
-    try:
-        _fx.grade_cine(surf)
-    except Exception:
-        pass
-    _fx.present_crisp(surf, surface)
+            "lut": _fx.cine_curve(), "lut3d": _luts.preset("moon_estate"),
+            "dither_step": _fx.DITHER_STEP,
+        },
+        sw_grade=_fx.grade_cine,
+        sw_present=_fx.present_crisp,
+        overlay_fn=overlay_fn,
+    )

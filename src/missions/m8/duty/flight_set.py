@@ -28,9 +28,9 @@ from engine3d.core import Light, m_apply, m_mul, rot_x, rot_y, rot_z, v_add
 from engine3d.textures import tex
 
 RES = (720, 504)
-FOG = (12, 17, 30)
-FOG_START = 100.0
-FOG_END = 375.0
+FOG = (7, 10, 18)
+FOG_START = 68.0
+FOG_END = 320.0
 _HORIZON_BIAS = 300.0
 
 _CACHE = {}
@@ -131,97 +131,256 @@ def _wire_beam(m, a, b, thick, col):
 def _add_tram_car(m, x, z, yaw):
     """Stranded Eastern-bloc articulated crimson/cream tram car on the center rails."""
     t = Mesh()
-    crimson = (118, 32, 34)
-    cream = (182, 176, 158)
-    dark = (26, 28, 34)
-    steel = (72, 76, 84)
-    win_glow = (232, 184, 106)
+    crimson = (86, 26, 28)
+    cream = (122, 118, 106)
+    dark = (18, 20, 24)
+    steel = (64, 68, 76)
+    win_glow = (206, 154, 78)
+    win_dim = (20, 24, 32)
     # Bogie chassis + lower crimson skirt + upper cream window band + roof
     t.add(box(2.35, 0.55, 13.4, dark, center=(0.0, 0.42, 0.0)))
     t.add(box(2.50, 1.15, 13.8, crimson, center=(0.0, 1.25, 0.0)))
     t.add(box(2.46, 1.10, 13.6, cream, center=(0.0, 2.35, 0.0)))
-    t.add(box(2.30, 0.24, 13.2, (52, 56, 62), center=(0.0, 3.02, 0.0)))
+    t.add(box(2.30, 0.24, 13.2, (38, 42, 48), center=(0.0, 3.02, 0.0)))
     # Dim emergency-lit tram windows along both flanks + head/tail lamps
     for sx in (-1.25, 1.25):
         for wz in (-4.8, -2.4, 0.0, 2.4, 4.8):
-            col = win_glow if (int(abs(wz * 10)) % 4 != 0) else (28, 34, 44)
-            t.add(box(0.06, 0.76, 1.75, col, center=(sx, 2.35, wz), emissive=(col == win_glow)))
-    for sz, lcol in ((6.92, (244, 212, 142)), (-6.92, (218, 48, 38))):
+            lit = (int(abs(wz * 10)) % 4 != 0)
+            col = win_glow if lit else win_dim
+            t.add(box(0.06, 0.76, 1.75, col, center=(sx, 2.35, wz), emissive=lit))
+    for sz, lcol in ((6.92, (238, 198, 122)), (-6.92, (214, 42, 34))):
         for lx in (-0.75, 0.75):
             t.add(box(0.26, 0.22, 0.08, lcol, center=(lx, 1.05, sz), emissive=True))
     # Overhead pantograph frame reaching toward the catenary wire
     t.add(box(1.4, 0.12, 1.8, steel, center=(0.0, 3.22, 1.2)))
     t.add(box(0.08, 1.85, 0.08, steel), m=rot_x(28.0), t=(0.0, 4.0, 0.8))
     t.add(box(0.08, 1.85, 0.08, steel), m=rot_x(-28.0), t=(0.0, 4.0, 1.6))
-    t.add(box(1.65, 0.08, 0.12, steel, center=(0.0, 4.85, 1.2)))
-    m.add(t, rot_y(yaw), (x, 0.0, z))
+    t.add(box(1.65, 0.08, 0.12, steel, center=(0.0, 5.15, 1.2)))
+    m.add(t, rot_y(yaw), (x, 0.08, z))
+
+
+def _add_tram_refuge(m, x, z, yaw, side):
+    """Raised concrete tram-stop refuge island with dark rail & low commuter shelter."""
+    rf = Mesh()
+    conc = tex("concrete", like=(54, 58, 64), tint=True)
+    rail = (32, 36, 42)
+    warn = (176, 140, 46)
+    rf.add(box(1.45, 0.24, 15.0, conc, center=(0.0, 0.12, 0.0)))
+    rf.add(box(1.50, 0.26, 0.55, warn, center=(0.0, 0.13, -7.25)))
+    rf.add(box(1.50, 0.26, 0.55, warn, center=(0.0, 0.13, 7.25)))
+    rx = side * 0.62
+    rf.add(box(0.08, 0.08, 13.6, rail, center=(rx, 1.05, 0.0)))
+    for pz in (-6.4, -3.2, 0.0, 3.2, 6.4):
+        rf.add(box(0.08, 0.92, 0.08, rail, center=(rx, 0.58, pz)))
+    # Compact dark-steel commuter shelter canopy
+    rf.add(box(1.18, 0.12, 5.2, (36, 40, 46), center=(0.0, 2.45, 0.0)))
+    rf.add(box(0.06, 2.25, 5.0, (24, 28, 34), center=(rx, 1.32, 0.0)))
+    rf.add(box(0.95, 0.08, 3.4, (220, 174, 96), center=(0.0, 2.36, 0.0), emissive=True))
+    m.add(rf, rot_y(yaw), (x, 0.06, z))
+
+
+def _add_street_car(m, x, z, yaw, body_col, headlights=True, taillights=True, strobe=False):
+    """Eastern-bloc sedan silhouette with cabin glass, wheels, red brake lights & headlights."""
+    c = Mesh()
+    dark = (16, 18, 22)
+    glass = (18, 24, 34)
+    c.add(box(1.78, 0.54, 4.28, body_col, center=(0.0, 0.52, 0.0)))
+    c.add(box(1.62, 0.54, 2.15, body_col, center=(0.0, 1.04, -0.18)))
+    c.add(box(1.66, 0.42, 1.92, glass, center=(0.0, 1.04, -0.18)))
+    c.add(box(1.86, 0.14, 0.22, (42, 46, 52), center=(0.0, 0.36, 2.16)))
+    c.add(box(1.86, 0.14, 0.22, (42, 46, 52), center=(0.0, 0.36, -2.16)))
+    for wx in (-0.86, 0.86):
+        for wz in (-1.32, 1.32):
+            c.add(box(0.24, 0.54, 0.54, dark, center=(wx, 0.27, wz)))
+    if strobe:
+        c.add(box(1.12, 0.12, 0.26, (28, 32, 38), center=(0.0, 1.38, -0.10)))
+    if headlights:
+        for lx in (-0.62, 0.62):
+            c.add(box(0.30, 0.16, 0.06, (252, 222, 152), center=(lx, 0.58, 2.15), emissive=True))
+    if taillights:
+        for lx in (-0.64, 0.64):
+            c.add(box(0.32, 0.14, 0.06, (232, 38, 32), center=(lx, 0.58, -2.15), emissive=True))
+    m.add(c, rot_y(yaw), (x, surface_y(x, z) + 0.05, z))
+
+
+# Minimal stroke segments (x0, y0, x1, y1 in 0..1 cell) for grounded Romanian signage
+_SIGN_GLYPHS = {
+    "A": ((0, 0, 0, 1), (1, 0, 1, 1), (0, 1, 1, 1), (0, 0.5, 1, 0.5)),
+    "C": ((0, 0, 0, 1), (0, 1, 1, 1), (0, 0, 1, 0)),
+    "E": ((0, 0, 0, 1), (0, 1, 1, 1), (0, 0.5, 0.8, 0.5), (0, 0, 1, 0)),
+    "F": ((0, 0, 0, 1), (0, 1, 1, 1), (0, 0.5, 0.8, 0.5)),
+    "I": ((0.5, 0, 0.5, 1),),
+    "L": ((0, 0, 0, 1), (0, 0, 1, 0)),
+    "M": ((0, 0, 0, 1), (1, 0, 1, 1), (0, 1, 0.5, 0.5), (1, 1, 0.5, 0.5)),
+    "N": ((0, 0, 0, 1), (1, 0, 1, 1), (0, 1, 1, 0)),
+    "P": ((0, 0, 0, 1), (0, 1, 1, 1), (1, 0.5, 1, 1), (0, 0.5, 1, 0.5)),
+    "R": ((0, 0, 0, 1), (0, 1, 1, 1), (1, 0.5, 1, 1), (0, 0.5, 1, 0.5), (0.3, 0.5, 1, 0)),
+    "S": ((0, 1, 1, 1), (0, 0.5, 0, 1), (0, 0.5, 1, 0.5), (1, 0, 1, 0.5), (0, 0, 1, 0)),
+    "T": ((0.5, 0, 0.5, 1), (0, 1, 1, 1)),
+    "Y": ((0, 1, 0.5, 0.5), (1, 1, 0.5, 0.5), (0.5, 0, 0.5, 0.5)),
+    "Z": ((0, 1, 1, 1), (1, 1, 0, 0), (0, 0, 1, 0)),
+}
+_SIGN_CATALOG = (
+    ("PRESA", (196, 134, 56)),
+    ("ALIMENTARA", (184, 136, 62)),
+    ("ZARYA", (176, 56, 44)),
+    ("FARMACIE", (104, 158, 122)),
+)
+
+
+def _add_storefront_sign(m, x_face, y_mid, z_mid, side, idx, sign_glows):
+    """Mounted dark-metal Romanian fascia sign with weathered glowing/flickering lettering."""
+    text, lit_col = _SIGN_CATALOG[idx % len(_SIGN_CATALOG)]
+    dead_col = (34, 38, 44)
+    n = len(text)
+    gw = 0.58 if n <= 6 else 0.44
+    gap = 0.16 if n <= 6 else 0.12
+    gh = 0.72
+    total_w = n * gw + (n - 1) * gap
+    board_w = total_w + 0.90
+    # Dark steel fascia backing board
+    m.add(box(0.16, gh + 0.44, board_w, (18, 20, 24), center=(x_face, y_mid, z_mid)))
+    m.add(box(0.18, 0.06, board_w + 0.08, (44, 48, 56), center=(x_face, y_mid + gh * 0.5 + 0.22, z_mid)))
+    lx = x_face - side * 0.10
+    z0 = z_mid - total_w * 0.5
+    y0 = y_mid - gh * 0.5
+    dead_i = (idx * 3 + 2) % max(2, n)
+    for ci, ch in enumerate(text):
+        is_lit = (ci != dead_i)
+        col = lit_col if is_lit else dead_col
+        cz0 = z0 + ci * (gw + gap)
+        for sx0, sy0, sx1, sy1 in _SIGN_GLYPHS.get(ch, ()):
+            za = cz0 + sx0 * gw
+            zb = cz0 + sx1 * gw
+            ya = y0 + sy0 * gh
+            yb = y0 + sy1 * gh
+            dz = abs(zb - za)
+            dy = abs(yb - ya)
+            if dz < 0.02:
+                m.add(box(0.05, max(0.09, dy + 0.06), 0.09, col,
+                          center=(lx, 0.5 * (ya + yb), za), emissive=is_lit))
+            elif dy < 0.02:
+                m.add(box(0.05, 0.09, max(0.09, dz + 0.06), col,
+                          center=(lx, ya, 0.5 * (za + zb)), emissive=is_lit))
+            else:
+                ln = math.hypot(dz, dy)
+                ang = math.degrees(math.atan2(yb - ya, zb - za))
+                m.add(box(0.05, 0.09, ln, col, emissive=is_lit),
+                      rot_x(-ang), (lx, 0.5 * (ya + yb), 0.5 * (za + zb)))
+    sign_glows.append((lx - side * 0.25, y_mid, z_mid, lit_col, idx))
 
 
 def _add_building(m, x, z, w, h, d, wall_col, rng, beacons, roofs, side,
-                  allow_roof=True, tier=1, detailed=True):
-    """Eastern-bloc brutalist apartment/ministry block with 4-sided lit windows,
-    stairwell shafts, balcony ribs, ground-floor plinth, and rooftop silhouette."""
+                  allow_roof=True, tier=1, detailed=True, sign_glows=None):
+    """Romanian brutalist apartment/ministry block with 4 architectural archetypes,
+    balcony relief, narrow recessed stairwell slits (no neon tubes), sparse curfew
+    apartment lights, and authentic rooftop elevator houses / chimneys / TV aerials."""
     wall = tex("stucco", like=wall_col, tint=True, density=48.0)
-    stone = tex("ashlar", like=(68, 70, 76), tint=True, density=32.0)
-    roof_c = tex("concrete", like=(38, 42, 48), tint=True)
-    trim_c = (54, 58, 66)
-    steel_c = (72, 78, 86)
+    stone = tex("ashlar", like=(40, 42, 48), tint=True, density=32.0)
+    roof_c = tex("concrete", like=(24, 27, 33), tint=True)
+    trim_c = (38, 41, 48)
+    slab_c = (46, 48, 54)
+    recess_c = (13, 16, 22)
+    steel_c = (54, 58, 66)
     seed_h = int(abs(x * 3 + z * 5))
+    arch = seed_h % 4
     y0 = surface_y(x, z)
 
-    # Main mass + heavier ground-floor stone plinth + stepped cornice parapet
+    # Main mass + dark curfew ground-floor plinth + thick cantilevered roof cornice
     m.add(box(w, h, d, wall, center=(x, y0 + h * 0.5, z)))
     if tier == 1:
-        m.add(box(w + 0.6, 3.6, d + 0.6, stone, center=(x, y0 + 1.8, z)))
+        m.add(box(w + 0.55, 3.7, d + 0.55, stone, center=(x, y0 + 1.85, z)))
         face_s = x - side * (w * 0.5 + 0.34)
-        for ci in range(max(2, int(d // 6.0))):
-            wz = z - d * 0.5 + 3.2 + ci * ((d - 6.4) / max(1, int(d // 6.0) - 1))
-            if (ci + int(abs(z))) % 3 != 0:
-                col = (242, 178, 96) if (ci % 2 == 0) else (134, 184, 214)
-                m.add(box(0.08, 1.9, 2.8, col, center=(face_s, y0 + 1.7, wz), emissive=True))
+        # Overhanging concrete ground-floor shop canopy / awning
+        m.add(box(1.55, 0.34, d * 0.94, trim_c,
+                  center=(x - side * (w * 0.5 + 0.72), y0 + 3.75, z)))
+        # Mostly shuttered dark shopfronts; rare dim warm security bulb inside
+        n_shop = max(2, int(d // 6.2))
+        for ci in range(n_shop):
+            wz = z - d * 0.5 + 3.2 + ci * ((d - 6.4) / max(1, n_shop - 1))
+            lit_s = ((ci + seed_h) % 7 == 0)
+            col = (198, 142, 72) if lit_s else (12, 15, 20)
+            m.add(box(0.08, 2.1, 3.1, col, center=(face_s, y0 + 1.65, wz), emissive=lit_s))
     else:
-        m.add(box(w + 0.3, 2.2, d + 0.3, stone, center=(x, y0 + 1.1, z)))
-    m.add(box(w + 0.7, 0.75, d + 0.7, roof_c, center=(x, y0 + h + 0.38, z)))
+        m.add(box(w + 0.28, 2.2, d + 0.28, stone, center=(x, y0 + 1.1, z)))
+    m.add(box(w + 0.95, 0.85, d + 0.95, roof_c, center=(x, y0 + h + 0.42, z)))
+    if tier == 1:
+        m.add(box(w + 0.45, 0.42, d + 0.45, trim_c, center=(x, y0 + h + 0.98, z)))
 
-    # Horizontal floor/balcony bands on Tier-1 streetfront blocks
+    # Architectural relief by brutalist archetype (zero neon vertical stairwell tubes)
     if tier == 1 and detailed:
-        face_s = x - side * (w * 0.5 + 0.35)
-        for by in range(7, int(h - 2), 7):
-            m.add(box(0.65, 0.28, d * 0.86, trim_c, center=(face_s, y0 + float(by), z)))
-        sw_col = (146, 206, 232) if rng.random() < 0.55 else (238, 188, 108)
-        st_z = z + rng.uniform(-d * 0.22, d * 0.22)
-        m.add(box(0.10, h - 4.8, 1.4, sw_col,
-                  center=(x - side * (w * 0.5 + 0.05), y0 + 3.8 + (h - 4.8) * 0.5, st_z),
-                  emissive=True))
-        if seed_h % 4 == 0:
-            sign_c = (232, 84, 58) if (seed_h % 8 == 0) else (88, 198, 224)
-            m.add(box(0.18, 0.95, min(7.2, d * 0.42), sign_c,
-                      center=(x - side * (w * 0.5 + 0.42), y0 + 4.2, z), emissive=True))
+        face_s = x - side * (w * 0.5 + 0.42)
+        if arch == 0:
+            # Projecting concrete balcony slabs + dark parapet boxes in staggered bays
+            for by in range(6, int(h - 2), 3):
+                if by % 6 == 0:
+                    m.add(box(0.95, 0.24, d * 0.88, slab_c, center=(face_s, y0 + float(by), z)))
+                    for bz_b in (-d * 0.26, d * 0.26):
+                        m.add(box(0.88, 0.92, d * 0.32, trim_c,
+                                  center=(face_s, y0 + float(by) + 0.52, z + bz_b)))
+        elif arch == 1:
+            # Vertical brutalist concrete pilaster ribs dividing the prefab panels
+            n_rib = max(3, int(d // 5.5))
+            for ri in range(n_rib):
+                rz = z - d * 0.44 + ri * (d * 0.88 / max(1, n_rib - 1))
+                m.add(box(0.58, h - 4.0, 0.46, slab_c,
+                          center=(x - side * (w * 0.5 + 0.24), y0 + 3.8 + (h - 4.0) * 0.5, rz)))
+        elif arch == 2:
+            # Heavy horizontal cornice bands + recessed mid-level loggia gallery
+            for by in range(7, int(h - 1), 6):
+                m.add(box(0.82, 0.44, d * 0.96, slab_c, center=(face_s, y0 + float(by), z)))
+        else:
+            # Alternating deep corner balconies with heavy floor plates
+            for by in range(6, int(h - 2), 6):
+                m.add(box(0.75, 0.30, d * 0.42, slab_c,
+                          center=(face_s, y0 + float(by), z - d * 0.22)))
+                m.add(box(0.75, 0.30, d * 0.42, slab_c,
+                          center=(face_s, y0 + float(by) + 3.0, z + d * 0.22)))
 
-    # Rooftop penthouse / water tank / microwave dish array / antenna mast
-    ry = y0 + h + 0.75
-    if rng.random() < 0.78:
-        pw, pd, ph = w * 0.34, d * 0.34, rng.uniform(2.0, 3.8)
-        px_off = side * w * 0.16
+        # Discrete narrow stairwell landing slits (broken per floor, muted warm glow)
+        st_z = z + rng.uniform(-d * 0.22, d * 0.22)
+        st_x = x - side * (w * 0.5 + 0.06)
+        m.add(box(0.16, h - 4.4, 0.78, trim_c,
+                  center=(st_x, y0 + 3.8 + (h - 4.4) * 0.5, st_z)))
+        n_land = max(2, int((h - 5.2) // 3.4))
+        for li in range(n_land):
+            ly = y0 + 5.2 + li * 3.4
+            lit_st = ((li + seed_h) % 3 == 0)
+            scol = (168, 118, 58) if lit_st else recess_c
+            m.add(box(0.08, 1.65, 0.42, scol,
+                      center=(st_x - side * 0.06, ly, st_z), emissive=lit_st))
+
+        # Grounded Romanian curfew signage on select boulevard canopies
+        if sign_glows is not None and seed_h % 5 == 0 and d >= 16.0:
+            _add_storefront_sign(m, x - side * (w * 0.5 + 1.42), y0 + 4.45, z, side, seed_h, sign_glows)
+
+    # Readable rooftop silhouette: elevator machine room (casa liftului), chimneys & TV aerials
+    ry = y0 + h + (1.18 if tier == 1 else 0.85)
+    if rng.random() < 0.84:
+        pw, pd, ph = w * 0.30, d * 0.28, rng.uniform(2.4, 4.0)
+        px_off = side * w * 0.14
         m.add(box(pw, ph, pd, roof_c, center=(x + px_off, ry + ph * 0.5, z)))
-        if detailed and (seed_h % 3 == 0):
-            # Rooftop water tank on steel stilts or microwave drum dish
-            tx_r = x - px_off * 0.8
-            tz_r = z + (d * 0.24 if (seed_h % 2 == 0) else -d * 0.24)
-            m.add(box(0.9, 1.4, 0.9, steel_c, center=(tx_r, ry + 0.7, tz_r)))
-            m.add(box(1.9, 2.1, 1.9, (58, 62, 68), center=(tx_r, ry + 2.3, tz_r)))
-        if h >= 20.0:
-            m.add(box(0.18, 4.6, 0.18, (96, 100, 108),
-                      center=(x + px_off, ry + ph + 2.3, z)))
+        m.add(box(pw + 0.35, 0.28, pd + 0.35, trim_c, center=(x + px_off, ry + ph + 0.14, z)))
+        if detailed:
+            # Brick/concrete ventilation stacks & collective TV dipole aerials
+            ch_z = z - d * 0.28 if (seed_h % 2 == 0) else z + d * 0.28
+            m.add(box(1.05, 2.6, 1.05, trim_c, center=(x - px_off * 0.7, ry + 1.3, ch_z)))
+            m.add(box(0.12, 3.8, 0.12, steel_c, center=(x - px_off * 0.5, ry + 1.9, z + d * 0.18)))
+            m.add(box(1.6, 0.08, 0.08, steel_c, center=(x - px_off * 0.5, ry + 3.2, z + d * 0.18)))
+            m.add(box(0.08, 0.08, 1.4, steel_c, center=(x - px_off * 0.5, ry + 2.7, z + d * 0.18)))
+        if h >= 19.0:
+            m.add(box(0.16, 4.8, 0.16, steel_c, center=(x + px_off, ry + ph + 2.4, z)))
             if detailed:
-                m.add(box(1.4, 0.12, 0.12, steel_c, center=(x + px_off, ry + ph + 3.4, z)))
-            beacons.append((x + px_off, ry + ph + 4.7, z))
-    elif h >= 26.0:
+                m.add(box(1.5, 0.10, 0.10, steel_c, center=(x + px_off, ry + ph + 3.6, z)))
+            beacons.append((x + px_off, ry + ph + 4.9, z))
+    elif h >= 25.0:
         beacons.append((x, ry + 0.6, z))
 
     if allow_roof and 13.0 <= h <= 26.5:
         roofs.append((x - side * (w * 0.34), ry, z, side))
 
+    # Curfew-realistic apartment windows: ~85% dark shuttered glass, rare warm room clusters
+    # and occasional faint cold CRT-TV flicker (zero uniform yellow grid noise)
     floors = max(3, int((h - 4.2) // 3.4))
     if detailed:
         cols_z = max(2, int(d // 4.2))
@@ -230,12 +389,17 @@ def _add_building(m, x, z, w, h, d, wall_col, rng, beacons, roofs, side,
             wy = y0 + 4.8 + fl * 3.4
             for ci in range(cols_z):
                 wz = z - d * 0.5 + 2.4 + ci * ((d - 4.8) / max(1, cols_z - 1))
-                hv = (fl * 13 + ci * 7 + seed_h) % 13
-                if hv < 4:
-                    col = (255, 202, 122) if hv != 2 else (142, 206, 246)
-                    m.add(box(0.08, 1.45, 1.85, col, center=(face_x, wy, wz), emissive=True))
-                elif hv < 8 and tier == 1:
-                    m.add(box(0.08, 1.45, 1.85, (18, 22, 32), center=(face_x, wy, wz)))
+                # Cluster pairs of adjacent windows inside the same apartment
+                apt_hash = ((fl // 1) * 19 + (ci // 2) * 11 + seed_h) % 29
+                fine_hash = (fl * 13 + ci * 7 + seed_h) % 23
+                if apt_hash < 3 and fine_hash < 16:
+                    col = (212, 146, 72) if (apt_hash != 2) else (178, 120, 58)
+                    m.add(box(0.07, 1.35, 1.72, col, center=(face_x, wy, wz), emissive=True))
+                elif fine_hash == 22:
+                    # Lone late-night CRT television glow
+                    m.add(box(0.07, 1.35, 1.72, (92, 126, 158), center=(face_x, wy, wz), emissive=True))
+                elif tier == 1:
+                    m.add(box(0.07, 1.35, 1.72, recess_c, center=(face_x, wy, wz)))
 
         cols_x = max(2, int(w // 4.6))
         for z_dir in (-1.0, 1.0):
@@ -246,21 +410,24 @@ def _add_building(m, x, z, w, h, d, wall_col, rng, beacons, roofs, side,
                 wy = y0 + 4.8 + fl * 3.4
                 for ci in range(cols_x):
                     wx = x - w * 0.5 + 2.4 + ci * ((w - 4.8) / max(1, cols_x - 1))
-                    hv = (fl * 9 + ci * 5 + seed_h + int(z_dir > 0) * 3) % 11
-                    if hv < 3:
-                        col = (248, 192, 114) if hv != 1 else (136, 198, 236)
-                        m.add(box(1.85, 1.45, 0.08, col, center=(wx, wy, fz), emissive=True))
+                    hv = (fl * 11 + ci * 7 + seed_h + int(z_dir > 0) * 5) % 23
+                    if hv < 2:
+                        col = (198, 136, 68)
+                        m.add(box(1.72, 1.35, 0.07, col, center=(wx, wy, fz), emissive=True))
+                    elif hv == 21:
+                        m.add(box(1.72, 1.35, 0.07, (86, 118, 148), center=(wx, wy, fz), emissive=True))
+                    elif tier == 1:
+                        m.add(box(1.72, 1.35, 0.07, recess_c, center=(wx, wy, fz)))
     else:
+        # Distant Tier-2/3 skyline blocks: sparse broken amber room pockets, no solid vertical bars
         face_x = x - side * (w * 0.5 + 0.06)
-        n_bands = 2 if tier >= 3 else 3
+        n_bands = 2
         for bi in range(n_bands):
-            wy = y0 + 7.5 + bi * max(5.5, (h - 10.0) / max(1, n_bands))
-            if wy < y0 + h - 2.0:
-                col = (242, 184, 108) if ((bi + seed_h) % 3 != 0) else (128, 186, 226)
-                m.add(box(0.10, 1.45, d * 0.68, col, center=(face_x, wy, z), emissive=True))
-        if seed_h % 2 == 0 and h > 22.0:
-            m.add(box(0.12, h - 7.0, 1.6, (236, 182, 104),
-                      center=(face_x, y0 + 3.5 + (h - 7.0) * 0.5, z), emissive=True))
+            wy = y0 + 8.5 + bi * max(7.0, (h - 12.0) / 2.2)
+            if wy < y0 + h - 2.5 and ((bi + seed_h) % 3 != 0):
+                seg_z = z + (((bi * 7 + seed_h) % 5) - 2) * (d * 0.14)
+                col = (182, 126, 62) if ((bi + seed_h) % 4 != 0) else (84, 112, 140)
+                m.add(box(0.10, 1.35, min(6.2, d * 0.28), col, center=(face_x, wy, seg_z), emissive=True))
 
 
 def _add_industrial_silhouette(m, x, z, side, rng, beacons):
@@ -354,9 +521,9 @@ def _urban_horizon_ring():
     n_seg = 36
     r_base = 338.0
     r_back = 364.0
-    sil_a = (15, 20, 32)
-    sil_b = (19, 25, 38)
-    haze_band = (54, 42, 34)
+    sil_a = (8, 11, 19)
+    sil_b = (11, 15, 24)
+    haze_band = (44, 26, 18)
     for i in range(n_seg):
         a0 = math.tau * i / n_seg
         a1 = math.tau * (i + 1) / n_seg
@@ -478,6 +645,9 @@ def _build_corridor():
     roofs = []
     searchlights = []
     mist_spots = []
+    strobe_cars = []
+    sign_glows = []
+    skirmishes = []
 
     try:
         from missions.m8.revenge import chase_set as _CS
@@ -487,26 +657,27 @@ def _build_corridor():
         wreck_car = None
         guard_truck = None
 
-    city_ground = tex("pavement", like=(34, 38, 48), tint=True)
-    sidewalk_c = tex("ashlar", like=(68, 72, 82), tint=True)
-    steppe_c = tex("m7_grass", like=(24, 32, 28), tint=True)
-    foothill_c = tex("m7_grass", like=(13, 20, 17), tint=True)
-    canyon_c = tex("ashlar", like=(20, 25, 34), tint=True)
-    asphalt = tex("pavement", like=(46, 50, 60), tint=True)
-    ballast_c = tex("m7_gravel", like=(42, 40, 38), tint=True)
-    kerb = tex("concrete", like=(72, 76, 82), tint=True)
-    rail_c = (86, 90, 96)
-    lane_col = (194, 188, 166)
-    amber_line = (212, 164, 78)
-    pole_col = (40, 44, 52)
-    lamp_glow = (255, 202, 126)
-    bark = tex("m7_bark", like=(24, 19, 15), tint=True)
-    pine_a = tex("m7_leaf", like=(11, 24, 17), tint=True)
-    pine_b = tex("m7_leaf", like=(16, 30, 21), tint=True)
-    rock_dark = tex("ashlar", like=(24, 28, 36), tint=True)
-    rock_c = tex("ashlar", like=(32, 38, 48), tint=True)
-    frost_c = tex("ashlar", like=(46, 54, 68), tint=True)
-    hill_c = tex("m7_grass", like=(16, 24, 20), tint=True)
+    city_ground = tex("pavement", like=(15, 18, 24), tint=True)
+    sidewalk_c = tex("ashlar", like=(34, 37, 44), tint=True)
+    steppe_c = tex("m7_grass", like=(14, 20, 18), tint=True)
+    foothill_c = tex("m7_grass", like=(10, 15, 14), tint=True)
+    canyon_c = tex("ashlar", like=(15, 19, 26), tint=True)
+    asphalt = tex("pavement", like=(19, 22, 28), tint=True)
+    tram_bed = tex("ashlar", like=(26, 29, 35), tint=True)
+    ballast_c = tex("m7_gravel", like=(28, 27, 26), tint=True)
+    kerb = tex("concrete", like=(48, 52, 58), tint=True)
+    rail_c = (118, 124, 134)
+    lane_col = (158, 156, 148)
+    worn_white = (136, 136, 132)
+    pole_col = (28, 32, 38)
+    lamp_glow = (255, 184, 92)
+    bark = tex("m7_bark", like=(20, 16, 13), tint=True)
+    pine_a = tex("m7_leaf", like=(9, 19, 14), tint=True)
+    pine_b = tex("m7_leaf", like=(13, 24, 18), tint=True)
+    rock_dark = tex("ashlar", like=(18, 22, 29), tint=True)
+    rock_c = tex("ashlar", like=(26, 31, 40), tint=True)
+    frost_c = tex("ashlar", like=(38, 46, 58), tint=True)
+    hill_c = tex("m7_grass", like=(12, 18, 16), tint=True)
 
     # 1. Seamless curve-following ground out to +-460 m, sidewalks, roadbed, medians & rails
     z = -160.0
@@ -531,14 +702,20 @@ def _build_corridor():
             _ribbon(m, z, z_next, hw, hw + 13.0, sidewalk_c, y_off=0.14, layer=1, seg_x=1)
             _curve_beam(m, z, z_next, -hw - 0.25, 0.50, 0.22, kerb, y_off=0.0)
             _curve_beam(m, z, z_next, hw + 0.25, 0.50, 0.22, kerb, y_off=0.0)
-            # Center tram rails & double amber curfew lines
-            _curve_beam(m, z, z_next, -1.15, 0.10, 0.04, rail_c, y_off=0.07)
-            _curve_beam(m, z, z_next, 1.15, 0.10, 0.04, rail_c, y_off=0.07)
-            _curve_beam(m, z, z_next, -0.32, 0.14, 0.03, amber_line, y_off=0.07)
-            _curve_beam(m, z, z_next, 0.32, 0.14, 0.03, amber_line, y_off=0.07)
+            # Raised cobble central tramway + 4 crisp wet-steel twin tram rails (Bucharest boulevard)
+            _ribbon(m, z, z_next, -2.65, 2.65, tram_bed, y_off=0.078, layer=1, seg_x=1)
+            for r_off in (-2.25, -0.82, 0.82, 2.25):
+                _curve_beam(m, z, z_next, r_off, 0.11, 0.055, rail_c, y_off=0.085)
+            # Worn Romanian white lane dividers flanking the central tramway (zero yellow double lines)
+            for sx in (-1.0, 1.0):
+                _curve_beam(m, z, z_next, sx * 2.82, 0.14, 0.025, worn_white, y_off=0.072)
             if int(z // 20) % 2 == 0:
                 for sx in (-1.0, 1.0):
-                    _curve_beam(m, z + 3.0, z_next - 3.0, sx * 4.6, 0.16, 0.03, lane_col, y_off=0.07)
+                    _curve_beam(m, z + 3.0, z_next - 3.0, sx * 5.85, 0.15, 0.025, lane_col, y_off=0.072)
+            # Overhead tram contact wires linking catenary portals
+            if z < 1120.0:
+                for w_off in (-1.54, 1.54):
+                    _curve_beam(m, z, z_next, w_off, 0.04, 0.04, (64, 68, 76), y_off=7.55)
         elif on_hwy:
             # Divided Route 12 highway: concrete jersey median, steel guardrails, timbered verges
             _curve_beam(m, z, z_next, 0.0, 0.65, 0.78, kerb, y_off=0.05)
@@ -555,7 +732,7 @@ def _build_corridor():
             for sx in (-1.0, 1.0):
                 _curve_beam(m, z, z_next, sx * (hw + 0.35), 0.24, 0.58, rail_c, y_off=0.18)
             if int(z // 28) % 2 == 0:
-                _curve_beam(m, z + 4.0, z_next - 4.0, 0.0, 0.18, 0.03, amber_line, y_off=0.07)
+                _curve_beam(m, z + 4.0, z_next - 4.0, 0.0, 0.16, 0.03, worn_white, y_off=0.07)
         z = z_next
 
     # 2. Streetlamps (sidewalk poles in city, tall twin-arm median masts on Route 12)
@@ -579,8 +756,8 @@ def _build_corridor():
             lamps.append((cx, py_m + 8.5, lz))
             lz += 56.0
 
-    # 3. Zone 1: Curfew Boulevard (z -120..1120) - deep +-260 m cross-streets, trams, convoys & 4 tiers
-    block_cols = ((92, 94, 102), (84, 88, 98), (104, 98, 92), (76, 82, 92), (96, 92, 88))
+    # 3. Zone 1: Curfew Boulevard (z -120..1120) - brutalist concrete variety, trams, convoys & 4 tiers
+    block_cols = ((54, 57, 64), (66, 62, 56), (46, 51, 60), (58, 56, 54), (48, 52, 58))
     bz = -100.0
     cross_next = 140.0
     while bz < 1105.0:
@@ -607,6 +784,9 @@ def _build_corridor():
                                       rng, beacons, roofs, side, allow_roof=False,
                                       tier=2 if bx_o < 130.0 else 3,
                                       detailed=(bx_o < 110.0))
+            # Ambient distant street-level curfew skirmish down cross-streets
+            sk_side = 1.0 if (int(bz) % 290 < 145) else -1.0
+            skirmishes.append((cx + sk_side * 22.0, 1.3, bz, sk_side))
             cross_next += 145.0
             bz += 36.0
             continue
@@ -616,36 +796,42 @@ def _build_corridor():
             h = rng.uniform(16.0, 26.5)
             off = 22.5 + w * 0.5 + rng.uniform(0.0, 1.5)
             _add_building(m, cx + side * off, bz, w, h, d, rng.choice(block_cols),
-                          rng, beacons, roofs, side, tier=1, detailed=True)
-            if rng.random() < 0.45:
-                m.add(box(2.2, 2.5, 4.4, (44, 50, 58), center=(cx + side * 14.5, 1.25, bz)))
-                m.add(box(0.16, 1.2, 3.8, (242, 186, 102), center=(cx + side * 13.3, 1.5, bz), emissive=True))
+                          rng, beacons, roofs, side, tier=1, detailed=True, sign_glows=sign_glows)
+            if rng.random() < 0.32:
+                # Dark shuttered newspaper kiosk on the sidewalk
+                m.add(box(2.1, 2.4, 4.0, (30, 34, 40), center=(cx + side * 14.2, 1.2, bz)))
+                m.add(box(2.3, 0.22, 4.3, (22, 25, 30), center=(cx + side * 14.2, 2.48, bz)))
+                m.add(box(0.10, 0.95, 2.8, (176, 128, 66), center=(cx + side * 13.1, 1.45, bz), emissive=True))
             if rng.random() < 0.96:
                 sw, sh, sd = rng.uniform(18.0, 28.0), rng.uniform(28.0, 52.0), rng.uniform(20.0, 30.0)
                 sx = cx + side * (48.0 + sw * 0.5 + rng.uniform(0.0, 10.0))
                 _add_building(m, sx, bz + rng.uniform(-8.0, 8.0), sw, sh, sd,
-                              (62, 66, 76), rng, beacons, roofs, side, allow_roof=False,
+                              (38, 42, 50), rng, beacons, roofs, side, allow_roof=False,
                               tier=2, detailed=False)
             if rng.random() < 0.94:
                 dw, dh, dd = rng.uniform(22.0, 34.0), rng.uniform(42.0, 72.0), rng.uniform(24.0, 34.0)
                 dx_off = cx + side * (88.0 + dw * 0.5 + rng.uniform(0.0, 16.0))
                 _add_building(m, dx_off, bz + rng.uniform(-12.0, 12.0), dw, dh, dd,
-                              (42, 46, 56), rng, beacons, roofs, side, allow_roof=False,
+                              (26, 30, 38), rng, beacons, roofs, side, allow_roof=False,
                               tier=3, detailed=False)
             if rng.random() < 0.90:
                 fw, fh, fd = rng.uniform(26.0, 40.0), rng.uniform(48.0, 86.0), rng.uniform(26.0, 38.0)
                 fx_off = cx + side * (138.0 + fw * 0.5 + rng.uniform(0.0, 26.0))
                 _add_building(m, fx_off, bz + rng.uniform(-14.0, 14.0), fw, fh, fd,
-                              (32, 37, 48), rng, beacons, roofs, side, allow_roof=False,
+                              (20, 24, 32), rng, beacons, roofs, side, allow_roof=False,
                               tier=3, detailed=False)
             if int(bz) % 75 < 28:
                 _add_industrial_silhouette(m, cx + side * rng.uniform(195.0, 255.0),
                                            bz + rng.uniform(-15.0, 15.0), side, rng, beacons)
         bz += rng.uniform(23.0, 27.5)
 
-    # Stranded articulated tram cars on the center rails along Curfew Boulevard
-    for tz_tram in (155.0, 445.0, 735.0, 965.0):
-        _add_tram_car(m, corridor_x(tz_tram), tz_tram, corridor_yaw(tz_tram))
+    # Stranded articulated tram cars on the twin center rails + raised tram-stop refuges
+    for t_idx, tz_tram in enumerate((118.0, 305.0, 575.0, 890.0)):
+        t_side = -1.0 if (t_idx % 2 == 0) else 1.0
+        tx_c = corridor_x(tz_tram) + t_side * 1.54
+        tyaw_c = corridor_yaw(tz_tram)
+        _add_tram_car(m, tx_c, tz_tram, tyaw_c)
+        _add_tram_refuge(m, corridor_x(tz_tram) + t_side * 3.65, tz_tram + 4.0, tyaw_c, t_side)
 
     # Overhead tram catenary portals & burning curfew barricades / stalled Guard convoys
     for gz in range(110, 1090, 130):
@@ -657,19 +843,32 @@ def _build_corridor():
         gm.add(box(21.6, 0.24, 0.24, pole_col, center=(0.0, 8.7, 0.0)))
         gm.add(box(21.2, 0.08, 0.08, (76, 80, 86), center=(0.0, 7.6, 0.0)))
         m.add(gm, rot_y(gyaw), (gx, 0.0, float(gz)))
+    car_paints = ((32, 38, 44), (58, 36, 34), (40, 48, 42), (48, 46, 40), (26, 32, 42))
     for idx_b, bz_f in enumerate((95.0, 195.0, 310.0, 410.0, 530.0, 620.0, 760.0, 865.0, 995.0)):
-        bx = corridor_x(bz_f) + (-4.2 if idx_b % 2 == 0 else 4.2)
-        m.add(box(4.6, 0.95, 0.80, kerb, center=(bx, 0.48, bz_f)))
+        side_b = -1.0 if idx_b % 2 == 0 else 1.0
+        bx = corridor_x(bz_f) + side_b * 5.4
+        byaw = corridor_yaw(bz_f)
+        m.add(box(4.8, 0.95, 0.80, kerb, center=(bx, 0.48, bz_f)))
         # Burning oil barrels beside the concrete jersey roadblock
         for b_off in (-2.6, 2.6):
-            m.add(box(0.58, 0.88, 0.58, (72, 38, 28), center=(bx + b_off, 0.44, bz_f - 0.8)))
-            m.add(box(0.48, 0.18, 0.48, (255, 168, 62), center=(bx + b_off, 0.92, bz_f - 0.8), emissive=True))
+            m.add(box(0.58, 0.88, 0.58, (54, 30, 24), center=(bx + b_off, 0.44, bz_f - 0.8)))
+            m.add(box(0.46, 0.16, 0.46, (242, 148, 52), center=(bx + b_off, 0.92, bz_f - 0.8), emissive=True))
+        # Guard strobe patrol cruiser blocking the lane with alternating red/blue lightbar
+        cx_p = corridor_x(bz_f + 4.2) - side_b * 5.2
+        cyaw_p = byaw + side_b * 26.0
+        _add_street_car(m, cx_p, bz_f + 4.2, cyaw_p, (28, 32, 38),
+                        headlights=True, taillights=True, strobe=True)
+        strobe_cars.append((cx_p, 0.0, bz_f + 4.2, cyaw_p))
+        # Stalled civilian sedan with red taillights & headlight glow parked along the opposite curb
+        cx_civ = corridor_x(bz_f - 9.0) + side_b * 6.8
+        _add_street_car(m, cx_civ, bz_f - 9.0, byaw + (0.0 if side_b > 0 else 180.0),
+                        car_paints[idx_b % len(car_paints)], headlights=True, taillights=True)
         if guard_truck is not None and idx_b % 2 == 1:
-            m.add(guard_truck, rot_y(corridor_yaw(bz_f) + 18.0), (bx - 1.8, 0.0, bz_f + 4.8))
+            m.add(guard_truck, rot_y(byaw + 18.0), (bx - side_b * 0.6, 0.0, bz_f + 6.8))
         if wreck_car is not None:
             m.add(wreck_car, rot_y(rng.uniform(-45.0, 45.0)), (bx + 2.2, 0.0, bz_f + 2.4))
         else:
-            m.add(box(1.9, 0.85, 4.0, (28, 30, 34), center=(bx + 2.2, 0.45, bz_f + 2.4)), rot_y(28.0))
+            _add_street_car(m, bx + 2.2, bz_f + 2.4, byaw + 28.0, (26, 28, 32), headlights=False, taillights=True)
         fires.append((bx + 2.2, 0.7, bz_f + 2.4))
 
     # Concrete curfew flyover arch at z = 680
@@ -715,26 +914,30 @@ def _build_corridor():
                     lamps.append((lx, 6.2, pz_edge + 6.2))
 
     # Broadcast House (east wing) + north/south colonnaded annexes + illuminated glass studio bays
-    _add_building(m, px + 34.0, 1620.0, 24.0, 21.0, 62.0, (118, 114, 110), rng, beacons, roofs, 1.0)
-    _add_building(m, px + 32.0, 1546.0, 22.0, 19.0, 38.0, (104, 102, 98), rng, beacons, roofs, 1.0)
-    _add_building(m, px + 32.0, 1696.0, 22.0, 19.0, 38.0, (104, 102, 98), rng, beacons, roofs, 1.0)
+    _add_building(m, px + 34.0, 1620.0, 24.0, 21.0, 62.0, (74, 72, 70), rng, beacons, roofs, 1.0, sign_glows=sign_glows)
+    _add_building(m, px + 32.0, 1546.0, 22.0, 19.0, 38.0, (62, 62, 64), rng, beacons, roofs, 1.0)
+    _add_building(m, px + 32.0, 1696.0, 22.0, 19.0, 38.0, (62, 62, 64), rng, beacons, roofs, 1.0)
     for cz in range(1594, 1648, 6):
-        m.add(box(0.88, 8.4, 0.88, (128, 124, 118), center=(px + 20.4, 4.2, float(cz))))
-    m.add(box(2.8, 1.2, 56.0, (104, 102, 100), center=(px + 20.8, 8.8, 1620.0)))
-    # Illuminated street-level & mezzanine broadcast studio bays
+        m.add(box(0.88, 8.4, 0.88, (76, 74, 72), center=(px + 20.4, 4.2, float(cz))))
+    m.add(box(2.8, 1.2, 56.0, (64, 62, 62), center=(px + 20.8, 8.8, 1620.0)))
+    # Warm dim studio interior glow behind Broadcast House colonnade
     for sz_bay in (1604.0, 1620.0, 1636.0):
-        m.add(box(0.14, 3.4, 10.5, (255, 214, 138), center=(px + 21.8, 3.2, sz_bay), emissive=True))
-        m.add(box(0.14, 2.4, 10.5, (148, 214, 248), center=(px + 21.8, 11.4, sz_bay), emissive=True))
+        m.add(box(0.14, 3.0, 9.6, (216, 156, 78), center=(px + 21.8, 3.2, sz_bay), emissive=True))
+        m.add(box(0.14, 2.0, 9.6, (94, 132, 162), center=(px + 21.8, 11.4, sz_bay), emissive=True))
     # Rooftop microwave dish array on Broadcast House
     for dz_d in (-16.0, 0.0, 16.0):
         m.add(box(1.2, 2.8, 1.2, (74, 78, 86), center=(px + 26.0, 23.2, 1620.0 + dz_d)))
         m.add(box(0.45, 2.2, 2.2, (212, 216, 224), center=(px + 25.1, 24.4, 1620.0 + dz_d)))
 
     # Opposing Ministry of Information Complex (west wing + north/south plaza wings)
-    _add_building(m, px - 36.0, 1602.0, 22.0, 18.5, 48.0, (98, 100, 106), rng, beacons, roofs, -1.0)
-    _add_building(m, px - 34.0, 1542.0, 22.0, 21.0, 38.0, (92, 96, 104), rng, beacons, roofs, -1.0)
-    _add_building(m, px - 34.0, 1704.0, 22.0, 20.0, 38.0, (92, 96, 104), rng, beacons, roofs, -1.0)
-    m.add(box(0.14, 2.8, 28.0, (248, 196, 116), center=(px - 24.8, 5.2, 1602.0), emissive=True))
+    _add_building(m, px - 36.0, 1602.0, 22.0, 18.5, 48.0, (60, 62, 68), rng, beacons, roofs, -1.0, sign_glows=sign_glows)
+    _add_building(m, px - 34.0, 1542.0, 22.0, 21.0, 38.0, (54, 58, 66), rng, beacons, roofs, -1.0)
+    _add_building(m, px - 34.0, 1704.0, 22.0, 20.0, 38.0, (54, 58, 66), rng, beacons, roofs, -1.0)
+    m.add(box(0.14, 2.2, 24.0, (198, 146, 78), center=(px - 24.8, 5.2, 1602.0), emissive=True))
+    # Guard strobe patrol cars securing Broadcast Plaza approaches
+    for sc_x, sc_z, sc_y in ((px - 10.5, 1538.0, 24.0), (px + 11.2, 1656.0, -32.0)):
+        _add_street_car(m, sc_x, sc_z, sc_y, (28, 32, 38), headlights=True, taillights=True, strobe=True)
+        strobe_cars.append((sc_x, 0.0, sc_z, sc_y))
 
     # Concrete Guard bunkers, fortified sandbag/jersey revetments, parked armored trucks & plaza fires
     bunker_c = tex("concrete", like=(62, 66, 72), tint=True)
@@ -759,10 +962,10 @@ def _build_corridor():
         cx_r = corridor_x(float(pz_ring))
         for side in (-1.0, 1.0):
             for t_idx, (x_base, h_lo, h_hi, col_t) in enumerate((
-                (68.0, 32.0, 52.0, (58, 62, 72)),
-                (114.0, 44.0, 72.0, (44, 48, 58)),
-                (168.0, 52.0, 86.0, (34, 38, 48)),
-                (228.0, 48.0, 82.0, (28, 32, 44)),
+                (68.0, 32.0, 52.0, (36, 40, 48)),
+                (114.0, 44.0, 72.0, (26, 30, 38)),
+                (168.0, 52.0, 86.0, (20, 24, 32)),
+                (228.0, 48.0, 82.0, (16, 20, 28)),
             )):
                 bw = rng.uniform(24.0, 36.0)
                 bd = rng.uniform(24.0, 34.0)
@@ -772,10 +975,10 @@ def _build_corridor():
                               allow_roof=False, tier=2 if t_idx == 0 else 3,
                               detailed=(t_idx == 0))
 
-    # 88 m Tapered Red/White Broadcast Lattice Tower with tensioned guy-wires, microwave drums & vivid beacons
+    # 88 m Weathered Industrial Crimson/Steel Broadcast Lattice Tower with guy-wires & red beacons
     tx, tz = px - 25.0, 1658.0
-    red_b = (196, 44, 38)
-    wht_b = (218, 216, 210)
+    red_b = (118, 34, 30)
+    wht_b = (128, 130, 134)
     m.add(box(7.6, 2.4, 7.6, kerb, center=(tx, 1.2, tz)))
     for tier in range(8):
         y0 = 2.0 + tier * 10.0
@@ -820,18 +1023,19 @@ def _build_corridor():
                 d = rng.uniform(20.0, 26.0)
                 h = rng.uniform(16.0, 26.5)
                 _add_building(m, cx + side * (22.5 + w * 0.5), bz, w, h, d,
-                              rng.choice(block_cols), rng, beacons, roofs, side, tier=1, detailed=True)
+                              rng.choice(block_cols), rng, beacons, roofs, side, tier=1, detailed=True,
+                              sign_glows=sign_glows)
                 sw, sh, sd = rng.uniform(18.0, 28.0), rng.uniform(28.0, 48.0), rng.uniform(20.0, 28.0)
                 _add_building(m, cx + side * (52.0 + sw * 0.5), bz, sw, sh, sd,
-                              (58, 62, 72), rng, beacons, roofs, side, allow_roof=False,
+                              (36, 40, 48), rng, beacons, roofs, side, allow_roof=False,
                               tier=2, detailed=False)
                 dw, dh, dd = rng.uniform(22.0, 34.0), rng.uniform(42.0, 68.0), rng.uniform(24.0, 32.0)
                 _add_building(m, cx + side * (94.0 + dw * 0.5), bz, dw, dh, dd,
-                              (38, 42, 52), rng, beacons, roofs, side, allow_roof=False,
+                              (24, 28, 36), rng, beacons, roofs, side, allow_roof=False,
                               tier=3, detailed=False)
                 fw, fh, fd = rng.uniform(26.0, 38.0), rng.uniform(48.0, 82.0), rng.uniform(26.0, 36.0)
                 _add_building(m, cx + side * (146.0 + fw * 0.5), bz, fw, fh, fd,
-                              (30, 34, 46), rng, beacons, roofs, side, allow_roof=False,
+                              (18, 22, 30), rng, beacons, roofs, side, allow_roof=False,
                               tier=3, detailed=False)
                 if int(bz) % 84 < 28:
                     _add_industrial_silhouette(m, cx + side * rng.uniform(198.0, 255.0),
@@ -881,7 +1085,8 @@ def _build_corridor():
     # Concrete Ring-Road Overpass Bridge marking the city-limit gateway at z = 2190
     rx_ring = corridor_x(2190.0)
     m.add(box(96.0, 1.8, 11.0, kerb, center=(rx_ring, 8.6, 2190.0)))
-    m.add(box(16.0, 2.2, 0.28, (30, 108, 62), center=(rx_ring, 8.8, 2184.3), emissive=True))
+    m.add(box(16.0, 2.2, 0.28, (22, 62, 42), center=(rx_ring, 8.8, 2184.3)))
+    m.add(box(11.0, 0.26, 0.30, (166, 170, 164), center=(rx_ring, 8.85, 2184.1)))
     for sx in (-36.0, -14.5, 14.5, 36.0):
         m.add(box(2.0, 8.4, 2.2, kerb, center=(rx_ring + sx, 4.2, 2190.0)))
 
@@ -966,11 +1171,17 @@ def _build_corridor():
         m.add(box(2.4, 3.2, 4.4, kerb, center=(gx + bx_o, gy_t + 1.6, 2680.0)))
         m.add(box(2.0, 1.1, 0.16, (255, 206, 124), center=(gx + bx_o, gy_t + 2.1, 2677.7), emissive=True))
         m.add(box(0.16, 1.1, 2.8, (255, 206, 124), center=(gx + bx_o - 1.22, gy_t + 2.1, 2680.0), emissive=True))
-    # Full 36 m overhead toll canopy + illuminated green highway signboard + soffit lighting
-    m.add(box(36.4, 1.1, 6.8, (76, 80, 88), center=(gx, gy_t + 9.4, 2680.0)))
-    m.add(box(34.0, 0.22, 4.8, (255, 214, 140), center=(gx, gy_t + 8.82, 2680.0), emissive=True))
-    m.add(box(18.5, 2.6, 0.28, (30, 108, 62), center=(gx, gy_t + 9.2, 2676.4), emissive=True))
-    m.add(box(14.0, 0.38, 0.32, (238, 238, 230), center=(gx, gy_t + 9.3, 2676.2), emissive=True))
+    # Full 36 m overhead toll canopy + weathered matte highway sign (no plastic neon green)
+    m.add(box(36.4, 1.1, 6.8, (44, 48, 56), center=(gx, gy_t + 9.4, 2680.0)))
+    m.add(box(34.0, 0.20, 4.6, (238, 178, 92), center=(gx, gy_t + 8.82, 2680.0), emissive=True))
+    m.add(box(18.5, 2.5, 0.26, (20, 56, 38), center=(gx, gy_t + 9.3, 2676.4)))
+    m.add(box(18.7, 0.14, 0.30, (112, 118, 114), center=(gx, gy_t + 10.52, 2676.3)))
+    m.add(box(18.7, 0.14, 0.30, (112, 118, 114), center=(gx, gy_t + 8.08, 2676.3)))
+    for lx_s in (-6.2, -3.4, -0.8, 1.6, 4.2, 6.4):
+        m.add(box(1.5, 0.56, 0.12, (176, 178, 172), center=(gx + lx_s, gy_t + 9.35, 2676.2)))
+    # Red/blue patrol cruiser staged at Route 12 toll approach
+    _add_street_car(m, gx + 10.4, 2664.0, -20.0, (28, 32, 38), headlights=True, taillights=True, strobe=True)
+    strobe_cars.append((gx + 10.4, gy_t, 2664.0, -20.0))
     beacons.append((gx - 17.0, gy_t + 10.2, 2680.0))
     beacons.append((gx + 17.0, gy_t + 10.2, 2680.0))
     lamps.append((gx - 8.5, gy_t + 8.4, 2680.0))
@@ -1117,6 +1328,9 @@ def _build_corridor():
     _CACHE["roofs"] = roofs
     _CACHE["searchlights"] = searchlights
     _CACHE["mist_spots"] = mist_spots
+    _CACHE["strobe_cars"] = strobe_cars
+    _CACHE["sign_glows"] = sign_glows
+    _CACHE["skirmishes"] = skirmishes
     return m
 
 
@@ -1134,8 +1348,8 @@ def renderer():
         return got
     from engine3d import Renderer
     r = Renderer(RES[0], RES[1], fog=FOG, fog_start=FOG_START, fog_end=FOG_END)
-    r.light = Light(direction=(-0.38, 0.56, -0.68), ambient=0.34, diffuse=0.62,
-                    sky=0.18, tint=(0.74, 0.84, 1.0))
+    r.light = Light(direction=(-0.42, 0.54, -0.72), ambient=0.15, diffuse=0.52,
+                    sky=0.11, tint=(0.68, 0.78, 0.96))
     m = _build_corridor()
     _CACHE["faces"] = len(m.faces)
     r.bake(m)
@@ -1151,80 +1365,211 @@ def _nearest_lamps(focus, cap=18):
     return near[:cap]
 
 
+def _flight_sky(r, t, hz):
+    """November 02:30 storm sky: stratified fBM cloud deck lit underneath by dirty
+    city sodium/fire glow with cold moonlit breaks above the rooftops."""
+    if getattr(r, "backend", "") == "gl" and r.surface is not None:
+        if hz < 2180.0:
+            top, bot = (4, 6, 13), (11, 14, 22)
+            sodium, mist, clouds = (108, 54, 22), (22, 18, 18), 7
+        elif hz < 3360.0:
+            u = max(0.0, min(1.0, (hz - 2180.0) / 1180.0))
+            top, bot = (3, 5, 12), (9, 13, 21)
+            sodium = (int(96 * (1.0 - u) + 34 * u), int(48 * (1.0 - u) + 22 * u), int(20 * (1.0 - u) + 18 * u))
+            mist, clouds = (16, 18, 24), 6
+        else:
+            top, bot = (3, 5, 11), (8, 12, 20)
+            sodium, mist, clouds = (14, 18, 28), (14, 19, 30), 6
+        r.set_sky({
+            "top": top, "bot": bot, "sodium": sodium, "mist": mist,
+            "moon": (22.0, 21.0), "clouds": clouds, "stars": 14,
+            "star_cut": 0.78, "seed": 884, "t": float(t),
+        })
+        return
+    W7.sky(r, r.surface, t, "raid")
+
+
 def frame(eye, tgt, fov, t=0, size=None, lights=(), pools=(), roll=0.0):
     """Set camera, night sky, fog, lights and queue the baked corridor."""
     r = renderer()[0]
     r.resize(*(size or RES))
     r.set_camera(eye, tgt, fov, roll)
     r.fog, r.fog_start, r.fog_end = FOG, FOG_START, FOG_END
-    r.light = Light(direction=(-0.38, 0.56, -0.68), ambient=0.34, diffuse=0.62,
-                    sky=0.18, tint=(0.74, 0.84, 1.0))
+    r.light = Light(direction=(-0.42, 0.54, -0.72), ambient=0.15, diffuse=0.52,
+                    sky=0.11, tint=(0.68, 0.78, 0.96))
 
     dx, dz = tgt[0] - eye[0], tgt[2] - eye[2]
     dm = math.hypot(dx, dz) or 1.0
     focus = (eye[0] + (dx / dm) * 55.0, 0.0, eye[2] + (dz / dm) * 55.0)
-    lamp_pts = _nearest_lamps(focus, cap=18)
-    all_lights = list(lights) + [
-        {"pos": p, "color": (255, 192, 110), "intensity": 1.20, "range": 30.0}
-        for p in lamp_pts
+    mob_fast = bool(getattr(r, "_mobile_fast", False))
+    l_cap = 8 if mob_fast else 26
+    p_cap = 8 if mob_fast else 28
+    lamp_pts = _nearest_lamps(focus, cap=8 if mob_fast else 18)
+
+    all_lights = list(lights)
+    all_pools = list(pools)
+    ts = t * 0.001
+
+    # One sweeping shadow-mapped rooftop/plaza volumetric searchlight (slots alongside Retardovici's spot)
+    if not mob_fast and focus[2] < 3280.0:
+        sl_cands = [
+            (i, p) for i, p in enumerate(_CACHE.get("searchlights", ()))
+            if -30.0 < p[2] - focus[2] < 185.0
+        ]
+        if sl_cands:
+            si, (sx, sy, sz) = min(sl_cands, key=lambda it: abs(it[1][2] - focus[2]))
+            ang_x = math.sin(ts * (0.45 + 0.08 * si) + si * 2.1) * 0.34
+            ang_z = math.cos(ts * (0.37 + 0.06 * si) + si * 1.4) * 0.28
+            dn = math.sqrt(ang_x * ang_x + 0.92 * 0.92 + ang_z * ang_z) or 1.0
+            all_lights.append({
+                "pos": (sx, sy + 0.6, sz), "color": (198, 218, 255),
+                "intensity": 2.35, "range": 96.0, "kind": "spot",
+                "dir": (ang_x / dn, 0.92 / dn, ang_z / dn), "cone": 0.91, "shadow": True,
+            })
+
+    # Alternating red/blue patrol strobe washes on wet asphalt & nearby brutalist facades
+    strobe_near = [
+        (i, sc) for i, sc in enumerate(_CACHE.get("strobe_cars", ()))
+        if -45.0 < sc[2] - focus[2] < 165.0
     ]
+    strobe_near.sort(key=lambda it: abs(it[1][2] - focus[2]))
+    for si, (cx_s, cy_s, cz_s, _cyaw) in strobe_near[:2]:
+        blue = (int(t // 240) + si) % 2 == 0
+        scol = (54, 126, 255) if blue else (255, 44, 38)
+        all_lights.append({"pos": (cx_s, cy_s + 2.1, cz_s), "color": scol, "intensity": 2.05, "range": 26.0})
+        all_pools.append({"pos": (cx_s, cy_s + 0.4, cz_s), "range": 13.5, "color": scol, "intensity": 2.35})
+
+    all_lights.extend(
+        {"pos": p, "color": (255, 174, 84), "intensity": 1.35, "range": 32.0}
+        for p in lamp_pts
+    )
     try:
-        r.set_lights(all_lights[:26])
+        r.set_lights(all_lights[:l_cap])
     except Exception:
         pass
-    all_pools = list(pools) + [
-        {"pos": (p[0], 0.4, p[2]), "range": 14.5, "color": (255, 194, 116), "intensity": 1.75}
-        for p in _nearest_lamps(focus, cap=22)
-    ]
+    pool_pts = lamp_pts if mob_fast else _nearest_lamps(focus, cap=22)
+    all_pools.extend(
+        {"pos": (p[0], 0.4, p[2]), "range": 15.5, "color": (255, 158, 66), "intensity": 2.15}
+        for p in pool_pts
+    )
     try:
-        r.set_pools(all_pools[:28])
+        r.set_pools(all_pools[:p_cap])
     except Exception:
         pass
 
-    W7.sky(r, r.surface, t, "raid")
+    _flight_sky(r, t, eye[2])
     r.begin()
+    ld = r.light.dir
+    r.set_sun_shadow((-ld[0], -ld[1], -ld[2]), focus, 38.0,
+                     k=0.52, col=(0.08, 0.11, 0.20), depth_span=72.0)
+    r.volumetrics = 1.15
+    r.char_pop = 0.24
+    r.ground_bounce = (0.14, 0.13, 0.17)
+    r.fog_scatter = ((-ld[0], max(0.20, ld[1]), -ld[2]), (24, 28, 44))
     _CACHE["_last_ring_tag"] = None
     r.add_static()
     return r
 
 
 def draw_corridor_fx(r, hpos, tm):
-    """Submit 360-deg horizon ring, streetlamp halos, beacons, fires, searchlights & gorge mist."""
+    """Submit 360-deg horizon ring, streetlamp halos, beacons, fires, oblique smoke plumes,
+    alternating patrol strobes, ambient skirmish tracers, searchlights & gorge mist."""
+    from missions.m8.revenge import chase_set as _CS
+    from . import flight_fx as _FFX
     draw_horizon_ring(r, hpos)
     hz = hpos[2]
+    mob_fast = bool(getattr(r, "_mobile_fast", False))
+    far_lamp = 190.0 if mob_fast else 340.0
+    far_fire = 165.0 if mob_fast else 250.0
+    far_sl = 195.0 if mob_fast else 350.0
+    sl_steps = (16.0, 44.0) if mob_fast else (12.0, 28.0, 48.0, 72.0)
+    ts = tm * 0.001
+
     for lx, ly, lz in _CACHE.get("lamps", ()):
-        if -60.0 < lz - hz < 340.0:
+        if -60.0 < lz - hz < far_lamp:
             r.add_sprite((lx, ly, lz),
-                         _fx.glow((255, 200, 122), 0.95, int(tm), intensity=1.15, max_px=30),
+                         _fx.glow((255, 178, 86), 1.05, int(tm), intensity=1.22, max_px=32),
                          layer=_fx.FX_LAYER)
     for i, (bx, by, bz) in enumerate(_CACHE.get("beacons", ())):
-        if -60.0 < bz - hz < 340.0:
+        if -60.0 < bz - hz < far_lamp:
             r.add_sprite((bx, by, bz),
                          _fx.beacon((255, 54, 40), 0.75, int(tm), period_ms=1100.0, phase=i * 190.0),
                          layer=_fx.FX_LAYER)
+    # Subtle flickering halo on weathered Romanian storefront signs
+    for sx_g, sy_g, sz_g, scol, sidx in _CACHE.get("sign_glows", ()):
+        if -40.0 < sz_g - hz < 210.0:
+            flk = 0.22 if ((int(ts * 7.0 + sidx * 1.7) % 19) == 0) else 0.72
+            r.add_sprite((sx_g, sy_g, sz_g),
+                         _fx.glow(scol, 1.35, int(tm), intensity=0.58 * flk, max_px=24),
+                         layer=_fx.FX_LAYER)
+    # Alternating red/blue roof lightbars on Guard barricade cruisers
+    for i, (cx_s, cy_s, cz_s, cyaw) in enumerate(_CACHE.get("strobe_cars", ())):
+        if -45.0 < cz_s - hz < 260.0:
+            blue = (int(tm // 240) + i) % 2 == 0
+            _CS.put_jeep_beacon(r, (cx_s, cy_s, cz_s), cyaw, 0.0, 0.0, blue=blue)
+            scol = (64, 146, 255) if blue else (255, 48, 40)
+            off_x = -0.32 if blue else 0.32
+            bpos = _CS._xf((off_x, 1.62, -0.10), (cx_s, cy_s, cz_s), cyaw, 0.0, 0.0)
+            r.add_sprite(bpos, _fx.glow(scol, 1.45, int(tm), core=(245, 248, 255),
+                                        intensity=1.65, max_px=38),
+                         layer=_fx.FX_LAYER)
+
+    # Barricade & wreck fires + slanted black smoke plumes rising obliquely between blocks
+    n_plume = 2 if mob_fast else 4
     for i, (fx, fy, fz) in enumerate(_CACHE.get("fires", ())):
-        if -50.0 < fz - hz < 250.0:
+        if -50.0 < fz - hz < far_fire:
             F3D.emit_fire(r, (fx, fy, fz), tm, seed=700 + i, size=1.35, heat=1.2,
                           smoky=True, embers=False, bed=True, layer=2)
+            if -35.0 < fz - hz < (140.0 if mob_fast else 210.0):
+                for pk in range(n_plume):
+                    u = (ts * 0.22 + i * 0.31 + pk / float(n_plume)) % 1.0
+                    lift = 1.4 + u * 15.5
+                    drift_x = u * 7.8 + math.sin(ts * 1.1 + i + pk) * 0.9
+                    drift_z = -u * 3.4
+                    rad_m = 1.1 + u * 3.2
+                    alpha = int(164 * min(1.0, u * 4.0) * ((1.0 - u) ** 1.15)) // 8 * 8
+                    if alpha >= 8:
+                        warmth = 2 if u < 0.16 else (1 if u < 0.32 else 0)
+                        r.add_sprite((fx + drift_x, fy + lift, fz + drift_z),
+                                     _FFX._smoke_puff_fn(warmth, i + pk, rad_m, alpha),
+                                     layer=2)
+
+    # Brief ambient street-level curfew skirmish tracers & muzzle pops down side-streets
+    if not mob_fast:
+        for i, (sx, sy, sz, sdir) in enumerate(_CACHE.get("skirmishes", ())):
+            if -35.0 < sz - hz < 200.0:
+                cyc = (ts * 1.35 + i * 0.63) % 2.4
+                if cyc < 0.36:
+                    u_tr = cyc / 0.36
+                    x0 = sx + sdir * (4.0 + u_tr * 18.0)
+                    x1 = x0 + sdir * 6.5
+                    r.add_line3d((x0, sy + 0.4, sz - 1.2), (x1, sy + 0.8, sz + 1.4),
+                                 (255, 204, 118), 1, layer=2)
+                    if cyc < 0.08:
+                        r.add_sprite((sx + sdir * 4.0, sy + 0.4, sz - 1.2),
+                                     _fx.glow((255, 196, 108), 0.75, int(tm),
+                                              intensity=1.25, max_px=18),
+                                     layer=_fx.FX_LAYER)
+
     # Sweeping nocturnal curfew searchlight beams piercing the haze
-    ts = tm * 0.001
     for i, (sx, sy, sz) in enumerate(_CACHE.get("searchlights", ())):
-        if -80.0 < sz - hz < 350.0:
+        if -80.0 < sz - hz < far_sl:
             ang_x = math.sin(ts * (0.45 + 0.08 * i) + i * 2.1) * 0.34
             ang_z = math.cos(ts * (0.37 + 0.06 * i) + i * 1.4) * 0.28
             r.add_sprite((sx, sy, sz),
                          _fx.glow((214, 232, 255), 1.35, int(tm), intensity=1.25, max_px=34),
                          layer=_fx.FX_LAYER)
-            for step_k, dist_m in enumerate((12.0, 28.0, 48.0, 72.0)):
+            for step_k, dist_m in enumerate(sl_steps):
                 bp = (sx + ang_x * dist_m, sy + dist_m * 0.92, sz + ang_z * dist_m)
                 r.add_sprite(bp, _fx.haze((182, 208, 246), 1.6 + dist_m * 0.09, int(tm),
                                           seed=810 + i * 7 + step_k,
-                                          intensity=0.22 * (1.0 - step_k * 0.21)),
+                                          intensity=0.24 * (1.0 - step_k * 0.20)),
                              layer=_fx.FX_LAYER)
     # Drifting low valley mist sprites in the Northern Ridge Gorge (cp=4)
     if hz > 3200.0:
+        far_mist = 175.0 if mob_fast else 260.0
         for i, (mx, my, mz) in enumerate(_CACHE.get("mist_spots", ())):
-            if -40.0 < mz - hz < 260.0:
+            if -40.0 < mz - hz < far_mist:
                 drift = math.sin(ts * 0.35 + i * 1.7) * 4.5
                 r.add_sprite((mx + drift, my, mz),
                              _fx.haze((142, 164, 198), 4.2, int(tm),
@@ -1234,10 +1579,12 @@ def draw_corridor_fx(r, hpos, tm):
 
 def present(r, surface):
     if getattr(r, "backend", "") == "gl":
+        from game import grade3d_luts as _luts
         r.hdr = True
         r.flush_to(surface, post={
-            "bloom": 0.38, "bloom_knee": 0.84,
-            "lut": _fx.cine_curve(), "dither_step": _fx.DITHER_STEP,
+            "bloom": 0.44, "bloom_knee": 0.76,
+            "lut": _fx.cine_curve(), "lut3d": _luts.preset("winter_noir"),
+            "dither_step": _fx.DITHER_STEP,
         })
         return
     surf = r.surface

@@ -621,8 +621,9 @@ def _sil_hum():
     _backlit_blur leave a blurred stranger - no face until the ending."""
     h = _SIL.get("hum")
     if h is None:
-        from cutscenes.cast3d import humanoid3d  # lazy: see _m3d._hum
-        h = humanoid3d("ucilev", rifle="sniper", hair_style="crop", helmet=(30, 31, 36),
+        from cutscenes.cast3d import humanoid3d, weapon_asset  # lazy: see _m3d._hum
+        u_rifle = "sniper_rifle" if weapon_asset("sniper_rifle")[0] is not None else "sniper"
+        h = humanoid3d("ucilev", rifle=u_rifle, hair_style="crop", helmet=(30, 31, 36),
                        mask=(34, 34, 38), brow_t=2)
         _SIL["hum"] = h
     return h
@@ -1738,7 +1739,8 @@ def _blur_figure(buf, base, k=0.16, veil=(46, 40, 32)):
     y0, y1 = max(0, ys.min() - pad), min(h0, ys.max() + pad + 1)
     rect = pygame.Rect(x0, y0, x1 - x0, y1 - y0)
     w, h = rect.size
-    sm = pygame.transform.smoothscale
+    from cutscenes import m6fx3d as _m6fx
+    sm = pygame.transform.scale if _m6fx._mobile_fast_fx() else pygame.transform.smoothscale
     small = (max(2, int(w * k)), max(2, int(h * k)))
     fig = sm(sm(buf.subsurface(rect).copy(), small), (w, h))
     fig.fill(veil, special_flags=pygame.BLEND_RGB_ADD)
@@ -1782,7 +1784,7 @@ def _breach(surface, t):
         if blow > 0.5 and with_u[0]:       # Ucilev: helmeted, masked, lost in the backlight
             from engine3d import hold
             uyaw = _yaw_to(upos, (-1.9, 0, -2.2))
-            upose = hold.hold_weapon(_sil_hum(), dict(spine=4), upos, uyaw, "sniper", "ready")
+            upose = hold.hold_weapon(_sil_hum(), dict(spine=4), upos, uyaw, hold.weapon_of(_sil_hum()), "ready")
             r.add_humanoid(_sil_hum(), upose, upos, uyaw, rifle_on=True)
     upos = (0.45, 0, 3.9 - 0.5 * _k(t, 900, 2600))
     cam, tgt, fov = (-1.9, 1.45, -2.2), (0.0, 1.62, 4.0), 56
@@ -2088,7 +2090,9 @@ def draw_m5x_2d(scene, surface, t):
     key = scene.split("_")[1]
     key = "pw" if key == "pw" else key
     top, bot = _2D_BG.get(key, _2D_BG["pw"])
-    surface.blit(pygame.transform.smoothscale(_m3d._sky(64, 64, top, bot), (WIDTH, HEIGHT)), (0, 0))
+    from cutscenes import m6fx3d as _m6fx
+    _sc = pygame.transform.scale if _m6fx._mobile_fast_fx() else pygame.transform.smoothscale
+    surface.blit(_sc(_m3d._sky(64, 64, top, bot), (WIDTH, HEIGHT)), (0, 0))
     fy = SAFE_BOT - 30
     if key == "faces":
         pygame.draw.rect(surface, (48, 44, 46), (0, SAFE_TOP + 36, WIDTH, fy - SAFE_TOP - 36))
