@@ -22,6 +22,7 @@ The film lives inside SAFE_TOP..SAFE_BOT so the dialogue box never covers it.
 import math
 import os
 
+from engine3d import look as _look
 import pygame
 
 from core.config import (HEIGHT, LETTER_H, WIDTH, font_terminal_small)
@@ -578,6 +579,7 @@ def _bulletin(surface, t):
     buf.blit(_sky(_RW, _RH, (4, 5, 8), (8, 10, 15)), (0, 0))
     _tv_feed_quad(r, buf, news_wall_tex(), _SCREEN_Q, strips=48, glow=False)
     r.begin()
+    _look.scene(r, "film")
     _studio_set(r, t)
     _life(r, _hum("anchor"), _anchor_pose(t), _ANCHOR_POS, 180.0, t, seed=7, amp=0.55)
     r.flush(buf)
@@ -655,6 +657,7 @@ def _safehouse(surface, t):
          (1.0, 1.15, 2.7), lerp(60, 52, k), hh=0.015, seed=2)
     buf.fill((8, 8, 10))
     r.begin()
+    _look.scene(r, "film")
     _add(r, quad_xz(-5, -5, 5, 4.2, 0.0, (34, 28, 24), seg=2))
     wall = (30, 28, 30)
     _add(r, box(3.2, 3.2, 0.2, wall, center=(-3.4, 1.6, 4.2)))        # back wall L
@@ -751,6 +754,7 @@ def _address(surface, t):
                  lerp(42, 34, k))
     buf.fill((10, 12, 18))
     r.begin()
+    _look.scene(r, "film")
     _add(r, quad_xz(-10, -10, 10, 8, 0.0, (22, 20, 22), seg=6))
     _add(r, quad_xz(-3, 0.6, 3, 4, 0.35, (60, 24, 26)))               # red stage carpet
     _add(r, box(6, 0.35, 3.4, (34, 30, 30), center=(0, 0.17, 2.3)))
@@ -858,6 +862,7 @@ def _river(surface, t):
                         tint=(1.12, 0.94, 0.72))
     _river_sky(r, buf, t)
     r.begin()
+    _look.scene(r, "film")
     _river_world(r, t)
     _fx.rain3d(r, t, 77, n_near=26, n_far=70, lights=_RIVER_LIGHTS,
                near_d0=3.0, near_ln=.26, surface=_ending.rain_surface)
@@ -932,6 +937,7 @@ def _scope(surface, t):
     r.set_camera(eye, tgt, lerp(9.0, 5.5, _k(t, 0, 3000)))
     _river_sky(r, buf, t)
     r.begin()
+    _look.scene(r, "film")
     _river_world(r, t, roof=False)
     # Body three-quarter to the lens, head turned back towards it: a person,
     # not a symmetrical target dummy.
@@ -1057,6 +1063,7 @@ def _reveal(surface, t):
          (sx, sy + 1.48, sz + .05), lerp(46, 44, k), hh=.004, seed=6)
     _river_sky(r, buf, t)
     r.begin()
+    _look.scene(r, "film")
     _river_world(r, t)
     _fx.rain3d(r, t, 33, n_near=18, n_far=70, ground=sy,
                near_d0=3.0, near_ln=.24, surface=_ending.rain_surface)
@@ -1089,6 +1096,7 @@ def _leaves(surface, t):
     _cam(r, t, eye, (pos[0], sy + 1.36, pos[2] + .25), 52, hh=.004, seed=8)
     _river_sky(r, buf, t)
     r.begin()
+    _look.scene(r, "film")
     _river_world(r, t, door=0.0)
     _fx.rain3d(r, t, 55, n_near=16, n_far=55, ground=sy,
                near_d0=3.0, near_ln=.24, surface=_ending.rain_surface)
@@ -1128,6 +1136,7 @@ def _radio(surface, t):
     _cam(r, t, (1.15, 1.66, 2.6 - k * 0.26), (0.05, 1.50, 0.4), lerp(40, 35, k), hh=0.02, seed=9)
     _river_sky(r, buf, t)
     r.begin()
+    _look.scene(r, "film")
     _river_world(r, t)
     _fx.rain3d(r, t, 91, n_near=50, n_far=70, lights=_RIVER_LIGHTS, surface=_ending.rain_surface)
     hum = _hum(_BIRI_GUARD)
@@ -1148,6 +1157,7 @@ def _radio(surface, t):
     _cam(r, t, (0.62, 1.64, -0.95 + k * 0.24), (-0.02, 1.52, 1.2), lerp(40, 35, k), hh=0.007, seed=10)
     buf.fill((14, 12, 12))
     r.begin()
+    _look.scene(r, "film")
     _add(r, quad_xz(-5, -5, 5, 3.2, 0.0, (40, 30, 26), seg=2))
     _add(r, box(10, 3.2, 0.2, (44, 40, 38), center=(0, 1.6, 3.2)))
     for i in range(7):                                                # blinds, streetlight

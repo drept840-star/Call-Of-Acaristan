@@ -133,6 +133,25 @@ class PlaybackTests(unittest.TestCase):
         self.assertEqual(cp.transition_timer, 0)
         self.assertEqual(routes, [])
 
+    def test_shot_fade_darkens_into_the_cut_and_clears_after_it(self):
+        shot = dict(scene='silent', text='', speaker='', min_ms=100,
+                    auto_advance=True, quiet_ui=True)
+        cp, state, now, _, _, _ = player_harness([shot, dict(shot, auto_advance=False)])
+        now[0] += 100
+        seen = []
+        for _ in range(22):
+            state.update(1/60)
+            seen.append((cp.shot_idx, cp.fade_alpha))
+            now[0] += 17
+        old = [a for i, a in seen if i == 0]
+        new = [a for i, a in seen if i == 1]
+        self.assertEqual(old, sorted(old))
+        self.assertEqual(old[0], 0)
+        self.assertGreater(old[-1], 200)
+        self.assertEqual(new[0], 255)
+        self.assertEqual(new, sorted(new, reverse=True))
+        self.assertEqual(new[-1], 0)
+
     def test_finale_ambience_uses_dedicated_stem(self):
         cp, state, _, _, ambience, _ = player_harness(meta.mission5_ending_shots)
         state.set_ambience()

@@ -36,6 +36,16 @@ from missions.m6 import yard3d as _yard
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def _fly_out(case, sc):
+    """Step the yard until the boarding hands over to the ending film."""
+    STATE.dt = 1.0 / 60.0
+    for _ in range(60 * 5):
+        if sc.result:
+            return
+        sc.update(keys={})
+    case.fail("the boarding never handed over")
+
+
 # ───────────────────────────────────────────────────────────────────────────
 # maps
 # ───────────────────────────────────────────────────────────────────────────
@@ -647,9 +657,53 @@ class TrainSceneTests(unittest.TestCase):
         self.assertTrue(STATE.m6_yard_active)
         sc.exfil_t = _yard.EXFIL_READY_S + 0.5
         sc.pos = (_yard.EXFIL_BOARD_PT[0], 0.04, _yard.EXFIL_BOARD_PT[1])
-        sc.update(keys={})
+        _fly_out(self, sc)
         self.assertTrue(STATE.request_mission6_ending)
         self.assertFalse(STATE.m6_yard_active)
+
+    def test_exfil_starts_facing_out_of_the_signal_box(self):
+        x, _y, z = _yard.EXFIL_START_POS
+        f = _train._forward(_yard.EXFIL_START_YAW, 0.0)
+        for d in (1.0, 2.0, 4.0, 6.0):
+            self.assertFalse(_yard._blocked(x + f[0] * d, z + f[2] * d, 0.3),
+                             "he starts the run facing a wall")
+        to = (_yard.EXFIL_LZ[0] - x, _yard.EXFIL_LZ[2] - z)
+        self.assertGreater((f[0] * to[0] + f[2] * to[1]) / math.hypot(*to),
+                           0.85, "the gunship is off screen")
+
+    def test_boarding_hands_the_same_moment_to_the_film(self):
+        # either side of the gunship: no hit lands, no input leaks in, and
+        # the film's first frame is where the yard's last one was
+        for at in ((9.0, -4.5), (4.0, -0.9)):
+            with self.subTest(at=at):
+                STATE.mission6_stage = _meta.STAGE_TRAIN
+                STATE.request_mission6_ending = False
+                _yard.begin()
+                sc = _yard.scene()
+                sc.begin_exfil()
+                sc.exfil_t = _yard.EXFIL_READY_S + 0.5
+                sc.pos = (at[0], 0.04, at[1])
+                sc._board()
+                hp = STATE.player.hp
+                sc.handle_event(pygame.event.Event(
+                    pygame.MOUSEBUTTONDOWN, button=1, pos=(0, 0)))
+                self.assertFalse(sc.firing)
+                _fly_out(self, sc)
+                self.assertEqual(STATE.player.hp, hp)
+                self.assertEqual(sc.result, "win")
+                hull, him = sc._exfil_heli_state()[0], sc.pos
+                self.assertGreater(hull[1], 0.3, "still on the snow")
+                sc.draw_finale(pygame.Surface((WIDTH, HEIGHT)), 0)
+                self.assertLess(math.dist(hull, sc._exfil_heli_state()[0]), 0.15)
+                self.assertLess(math.dist(him, sc.pos), 0.15)
+                # and at the end the yard is well below his open side
+                sc.draw_finale(pygame.Surface((WIDTH, HEIGHT)),
+                               _meta.mission6_ending_shots[0]["min_ms"])
+                pos = sc._exfil_heli_state()[0]
+                self.assertGreater(pos[1], 18.0)
+                L = sc._hull()[0]
+                out = [L(sc.exit["s"], 0, 0)[i] - L(0, 0, 0)[i] for i in (0, 2)]
+                self.assertGreater(out[0] * -pos[0] + out[1] * -pos[2], 0.0)
 
     def test_torch_guards_walk_between_the_tracks_and_stop_short(self):
         # strip between the carriage track's ballast and the siding's
@@ -1192,6 +1246,6 @@ class YardSceneTests(unittest.TestCase):
         self.assertEqual(sc.phase, "exfil")
         sc.exfil_t = _yard.EXFIL_READY_S + 0.5
         sc.pos = (_yard.EXFIL_BOARD_PT[0], 0.04, _yard.EXFIL_BOARD_PT[1])
-        sc.update(self._key_state(sc, None))
+        _fly_out(self, sc)
         self.assertEqual(sc.result, "win")
         self.assertTrue(STATE.request_mission6_ending)

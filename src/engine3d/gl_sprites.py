@@ -15,7 +15,8 @@ import pygame
 __all__ = ["SkyPass", "SpriteBatch", "ParticlePass", "DecalPass"]
 
 _PDEPTH_UNIT = 5
-_SURF_UNIT = 4
+_SURF_UNIT = 16           # first of _SURF_TEX texture slots, above every other pass's
+_SURF_TEX = 12            # surface sprites drawn together may use this many textures
 
 _SKY_VERT = """#version 330
 in vec2 in_pos;
@@ -404,46 +405,57 @@ void main() {
 """
 
 _SURF_VERT = """#version 330
-in vec2 in_pos;     // NDC
-in vec2 in_uv;
-uniform float u_depth;
+in vec4 in_rect;    // x0, y0, x1, y1 in NDC (y0 = top)
+in vec4 in_a;       // flip_x, depth, additive, gain
+in vec3 in_b;       // phys_bot, phys_top, texture slot
 out vec2 v_uv;
 out vec2 v_scr_uv;
+flat out vec4 v_a;
+flat out vec3 v_b;
 void main() {
-    gl_Position = vec4(in_pos, u_depth * 2.0 - 1.0, 1.0);
-    v_uv = in_uv;
-    v_scr_uv = in_pos * 0.5 + 0.5;
+    vec2 c = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+    vec2 pos = vec2(c.x < 0.5 ? in_rect.x : in_rect.z, c.y < 0.5 ? in_rect.y : in_rect.w);
+    gl_Position = vec4(pos, in_a.y * 2.0 - 1.0, 1.0);
+    v_uv = vec2(in_a.x > 0.5 ? 1.0 - c.x : c.x, 1.0 - c.y);
+    v_scr_uv = pos * 0.5 + 0.5;
+    v_a = in_a;
+    v_b = in_b;
 }
 """
 
+# Output is premultiplied, so alpha and additive sprites share one blend mode and one draw.
 _SURF_FRAG = """#version 330
 in vec2 v_uv;
 in vec2 v_scr_uv;
-uniform sampler2D u_tex;
+flat in vec4 v_a;
+flat in vec3 v_b;
+uniform sampler2D u_tex[%d];
 uniform sampler2D u_pdepth;
 uniform vec2 u_uv_scale;
-uniform float u_add;
-uniform float u_gain;
-uniform float u_phys_bot;
-uniform float u_phys_top;
 out vec4 f_color;
+vec4 pick(int i) {
+    switch (i) {
+%s
+    }
+    return vec4(0.0);
+}
 void main() {
-    if (u_phys_bot > 0.0) {
-        float lim = mix(u_phys_bot, u_phys_top, v_uv.y);
+    if (v_b.x > 0.0) {
+        float lim = mix(v_b.x, v_b.y, v_uv.y);
         if (texture(u_pdepth, v_scr_uv * u_uv_scale).r < lim) discard;
     }
-    vec4 c = texture(u_tex, v_uv);
-    if (u_add > 0.5) {
-        vec3 rgb = min(vec3(1.5), c.rgb * c.a * u_gain);
+    vec4 c = pick(int(v_b.z + 0.5));
+    if (v_a.z > 0.5) {
+        vec3 rgb = min(vec3(1.5), c.rgb * c.a * v_a.w);
         if (dot(rgb, vec3(1.0)) <= 0.004) discard;
         f_color = vec4(rgb, 0.0);
     } else {
-        c.a = clamp(c.a * u_gain, 0.0, 1.0);
+        c.a = clamp(c.a * v_a.w, 0.0, 1.0);
         if (c.a <= 0.01) discard;
-        f_color = c;
+        f_color = vec4(c.rgb * c.a, c.a);
     }
 }
-"""
+""" % (_SURF_TEX, "\n".join("        case %d: return textureLod(u_tex[%d], v_uv, 0.0);" % (i, i) for i in range(_SURF_TEX)))
 _PART_VERT = """#version 330
 in vec2 in_corner;
 in vec3 in_pos;
@@ -824,9 +836,16 @@ class SpriteBatch:
         )
 
         self._surf_prog = _compile_program(ctx, vertex_shader=_SURF_VERT, fragment_shader=_SURF_FRAG)
-        self._surf_vbo = ctx.buffer(reserve=256, dynamic=True)
-        self._surf_vao = ctx.vertex_array(self._surf_prog, [(self._surf_vbo, "2f 2f", "in_pos", "in_uv")])
+        self._surf_prog["u_tex"].value = tuple(range(_SURF_UNIT, _SURF_UNIT + _SURF_TEX))
+        self._surf_prog["u_pdepth"].value = _PDEPTH_UNIT
+        self._surf_vbo = ctx.buffer(reserve=1 << 15, dynamic=True)
+        self._surf_vao = self._surf_vertex_array()
+        self._surf_rows, self._surf_slots = [], {}      # queued quads, texture key -> slot
         self._surf_cache = OrderedDict()
+
+    def _surf_vertex_array(self):
+        return self.ctx.vertex_array(
+            self._surf_prog, [(self._surf_vbo, "4f 4f 3f/i", "in_rect", "in_a", "in_b")])
 
     @staticmethod
     def partition(items):
@@ -963,34 +982,39 @@ class SpriteBatch:
             ctx.blend_func = (moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA, moderngl.ZERO, moderngl.ONE)
         self._spr_vao.render(moderngl.TRIANGLES, vertices=n * 6)
 
-    def _draw_surface_quad(self, r, pdepth_tex, key, surf, x_px, y_px, w_px, h_px, additive,
-                           depth_enc, depth_test=True, gain=1.0, flip_x=False,
-                           phys_bot=-1.0, phys_top=-1.0):
+    def _queue_surface_quad(self, r, pdepth_tex, key, surf, x_px, y_px, w_px, h_px, additive,
+                            depth_enc, depth_test=True, gain=1.0, flip_x=False,
+                            phys_bot=-1.0, phys_top=-1.0):
+        slots = self._surf_slots
+        slot = slots.get(key)
+        if slot is None or self._surf_cache[key][0] != surf.get_size():
+            if slot is not None or len(slots) >= _SURF_TEX:
+                self._flush_surface_quads(r, pdepth_tex, depth_test)
+            slot = slots[key] = len(slots)
+            self._surf_tex(key, surf).use(location=_SURF_UNIT + slot)
+        hw, hh = r.w * 0.5, r.h * 0.5
+        self._surf_rows.append((
+            x_px / hw - 1.0, 1.0 - y_px / hh, (x_px + w_px) / hw - 1.0, 1.0 - (y_px + h_px) / hh,
+            1.0 if flip_x else 0.0, depth_enc, 1.0 if additive else 0.0, gain,
+            phys_bot, phys_top if phys_top >= 0.0 else phys_bot, slot))
+
+    def _flush_surface_quads(self, r, pdepth_tex, depth_test):
+        """Draw the queued surface sprites, in order, with one call."""
+        rows = self._surf_rows
+        if not rows:
+            return
         import moderngl
         ctx = self.ctx
-        tex = self._surf_tex(key, surf)
-        tex.use(location=_SURF_UNIT)
+        data = np.array(rows, dtype=np.float32)
+        if data.nbytes > self._surf_vbo.size:
+            self._surf_vao.release()
+            self._surf_vbo.release()
+            self._surf_vbo = ctx.buffer(reserve=data.nbytes * 2, dynamic=True)
+            self._surf_vao = self._surf_vertex_array()
+        self._surf_vbo.orphan()
+        self._surf_vbo.write(data)
         pdepth_tex.use(location=_PDEPTH_UNIT)
-        hw, hh = r.w * 0.5, r.h * 0.5
-        x0, x1 = x_px / hw - 1.0, (x_px + w_px) / hw - 1.0
-        y0, y1 = 1.0 - y_px / hh, 1.0 - (y_px + h_px) / hh
-        u0, u1 = (1.0, 0.0) if flip_x else (0.0, 1.0)
-        verts = np.array((
-            x0, y0, u0, 1.0,
-            x1, y0, u1, 1.0,
-            x0, y1, u0, 0.0,
-            x1, y1, u1, 0.0,
-        ), dtype=np.float32)
-        self._surf_vbo.write(verts)
-        sp = self._surf_prog
-        sp["u_tex"].value = _SURF_UNIT
-        sp["u_pdepth"].value = _PDEPTH_UNIT
-        sp["u_uv_scale"].value = getattr(r, "_uv_scale", (1.0, 1.0))
-        sp["u_depth"].value = depth_enc
-        sp["u_add"].value = 1.0 if additive else 0.0
-        sp["u_gain"].value = float(gain)
-        sp["u_phys_bot"].value = float(phys_bot)
-        sp["u_phys_top"].value = float(phys_top if phys_top >= 0.0 else phys_bot)
+        self._surf_prog["u_uv_scale"].value = getattr(r, "_uv_scale", (1.0, 1.0))
         if depth_test:
             ctx.enable(moderngl.DEPTH_TEST)
             ctx.depth_func = "<="
@@ -998,11 +1022,10 @@ class SpriteBatch:
             ctx.disable(moderngl.DEPTH_TEST)
         ctx.depth_mask = False
         ctx.enable(moderngl.BLEND)
-        if additive:
-            ctx.blend_func = (moderngl.ONE, moderngl.ONE, moderngl.ZERO, moderngl.ONE)
-        else:
-            ctx.blend_func = (moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA, moderngl.ZERO, moderngl.ONE)
-        self._surf_vao.render(moderngl.TRIANGLE_STRIP, vertices=4)
+        ctx.blend_func = (moderngl.ONE, moderngl.ONE_MINUS_SRC_ALPHA, moderngl.ZERO, moderngl.ONE)
+        self._surf_vao.render(moderngl.TRIANGLE_STRIP, vertices=4, instances=len(rows))
+        rows.clear()
+        self._surf_slots.clear()
 
     def render(self, r, color_fbo, pdepth_tex, gpu_items, overlay=False):
         if not gpu_items:
@@ -1049,7 +1072,9 @@ class SpriteBatch:
 
             surf_fn = getattr(fn, "_gl_surf", None)
             if surf_fn is not None:
-                # Flush queued batches before ordered surface draw
+                # Sprites queued before these quads come first, then the quads
+                if alpha_quads or add_quads:
+                    self._flush_surface_quads(r, pdepth_tex, not overlay)
                 if alpha_quads:
                     self._draw_quad_batch(r, pdepth_tex, alpha_quads, False)
                     alpha_quads.clear()
@@ -1065,7 +1090,7 @@ class SpriteBatch:
                         p_bot = float(entry[9]) if len(entry) > 9 else -1.0
                         p_top = float(entry[10]) if len(entry) > 10 else p_bot
                         if wp > 0 and hp > 0:
-                            self._draw_surface_quad(
+                            self._queue_surface_quad(
                                 r, pdepth_tex, key_s, surf, x0, y0, wp, hp, additive, enc,
                                 depth_test=not overlay, gain=gain, flip_x=flip_x,
                                 phys_bot=p_bot, phys_top=p_top,
@@ -1170,6 +1195,7 @@ class SpriteBatch:
             )
             add_quads.append(row)
 
+        self._flush_surface_quads(r, pdepth_tex, not overlay)
         if alpha_quads:
             self._draw_quad_batch(r, pdepth_tex, alpha_quads, False)
         if add_quads:

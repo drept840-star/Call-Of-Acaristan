@@ -199,6 +199,20 @@ def check_menu_draw():
     clear_screen()
     menu.draw_menu()
 
+    # The settled wordmark must stay see-through, not a black box.
+    from ui import main as _menu
+    reveal = _menu._reveal
+    _menu._reveal = lambda *a: 1.0
+    try:
+        surf = pygame.Surface((config.WIDTH, config.HEIGHT))
+        surf.fill((200, 0, 0))
+        _menu._draw_title(surf)
+    finally:
+        _menu._reveal = reveal
+    w, h = _menu._anim.title_surf.get_size()
+    assert surf.get_at((_menu._TITLE_X + w - 2, _menu._TITLE_Y + 2))[:3] == (200, 0, 0), \
+        "menu title is drawn on an opaque box"
+
 
 def check_settings_draw():
     clear_screen()
@@ -336,7 +350,7 @@ def check_host_is_taught_how_to_host():
     m.peers.append(type("P", (), {"close": lambda self: None})())
     m._match_started = True
     m._session_phase = "playing"
-    m.sim = type("S", (), {"finished": False, "scoreboard": tuple})()
+    m.sim = type("S", (), {"finished": False, "scoreboard": tuple, "players": {}})()
     m.sess = type("Sess", (), {"local_id": 0, "world": [],
                               "sample_world": dict})()
     m.view = type("V", (), {"draw": lambda *a, **k: None})()
@@ -1221,6 +1235,18 @@ def check_weapon_switching_in_match():
         pump()
         assert host.sim.players[0]["weapon"] == _P.WPN_K9, \
             "the host could not switch its own weapon"
+
+        # C is the gun butt, on the same one-shot path from either side.
+        for screen, pid in ((client, 1), (host, 0)):
+            host.sim.players[pid]["melee_cd"] = 0
+            screen.handle_event(pygame.event.Event(pygame.KEYDOWN,
+                                                   key=pygame.K_c), (500, 350))
+            for _ in range(90):
+                pump(1)
+                if host.sim.players[pid]["melee_cd"] > 0:
+                    break
+            assert host.sim.players[pid]["melee_cd"] > 0, \
+                "C did not swing for player %d" % pid
     finally:
         client.close()
         host.close()
@@ -3323,6 +3349,115 @@ def _m1_stealth_setup(enemy_tile, angle, player_tile):
     return STATE, e
 
 
+def check_m1_breach():
+    """George at the side door: the world settles when the film is requested, so
+    watching, skipping at any beat and the 2D fallback all end the same; a retry
+    keeps the body, a fresh start plays the film again, guards ignore the body."""
+    import ast as _ast
+    import math
+    from types import SimpleNamespace
+    from game import topdown3d as td
+    from missions.m1 import main as m1main
+    from missions.m1 import stealth as S
+    from missions.m1 import update as m1u
+
+    def world():
+        p = STATE.player
+        return (p.hp, p.rect.center, STATE.shots_fired, (STATE.ammo_in_mag, STATE.spare_mags), STATE.hostiles_killed, len(STATE.enemies),
+                len(STATE.corpses), STATE.firefight_triggered, [(d.broken, d.collision_rect) for d in STATE.doors],
+                dict(STATE._m1_george or {}))
+
+    def at_door(cam):
+        """A fresh run up to the frame the player reaches the door."""
+        _m1_stealth_setup((5, 14), -math.pi / 2, (20, 3))
+        door = m1main.m1_side_door()
+        m1u.game_update(EmptyKeys())
+        assert STATE._m1_george is None and not door.broken, "George died before the door"
+        STATE.player.rect.center = (door.rect.centerx, door.rect.centery - 50)
+        before = world()
+        td.active_cam = cam
+        try:
+            m1u._side_door_breach()
+        finally:
+            td.active_cam = real_cam
+        after = world()
+        assert before[0] == after[0] and before[2:8] == after[2:8], ("breach changed the run", before, after)
+        assert door.broken and door.collision_rect is None and after[1] == door.rect.center
+        return door, after
+
+    real_cam = td.active_cam
+    from core.state import STATE
+    STATE.player_dead = False
+    door, flat = at_door(lambda: None)
+    assert not STATE._m1_breach_film, "2D run asked for the 3D film"
+    door, settled = at_door(lambda: object())
+    assert STATE._m1_breach_film, "film not requested"
+    assert flat == settled, ("2D and 3D runs settle differently", flat, settled)
+
+    # Skipping: one press in any beat goes back to the live mission and touches nothing.
+    shots = gc.breach_shots
+    assert [s["scene"] for s in shots] == ["m1_breach_card", "m1_breach_quiet", "m1_breach_kick",
+                                           "m1_breach_shot", "m1_breach_floor"]
+    assert 6000 <= sum(int(s["min_ms"]) for s in shots) <= 8000, "film length"
+    assert not any(s["text"] or s["speaker"] for s in shots), "the George film has no dialogue"
+    source_path = Path(__file__).resolve().parent.parent / "src" / "app.py"
+    tree = _ast.parse(source_path.read_text(encoding="utf-8-sig"), filename=str(source_path))
+    nodes = [n for n in tree.body if isinstance(n, _ast.ClassDef) and n.name in ("CutscenePlayer", "_CutsceneState")]
+    went, clock = [], [1000]
+    env = {"pygame": SimpleNamespace(**{k: getattr(pygame, k) for k in (
+               "KEYDOWN", "MOUSEBUTTONDOWN", "K_SPACE", "K_ESCAPE", "K_RETURN")},
+               mouse=SimpleNamespace(set_visible=lambda _v: None)),
+           "GameState": object, "gc": gc, "_now_ms": lambda: clock[0],
+           "voice": SimpleNamespace(cut=lambda: None), "audio": SimpleNamespace(stop=lambda _n: None),
+           "gsm": SimpleNamespace(transition=went.append)}
+    exec(compile(_ast.Module(body=nodes, type_ignores=[]), str(source_path), "exec"), env)
+    space = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE)
+    for i in range(len(shots)):
+        env["active_cutscene"] = cp = env["CutscenePlayer"](shots, "M1_RESUME", use_fades=False)
+        cp.shot_idx = i
+        clock[0] += 300
+        went.clear()
+        env["_CutsceneState"]().handle_event(space, 0, 0, None)
+        assert went == ["GAME"], ("skip at beat", i, went)
+        assert world() == settled, ("skip changed the world at beat", i)
+
+    # Once per run, and still there more than 30 s later with a guard looking at it.
+    STATE._m1_breach_film = False
+    guard = STATE.enemies[0]
+    gx, gy = STATE._m1_george["pos"]
+    STATE.player.rect.center = (20 * 64 + 32, 3 * 64 + 32)
+    for _ in range(32 * 60):
+        guard.rect.center, guard.angle = (int(gx), int(gy) + 95), -math.pi / 2
+        m1u.game_update(EmptyKeys())
+    sight = list(STATE._m1_sight_walls)
+    assert not STATE._m1_breach_film, "film requested twice"
+    assert door.broken and dict(STATE._m1_george, pool=0) == dict(settled[-1], pool=0), "body or door moved"
+    assert STATE._m1_george["pool"] == 1.0
+    assert not guard.alerted and not STATE.firefight_triggered and not STATE._m1_found_bodies, "guard reacted to George"
+    assert len(STATE.enemies) == 1 and not STATE.corpses, "George counts as an enemy or a corpse"
+    assert not any(w.collidepoint(gx, gy) for w in STATE.walls), "George blocks movement"
+    STATE.corpses.append(SimpleNamespace(x=gx, y=gy))      # control: that guard does see bodies there
+    found = S._find_body(guard, sight)
+    STATE.corpses.clear()
+    STATE._m1_found_bodies = []
+    assert found, "test guard could not have seen the body anyway"
+    STATE.player.rect.center = (door.rect.centerx, door.rect.centery - 40)
+    m1u.game_update(EmptyKeys())
+    assert not STATE._m1_breach_film, "film requested again on a second visit"
+
+    # Retry after a death: no film, same body and door. A fresh start: whole again.
+    STATE.player_dead = True
+    gc.start_mission(preserve_timer=True)
+    door = m1main.m1_side_door()
+    assert door.broken and STATE._m1_george["pool"] == 1.0, "retry lost the body or the door"
+    STATE.player.rect.center = door.rect.center
+    m1u.game_update(EmptyKeys())
+    assert not STATE._m1_breach_film, "retry replays the film"
+    gc.start_mission(preserve_timer=True)
+    assert STATE._m1_george is None and not m1main.m1_side_door().broken, "fresh start kept George"
+    print("  [ok] film once, skip = watch at 5 beats, 2D settles, 32 s persistence, guard ignores, retry/fresh")
+
+
 def check_m1_stealth_suspicion():
     """WP5: fill/decay numbers, sight through the chain-link fence, and the
     UNAWARE -> SUSPICIOUS -> SEARCHING -> (2 s seen radio call) -> alarm ladder;
@@ -3602,7 +3737,9 @@ def check_radio_widget_headless():
         from ui import pixfont
         assert R.body_font(1).scale == R.unit_for(surf) == 2
         assert R.body_font(2).get_linesize() > R.body_font(0).get_linesize()
-        assert pixfont.fold("\u0218tefan \u201cok\u201d \u2013 \u00ee") == 'Stefan "ok" - i'
+        # Romanian letters have glyphs; old cedilla forms map to them, the rest folds
+        assert pixfont.fold("\u0218tefan \u201cok\u201d \u2013 \u00ee") == '\u0218tefan "ok" - \u00ee'
+        assert pixfont.fold("\u015ftiu caf\u00e9") == "\u0219tiu cafe"
         assert pixfont.font("R7", 2).size("Ab")[0] % 2 == 0
         for spk in ("VASILE", "KRAP COMMAND", "INTERCEPT (VOLKOV)", "SOMEONE NEW"):
             assert R.portrait_key(spk) in {k for k in R.PORTRAIT_KEYS.values()} | {"unknown"}
@@ -9514,6 +9651,22 @@ def check_mission4_barricades():
     hp1 = wb["hp"]
     _m4_hold_e(M4_REPAIR_STEP + 2)
     assert wb["hp"] == hp1, "repair went through with no supply"
+
+    # A destroyed site goes back up in a break, never mid-wave or on a loyalist.
+    wb["hp"] = 0
+    STATE.m4_supply = 10
+    assert fortify.action_at(window)[0] == "build", "no rebuild offered in the break"
+    e = siege._spawn("loyalist", "N")
+    e.rect.center = fortify.site_center(*window)
+    assert fortify.action_at(window) is None, "built on top of a loyalist"
+    STATE.enemies = []
+    STATE.m4_siege_t = siege.WAVES[0]["start"] + 10
+    assert fortify.action_at(window) is None, "rebuild offered mid-wave"
+    siege._RT["cleared"] = 1
+    m4.game_update(EmptyKeys())      # let go of E after the refused repair
+    _m4_hold_e(M4_BUILD_HOLD + 2)
+    assert fortify.standing(STATE.m4_barricades[window]), "cleared wave did not allow the rebuild"
+    siege._RT["cleared"] = 0
     m4.game_draw(*m4.game_update(EmptyKeys()))
 
     # Rack: a loyalist on it with Biribel away fails the wave.
@@ -9534,6 +9687,135 @@ def check_mission4_barricades():
             break
     assert STATE.m4_fail_reason == "rack", "a held rack did not fail the wave"
     assert mission_failed.failure_copy(STATE)[0] == "THE RACK FELL"
+    siege.clear_snapshots()
+
+
+def check_mission4_wave_clear():
+    """Clearing a wave early pays once, opens the break and stops the spawns;
+    the last wave is refilled instead. A corner graze is not a target."""
+    from missions import m4
+    from missions.m4 import siege
+    from missions.m4.meta import M4_CLEAR_SUPPLY, M4_BOTTLE_CAP
+    from core.state import STATE
+
+    m4.start_m4()
+    m4.start_mission4_tower_checkpoint()
+    w1, w5 = siege.WAVES[0], siege.WAVES[-1]
+    STATE.m4_siege_t = w1["start"] + 100
+    siege._run_spawns(STATE.m4_siege_t)
+    assert siege.alive() and not siege.in_break(), "wave 1 did not open"
+    siege._RT["pool"] = []
+    siege._run_spawns(STATE.m4_siege_t)
+    assert not siege.in_break(), "cleared with a loyalist alive"
+    STATE.enemies = []
+    supply, bottles = STATE.m4_supply, STATE.player_bottles
+    for _ in range(400):
+        siege._run_spawns(STATE.m4_siege_t)
+    assert siege.in_break() and not STATE.enemies, "a cleared wave kept spawning"
+    assert STATE.m4_supply == supply + M4_CLEAR_SUPPLY, "clear bonus not paid exactly once"
+    assert STATE.player_bottles == min(M4_BOTTLE_CAP, bottles + 1)
+    n, wait, _left = siege.hud_state()
+    assert n == 2 and wait and wait > 60, "HUD does not count down to wave 2"
+
+    # A straggler finished off after the window closed still pays, once.
+    w2 = siege.WAVES[1]
+    STATE.m4_siege_t = w2["start"] + 100
+    siege._run_spawns(STATE.m4_siege_t)
+    siege._RT["pool"], STATE.m4_siege_t = [], w2["end"] + 60
+    supply = STATE.m4_supply
+    siege._run_spawns(STATE.m4_siege_t)
+    assert STATE.m4_supply == supply, "late clear paid with a loyalist alive"
+    STATE.enemies = []
+    for _ in range(5):
+        siege._run_spawns(STATE.m4_siege_t)
+    assert STATE.m4_supply == supply + M4_CLEAR_SUPPLY, "late clear not paid exactly once"
+
+    STATE.m4_siege_t = w5["start"] + 100
+    siege._run_spawns(STATE.m4_siege_t)
+    siege._RT["pool"], STATE.enemies = [], []
+    for _ in range(200):
+        siege._run_spawns(STATE.m4_siege_t)
+    assert STATE.enemies and not siege.in_break(), "the last wave was not refilled"
+    siege.clear_snapshots()
+
+    # West window blown out, Biribel tucked beside it: the unit outside may
+    # graze him, but must step to a clear line instead of shooting the frame.
+    m4.start_mission4_tower_checkpoint()
+    STATE.m4_allies = []
+    e = siege._spawn("loyalist", "W")
+    e.rect.topleft = (336, 829)
+    keys = EmptyKeys()
+    STATE.player.hp = STATE.player.max_hp
+    for _ in range(600):
+        STATE.player.rect.center = (480, 800)
+        STATE.m4_siege_t = -4000
+        m4.game_update(keys)
+        if STATE.player.hp < STATE.player.max_hp:
+            break
+    assert STATE.player.hp < STATE.player.max_hp, "loyalist stuck shooting the window frame"
+    siege.clear_snapshots()
+
+
+def check_mission4_vasile_and_squad_pacing():
+    """Vasile heals in a siege break only, the squad hits softer in waves 1-2,
+    and a siege restart airs neither the street line nor the board-up line."""
+    from missions import m4
+    from missions.m4 import siege, escort, world, flow
+    from missions.m4.meta import M4_ALLY_EARLY
+    from core.state import STATE
+
+    lines = []
+    orig = flow._radio
+    flow._radio = lambda text, **kw: lines.append(text)
+    try:
+        m4.start_mission4_tower_checkpoint()
+        siege_lines, lines[:] = list(lines), []
+        m4.start_mission4_station_checkpoint()
+        station_lines, lines[:] = list(lines), []
+        m4.start_m4()
+        street_lines = list(lines)
+    finally:
+        flow._radio = orig
+    assert not [t for t in siege_lines if "curfew" in t or "Board it up" in t], repr(siege_lines)
+    assert [t for t in station_lines if "Board it up" in t], "station lost its briefing"
+    assert [t for t in street_lines if "curfew" in t], "street lost its opening line"
+
+    m4.start_mission4_tower_checkpoint()
+    keys = EmptyKeys()
+    v = escort.vasile()
+    for t, heals in ((-4000, True), (siege.WAVES[0]["start"] + 10, False)):
+        STATE.m4_siege_t, v["hp"], v["hurt"] = t, 60, 0
+        siege._RT["cleared"] = 0
+        for _ in range(60):
+            STATE.enemies = []
+            siege._RT["pool"] = ["loyalist"]
+            siege._RT["spawn_t"], siege._RT["wave"] = 9999, 1
+            m4.game_update(keys)
+        assert (v["hp"] > 60) == heals, "Vasile heal at t=%d: hp %s" % (t, v["hp"])
+
+    a = next(x for x in STATE.m4_allies if x.get("squad"))
+    e = siege._spawn("loyalist", "N")
+    for tone in (0, 1):
+        STATE.m4_tone = [tone]
+        dealt = []
+        for wave in (1, 2, 3):
+            STATE.m4_wave, STATE.bullets, a["cooldown"] = wave, [], 0
+            world._ally_fire(a, e)
+            dealt.append(STATE.bullets[0]["damage"])
+        assert dealt == [a["damage"] * M4_ALLY_EARLY[tone].get(w, 1.0) for w in (1, 2, 3)]
+        assert dealt[0] < dealt[1] < dealt[2] == a["damage"]
+
+    # Doing nothing under contact halves the squad; one shot restores it.
+    from missions.m4.meta import M4_IDLE_FRAMES, M4_IDLE_ALLY
+    siege._track_idle()
+    for _ in range(M4_IDLE_FRAMES + 1):
+        siege._track_idle()
+    STATE.bullets, a["cooldown"] = [], 0
+    world._ally_fire(a, e)
+    assert STATE.bullets[0]["damage"] == a["damage"] * M4_IDLE_ALLY
+    STATE.shots_fired += 1
+    siege._track_idle()
+    assert not siege.player_idle(), "a shot did not wake the squad up"
     siege.clear_snapshots()
 
 
@@ -13069,6 +13351,8 @@ def main():
         ("mission4_checkpoint_routes", check_mission4_checkpoint_routes),
         ("mission4_escort_downs", check_mission4_escort_downs),
         ("mission4_barricades", check_mission4_barricades),
+        ("mission4_wave_clear", check_mission4_wave_clear),
+        ("mission4_vasile_and_squad_pacing", check_mission4_vasile_and_squad_pacing),
         ("mission4_wave_director", check_mission4_wave_director),
         ("mission4_ending_shots_render", check_mission4_ending_shots_render),
         ("mission4_cinematic_arrest", check_mission4_cinematic_arrest),
@@ -13116,6 +13400,7 @@ def main():
                       ("map_assets3d", check_map_assets3d),
                       ("m1_street_art", check_m1_street_art),
                       ("m1_dropoff", check_m1_dropoff),
+                      ("m1_breach", check_m1_breach),
                       ("m1_stealth_suspicion", check_m1_stealth_suspicion),
                       ("m1_takedown_silent", check_m1_takedown_silent),
                       ("m1_brick_noise", check_m1_brick_noise),

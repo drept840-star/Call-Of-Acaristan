@@ -22,6 +22,7 @@ from core.config import HEIGHT, TILE_SIZE, WIDTH, font_terminal_small
 from core.state import STATE
 from engine.core import now_ms as _now_ms, now_s as _now_s
 from engine.render2d import Layer as _L, UiPassDraw as _UiPassDraw
+from engine3d import look
 from game import topdown3d as td
 from game.topdown3d import K, to3
 from missions.m1 import draw3d as _m1
@@ -63,6 +64,7 @@ _NIGHT = {"hq": dict(_m1.NIGHT, ambient=0.46, diffuse=0.42, tint=(1.04, 1.0, 0.9
           "tunnel": dict(_m1.NIGHT, ambient=0.46, diffuse=0.42, tint=(0.94, 1.0, 1.0))}
 _AMBIENT = {"hq": (156, 154, 148), "quarter": (146, 158, 188), "print": (142, 140, 136),
             "raid": (142, 126, 124), "tunnel": (134, 148, 160)}
+_LOOK = {"quarter": "m5_quarter", "tunnel": "m5_tunnel"}     # engine3d.look profiles
 
 _FLOORS = {
     "hq": {"O": ((62, 68, 74), "m7_tile"), "L": ((66, 64, 58), "m7_tile"),
@@ -189,7 +191,7 @@ def render_world(surface, v):
         if getattr(r, "backend", "") == "gl":
             r.flush_to(surface, bg=VOID, post={
                 "bloom": 0.24, "bloom_knee": 0.98,
-                "grade3d": (v, grade + dyn, _AMBIENT[_ambient_key(kind)]),
+                "grade3d": look.grade(_LOOK.get(kind, "m5_room"), v, grade, dyn, _AMBIENT[_ambient_key(kind)]),
                 "char_lift": 0.85,
             })
             _pg.observe("m5_td3d")
@@ -1738,7 +1740,7 @@ def _lamp_lights(r, v, flashes, tm):
     near.sort(key=lambda e: e[0])
     lights = [e[1] for e in near[:max(0, 64 - len(flashes))]]
     r.set_pools(pools[:32])
-    r.set_lights(flashes[:64] + lights, cap=64)
+    r.set_lights(flashes[:64] + look.lamps(_LOOK.get(kind_, "m5_room"), lights), cap=64)
     return grade
 
 

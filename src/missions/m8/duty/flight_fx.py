@@ -58,11 +58,7 @@ def _submit(r, key, mesh, mat, pos):
         if rows is not None:
             import numpy as np
             rt = np.asarray(mat, dtype=rows.dtype).reshape(3, 3).T
-            out = rows.copy()
-            out[:, 0:3] = rows[:, 0:3] @ rt
-            out[:, 0:3] += np.asarray(pos, dtype=rows.dtype)
-            out[:, 6:9] = rows[:, 6:9] @ rt
-            r.add_packed(out)
+            r.add_rigid(rows, rt, pos)
             return
     verts = [v_add(pos, m_apply(mat, v)) for v in mesh.verts]
     r.add_dynamic(verts, [(f[0], f[1], f[2], f[3], None, f[4]) for f in mesh.faces])

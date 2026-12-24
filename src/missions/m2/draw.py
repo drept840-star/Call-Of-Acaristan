@@ -6568,34 +6568,35 @@ def _draw_blackout_overlay(surface):
         # Fast BLEVE shock - bright, sharp, fades over 25 frames.
         bleve_alpha = max(0, 250 - bt * 10)
         if bleve_alpha > 0:
-            ring = pygame.Surface((shock_r * 2 + 40, shock_r * 2 + 40), pygame.SRCALPHA)
+            # Screen-sized, not ring-sized: the ring grows to 3200 px and stalled the blast.
+            ring = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
             pygame.draw.circle(ring, (255, 245, 210, bleve_alpha),
-                               (shock_r + 20, shock_r + 20), shock_r, 6)
+                               (sx, sy), shock_r, 6)
             if shock_r > 30:
                 pygame.draw.circle(ring, (255, 150, 60, bleve_alpha // 2),
-                                   (shock_r + 20, shock_r + 20), shock_r - 22, 4)
+                                   (sx, sy), shock_r - 22, 4)
             if shock_r > 70:
                 pygame.draw.circle(ring, (255, 80, 30, bleve_alpha // 4),
-                                   (shock_r + 20, shock_r + 20), shock_r - 50, 2)
-            surface.blit(ring, (sx - shock_r - 20, sy - shock_r - 20))
+                                   (sx, sy), shock_r - 50, 2)
+            surface.blit(ring, (0, 0))
 
         # Slower ground shock.
         ground_r = int(shock_r * 0.65)
         ground_alpha = max(0, 170 - bt * 3.5)
         if ground_alpha > 0 and ground_r > 20:
-            ground = pygame.Surface((ground_r * 2 + 20, ground_r * 2 + 20), pygame.SRCALPHA)
+            ground = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
             pygame.draw.circle(ground, (200, 180, 160, ground_alpha),
-                               (ground_r + 10, ground_r + 10), ground_r, 3)
-            surface.blit(ground, (sx - ground_r - 10, sy - ground_r - 10))
+                               (sx, sy), ground_r, 3)
+            surface.blit(ground, (0, 0))
 
         # Faint tertiary pressure wave - widest, softest.
         tert_r = int(shock_r * 1.3)
         tert_alpha = max(0, 80 - bt * 1.5)
         if tert_alpha > 0 and tert_r > 50:
-            tert = pygame.Surface((tert_r * 2 + 20, tert_r * 2 + 20), pygame.SRCALPHA)
+            tert = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
             pygame.draw.circle(tert, (180, 170, 150, tert_alpha),
-                               (tert_r + 10, tert_r + 10), tert_r, 1)
-            surface.blit(tert, (sx - tert_r - 10, sy - tert_r - 10))
+                               (sx, sy), tert_r, 1)
+            surface.blit(tert, (0, 0))
 
     # --- Dimming overlay: comes in MUCH slower so the player sees the
     # fireball rise. Full dim by frame 180 (was 130), floor at 160 (was 95).

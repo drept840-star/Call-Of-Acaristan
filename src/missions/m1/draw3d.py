@@ -28,6 +28,7 @@ from core.state import STATE
 from engine.core import now_ms as _now_ms, now_s as _now_s
 from engine.text import T as _T
 from engine.render2d import Layer as _L, UiPassDraw as _UiPassDraw
+from engine3d import look
 from game import topdown3d as td
 from game.topdown3d import K, to3
 from missions.m1 import draw as _d
@@ -58,6 +59,7 @@ VOID = (8, 9, 12)
 # grade floor per 2D grading zone (``draw._m1_wing_name``): the 2D warehouse
 # is warm tungsten, the slums a cool night
 AMBIENT = {"warehouse": (156, 148, 138), "slums": (152, 164, 190)}
+LOOK = {"warehouse": "m1_hall", "slums": "m1_yard"}      # engine3d.look profiles
 CONTAINER_COLS = ((122, 44, 36), (44, 66, 100), (112, 66, 38), (92, 94, 96))
 IPA = (80, 60, 50)               # core.config.C_IPA_UNIFORM
 MAG = (50, 55, 45)               # core.config.C_MAG_UNIFORM
@@ -68,7 +70,7 @@ RING_FOE_CALM = (150, 74, 60)
 
 _FULL_H = {"container": CONTAINER_H, "facade": FACADE_H, "block": BLOCK_H}
 _cache = {"walls": None, "packed": {}, "meshes": {}, "motion": {}, "view": None,
-          "cut": {}, "cut_at": None, "cam_blend": 0.0, "cam_at": None}
+          "cut": {}, "cut_low": set(), "cut_at": None, "cam_blend": 0.0, "cam_at": None}
 
 
 # ── frame ──────────────────────────────────────────────────────────────
@@ -149,9 +151,11 @@ def render_world(surface, v, actors=None, lit=None, film=None):
     """Draw the M1 set through view ``v`` onto ``surface``. ``actors`` is an
     optional callback(r, flashes, tm) that replaces the gameplay cast (the
     drop-off film uses it); ``lit`` caps the lamps to the ones near it.
-    ``film`` (the escape cut) turns the wall cutaway off: walls stand at
-    full height except the tiles in ``film["gone"]``, which are not drawn,
-    and ``film["grade"]`` adds light tuples to the night grade."""
+    ``film`` (the escape and George cuts) turns the wall cutaway off: walls
+    stand at full height except the tiles in ``film["gone"]``, which are not
+    drawn, and ``film["grade"]`` adds light tuples to the night grade.
+    ``film["side_door"]`` means the film draws the side-door leaf itself,
+    ``film["night"]`` replaces the fixed lights of the grade."""
     from cutscenes import m6fx3d as _fx
     from cutscenes import m6world3d as _w
     from engine3d import Light
@@ -161,6 +165,7 @@ def render_world(surface, v, actors=None, lit=None, film=None):
              getattr(r, "light_albedo", False), getattr(r, "light_gain", 1.0),
              getattr(r, "hdr", False))
     tm = _now_ms()
+    night = (film or {}).get("night") or _night_lights()
     try:
         _pg.apply(r)
         r.light = Light(**NIGHT)
@@ -203,10 +208,12 @@ def render_world(surface, v, actors=None, lit=None, film=None):
             p = STATE.player
             cone = ([("cone", to3(p.rect.centerx, p.rect.centery), p.angle, (218, 236, 248), 5.6, 0.72)]
                     if actors is None and p is not None and not STATE.player_dead else [])
-            all_l = _night_lights() + dyn + cone + list((film or {}).get("grade", ()))
+            live = dyn + cone + list((film or {}).get("grade", ()))
+            wing = _d._m1_wing_name()
             r.flush_to(surface, bg=VOID, post={
                 "bloom": 0.24, "bloom_knee": 0.98,
-                "grade3d": (v, all_l, AMBIENT[_d._m1_wing_name()]),
+                "grade3d": look.grade(LOOK[wing], v, night, live, AMBIENT[wing]),
+                "edge": look.SCENE_EDGE if film else look.EDGE,       # close figures: no ink line
                 "char_lift": 0.85,
             })
             return True
@@ -226,7 +233,7 @@ def render_world(surface, v, actors=None, lit=None, film=None):
     p = STATE.player
     cone = ([("cone", to3(p.rect.centerx, p.rect.centery), p.angle, (218, 236, 248), 5.6, 0.72)]
             if actors is None and p is not None and not STATE.player_dead else [])
-    _grade.apply(surface, v, _night_lights() + dyn + cone + list((film or {}).get("grade", ())),
+    _grade.apply(surface, v, night + dyn + cone + list((film or {}).get("grade", ())),
                  ambient=AMBIENT[_d._m1_wing_name()])
     return True
 
@@ -444,6 +451,8 @@ def _build_set(r):
         _desk(r, desk["x"], desk["y"])
     for tx, ty, _rad, col, key in _d._M1_LAMPS:
         _lamp_fixture(r, key, tx * T + T / 2.0, ty * T + T / 2.0, col)
+    from missions.m1 import breach3d  # lazy: breach3d draws through this module
+    _w.add(r, breach3d.clock_mesh())
     # oil stain by the miniboss, papers by the desks, tire tracks to the exfil
     ox, oy = 10 * T + 32, 27 * T + 40
     _w.add(r, quad_xz((ox - 34) * K, -(oy + 14) * K, (ox + 34) * K, -(oy - 14) * K, 0.005,
@@ -872,7 +881,7 @@ def _lamp_lights(r, v, flashes, tm, actors=None):
     near.sort(key=lambda e: e[0])
     lights = [e[1] for e in near[:max(0, 8 - len(flashes))]]
     r.set_pools(pools)
-    r.set_lights(flashes + lights, cap=8)
+    r.set_lights(flashes + look.lamps(LOOK[_d._m1_wing_name()], lights), cap=8)
     return flashes + lights, mist_lamps
 
 
@@ -1069,7 +1078,22 @@ def _cut_level(key, cut, snap):
     k = _cache["cut"].get(key, 1.0)
     k = want if snap else (min(want, k + CUT_STEP) if want > k else max(want, k - CUT_STEP))
     _cache["cut"][key] = k
+    if k < 1.0:
+        _cache["cut_low"].add(key)
+    else:
+        _cache["cut_low"].discard(key)
     return k
+
+
+def _box_up(zone, c0, r0, w, h, tag=()):
+    """Is every tile of a wall box at full height and out of the cut zone?
+    (Most boxes, most frames: no need to ask tile by tile.)"""
+    T = TILE_SIZE
+    if (zone is not None and (c0 + w) * T > zone[0] and c0 * T < zone[2]
+            and (r0 + h) * T > zone[1] and r0 * T < zone[3]):
+        return False
+    low = _cache["cut_low"]
+    return not low or not any((*tag, c, row) in low for c in range(c0, c0 + w) for row in range(r0, r0 + h))
 
 
 def _draw_walls(r, film=None):
@@ -1095,7 +1119,8 @@ def _draw_walls(r, film=None):
         var = var if kind == "container" else 0
         along_x = w >= h
         n = w if along_x else h
-        levels = [min(level(c0 + i, r0 + j) for j in range(h)) if along_x else
+        levels = [1.0] * n if not film and _box_up(zone, c0, r0, w, h) else [
+                  min(level(c0 + i, r0 + j) for j in range(h)) if along_x else
                   min(level(c0 + j, r0 + i) for j in range(w)) for i in range(n)]
         i = 0
         while i < n:
@@ -1219,6 +1244,9 @@ def _draw_doors(r, film=None):
                           emissive=True))
             _cache["meshes"][key] = m
         _put(r, m, (cx, 0.0, cz), yaw=0.0 if along_x else 90.0)
+        if d.broken and not (film and film.get("side_door")):
+            from missions.m1 import breach3d  # lazy: breach3d draws through this module
+            breach3d.draw_leaf(r)
 
 
 # ── cast ───────────────────────────────────────────────────────────────
@@ -1459,6 +1487,9 @@ def _draw_cast(r, flashes, tm):
             _put(r, _mesh("brick", lambda: _box(0.3, 0.1, 0.15, (128, 64, 48))),
                  (bx, 0.05 + 0.1 * (i == 2), bz), yaw=i * 30.0)
     _draw_corpses(r, flashes, tm)
+    if getattr(STATE, "_m1_george", None) is not None:
+        from missions.m1 import breach3d  # lazy: breach3d draws through this module
+        breach3d.draw_body(r)
     flash_on = STATE.muzzle_flash_timer > 0
     for e in STATE.enemies:
         hum, rig = _enemy_hum(e)
@@ -1837,7 +1868,7 @@ def _labels(s, v):
     if bay:
         _blit_c(s, font_terminal_small.render(_T("m1.bay_door"), True, (150, 140, 120)), bay)
     for d in STATE.doors:
-        if _near(d.rect.center, DOOR_INTERACT_RANGE):
+        if not d.broken and _near(d.rect.center, DOOR_INTERACT_RANGE):
             if d.is_bay:
                 bays = [b for b in STATE.doors if b.is_bay]
                 if d is min(bays, key=lambda b: b.rect.x):

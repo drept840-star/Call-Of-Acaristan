@@ -112,7 +112,7 @@ TOOL_TARGETS = {
     "zip": ("Full project snapshot zip + Pixeldrain upload", ZIP_TOOL, []),
     "zip-slim": ("Slim playable bundle (--slim): runtime essentials only",
                  ZIP_TOOL, ["--slim"]),
-    "zip-handoff": ("Handoff zip (--handoff): tests + .wolf + plan, for review",
+    "zip-handoff": ("Handoff zip (--handoff): tests + plan, for review",
                     ZIP_TOOL, ["--handoff"]),
     "smoke": ("Smoke test gate (SMOKE TEST: OK) - the working game gate",
               "tools/smoke_test.py", []),
@@ -291,7 +291,7 @@ def source_dir_files(root=ROOT):
 
     Unlike the code bundle (``.py`` only) this keeps every file type - audio,
     video, art, maps, docs - so the tree shows what else lives in the repo.
-    Dotted *directories* (.git, .venv, .wolf, ...) are always skipped; dotted
+    Dotted *directories* (.git, .venv, ...) are always skipped; dotted
     files such as ``.gitignore`` or ``assets/baked/*/.bakeinfo.json`` are kept.
     """
     found = []
@@ -378,7 +378,7 @@ def render_dir_listing(paths, root=ROOT):
         "# Legend : directory/ -> files inside | file -> size on disk",
     ]
     for index, chunk in enumerate(wrap(
-            f"Pruned : {pruned} (plus every dotted directory: .git, .venv, .wolf, ...)",
+            f"Pruned : {pruned} (plus every dotted directory: .git, .venv, ...)",
             width=71, subsequent_indent="         ")):
         header.append("# " + chunk)
     header.extend([rule, "", f"{Path(root).name}/"])

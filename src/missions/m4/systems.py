@@ -18,6 +18,7 @@ from core.config import (C_BLOOD, C_TERMINAL, ENEMY_DAMAGE, TILE_SIZE)
 from core.state import STATE
 from entities import corpse
 from entities.player import Player, resolve_melee
+from entities.weapons import update_molotovs
 from entities.enemy_ai import Enemy
 from fx import effects
 from core import config as _config
@@ -31,6 +32,7 @@ from missions.m4 import maps as _m4_maps  # _last_keys owner
 from missions.m4.meta import (
     MAP_W, MAP_H, M4_ROLE_TUNING, M4_BAR_FIRE_MUL,
     M4_REGEN_DELAY, M4_REGEN_RATE, M4_SPARE_CAP, M4_RACK_AMMO_GAP,
+    M4_SUPPLY_DROP, M4_SUPPLY_DROP_CAP,
     STAGE_INTRO, STAGE_ESCORT, STAGE_FORTIFY, STAGE_SIEGE, STAGE_DONE,
 )
 from missions.m4.world import (
@@ -241,6 +243,13 @@ def _update_m4_enemies(solid_walls):
                     e.rect.centerx + _rng_legacy.randint(-8, 8),
                     e.rect.centery + _rng_legacy.randint(-8, 8),
                     "bandage"])
+            if (_m4g(e).loyalist and getattr(STATE, "m4_supply_drops", 0) < M4_SUPPLY_DROP_CAP
+                    and _rng_legacy.random() < M4_SUPPLY_DROP):
+                STATE.m4_supply_drops = getattr(STATE, "m4_supply_drops", 0) + 1
+                STATE.pickups.append([
+                    e.rect.centerx + _rng_legacy.randint(-8, 8),
+                    e.rect.centery + _rng_legacy.randint(-8, 8),
+                    "supply"])
             try:
                 audio.play("bullet_impact_enemy", volume=0.45)
             except Exception:
@@ -383,7 +392,8 @@ def _sfx_pickup():
 
 def _update_m4_pickups():
     """Auto-pickup within 36px of the player (m3._update_m3_pickups idiom).
-    Kinds: "k9mag" (SMG spare), "mag" (pistol spare), "bandage" (+40 HP)."""
+    Kinds: "k9mag" (SMG spare), "mag" (pistol spare), "bandage" (+40 HP),
+    "supply" (one load for the barricades)."""
     if not STATE.player or STATE.player_dead:
         return
     for pu in STATE.pickups[:]:
@@ -399,6 +409,9 @@ def _update_m4_pickups():
                 STATE.spare_mags += 1
                 STATE.floating_texts.append([
                     pu[0], pu[1] - 16, "+1 9MM MAG", C_TERMINAL, 70])
+        elif kind == "supply":
+            _m4_escort.add_supply(1, pu[0], pu[1])
+            _sfx_pickup()
         elif kind == "bandage":
             if STATE.player.hp < STATE.player.max_hp:
                 from mobile import scale_campaign_hp as _scale_hp
@@ -448,6 +461,7 @@ def game_update(keys):
     if _m4_guards_active():
         _update_m4_enemies(solid_walls)
     _update_bullets(solid_walls)
+    update_molotovs(friendly_walls)   # bottles clear Biribel's own barricades
     effects.update_casings(solid_walls)
     _update_m4_pickups()
     _update_m4_sustain()

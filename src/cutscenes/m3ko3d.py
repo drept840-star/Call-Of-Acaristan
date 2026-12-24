@@ -6,6 +6,7 @@ The original illustrated takes remain in m3ko as disabled/error fallbacks.
 import math
 import os
 
+from engine3d import look as _look
 import pygame
 
 from core.config import HEIGHT, SCENE_TOP, WIDTH
@@ -287,11 +288,11 @@ def renderer(key):
 
 def _actor(r, who, state, t, talk=False):
     from engine3d import mouth_flap, os12_mesh, m_apply, m_mul, rot_x, rot_y, v_add
-    from engine3d.hold import hold_weapon
+    from engine3d.hold import hold_cached
     p, pos, yaw = state
     h = rig(who)
     if who == "biribel":
-        p = hold_weapon(h, p, pos, yaw, "os12", "carry")
+        p = hold_cached(h, p, "os12", "carry")
     h.set_expression("stern", mouth_flap(int(t), 3) if talk else 0)
     j = r.add_humanoid(h, p, pos, yaw, rifle_on=False)
     if who == "biribel":
@@ -340,7 +341,9 @@ def _marksman(r, t):
     from engine3d.hold import hold_weapon
     h = rig("ipa")
     aim = tuple((-0.5, 1.0, 2.1)[i] - (MARKSMAN[i] + (1.4 if i == 1 else 0)) for i in range(3))
-    pose = hold_weapon(h, POSES["aim"], MARKSMAN, 210, "akrifle", "aim", aim=aim)
+    if "marksman" not in _cache:       # one fixed stance
+        _cache["marksman"] = hold_weapon(h, POSES["aim"], MARKSMAN, 210, "akrifle", "aim", aim=aim)
+    pose = dict(_cache["marksman"])
     joints = r.add_humanoid(h, pose, MARKSMAN, 210, rifle_on=True)
     origin = joints["muzzle"]
     hit = cover_hit(origin)
@@ -390,6 +393,7 @@ def _draw(scene, surface, t):
     r.set_lights(lights)
     buf.fill((14, 21, 26))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
     if key == "charge":
         _charge(r, t)

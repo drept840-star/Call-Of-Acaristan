@@ -4,8 +4,9 @@ The train is gone.  Biribel stands up from the body with one question -
 who Ucilev is - and the only place that can name him is the Guard terminal
 in the signal box behind the freight siding.  Three waves stand between him
 and it: the two torch Guards already on the strip, the truck squad, and the
-men holding the box.  At the terminal the M6 ending film takes over; its
-first shot is that terminal reading Ucilev's file.
+men holding the box.  The terminal plays 'The Call', then he sprints for
+Maru's gunship; boarding it runs straight on into the ending film, which is
+drawn by this same scene (``yard_exit``, ``draw_finale``).
 
 Over-the-shoulder camera, WASD + relative mouse look, RMB tightens the
 shoulder aim, LMB fires the K9, R reloads, Shift sprints, E uses the
@@ -27,6 +28,7 @@ from core.config import (
 from core.outfits import OUTFIT_GUARD
 from core.state import STATE
 from cutscenes import death3d as _death
+from engine3d import look
 from engine3d import NEUTRAL, POSES, Light, blend, box, clamp, pose_run, tex
 from engine.anim import LayeredAnimState, gait_cycle_m, locomotion_pose, mask_pose
 from game import fpv3d as _fpv
@@ -39,6 +41,7 @@ from . import perf as _perf
 from . import train3d as T
 from . import yard_brain as B
 from . import yard_dress as D
+from . import yard_exit as E
 from . import yard_hud as U
 
 _w = T._w
@@ -117,7 +120,7 @@ EXFIL_DESCEND_S = 3.4
 EXFIL_READY_S = 2.8
 EXFIL_START_POS = (T.SIGNAL_BOX[0] + 1.10, 0.08,
                    T.SIGNAL_BOX[1] + T.SIGNAL_BOX_SIZE[1] * 0.5 + 0.15)
-EXFIL_START_YAW = 328.0
+EXFIL_START_YAW = 260.0         # out of the door and down the way round the wagons
 EXFIL_WAVE = (
     ("rusher", (-27.9, 0.04, -12.4), ((-6.0, 0.04, -12.2), (6.0, 0.04, -12.2)),
      "crouch", False, 0.4),
@@ -1022,6 +1025,7 @@ class YardScene:
         self.result = None
         self.phase = "fight"           # "fight" -> "terminal" -> "exfil"
         self.exfil_t = 0.0
+        self.exit = None               # the boarding / finale clock (yard_exit)
         self.near_terminal = False
         self.near_chopper = False
         self.route_stage = 0
@@ -1088,6 +1092,8 @@ class YardScene:
 
     def set_paused(self, paused):
         self.paused = bool(paused)
+        if self.audio is not None:
+            (self.audio.pause if self.paused else self.audio.resume)()
         self._grab(self._active and not self.paused)
 
     def begin_exfil(self):
@@ -1102,6 +1108,7 @@ class YardScene:
         self.death_t = 0.0
         self.phase = "exfil"
         self.exfil_t = 0.0
+        self.exit = None
         self._siren_next = 0.0
         self.pos = EXFIL_START_POS
         self.yaw = EXFIL_START_YAW
@@ -1157,15 +1164,118 @@ class YardScene:
         self.done = True
         self.result = result
         self._active = False
+        if self.audio is not None:
+            self.audio.end_loop("m6_heli_bed")
         STATE.m6_yard_active = False
         STATE.m6_yard_result = result
         self._grab(False)
         from . import flow as _flow
         return _flow.on_yard_done(result)
 
+    # ── the finale: boarding, then the film on the same clock ──────────
+    def _board(self):
+        """He reached the gunship: the scene takes the controls, no cut."""
+        if self.exit is not None:
+            return
+        self.exit = E.begin(self, EXFIL_LZ, self.camera()[:3])
+        self.aiming = self.firing = self.near_chopper = False
+        self.reloading = 0.0
+        self.melee_t = -9.0
+        self.toast = None
+        self.sprint = True
+        try:
+            audio.play_music("assets/music/ost/07_whiteout.mp3", volume=0.32,
+                             fade_ms=2000)
+        except Exception:
+            pass
+
+    def _hull(self):
+        pos, yaw, pitch, roll = self._exfil_heli_state()[:4]
+        return E.hull(pos, yaw, pitch, -roll), yaw
+
+    def _place_exit(self, dt=0.0):
+        """Put him where the finale clock says (``dt`` 0: a film frame)."""
+        ex = self.exit
+        self.exfil_t = ex["e0"] + ex["x"]
+        L, hyaw = self._hull()
+        (x, y, z), yaw, running = E.body(ex, L, hyaw, ground_y)
+        if dt > 0.0 and running:
+            self.vel = ((x - self.pos[0]) / dt, (z - self.pos[2]) / dt)
+            self.gait += E.RUN_V * dt / _gait_cycle(E.RUN_V)
+            self.stride += E.RUN_V * dt
+            step = int(self.stride / 0.85)
+            if step != self._step_i and self.audio is not None:
+                from core.surfaces import m6_yard_material
+                self.audio.step(m6_yard_material(x, y, z), volume=0.30)
+            self._step_i = step
+        else:
+            self.vel = (0.0, 0.0)
+        self.pos = (x, y, z)
+        ease = min(1.0, dt * 14.0) if dt > 0.0 else 1.0
+        self.body_yaw = _w.yaw_mix(self.body_yaw, yaw, ease)
+        self.yaw = (180.0 - self.body_yaw) % 360.0     # the K9 goes with him
+        self.pitch -= self.pitch * ease
+        self.twist -= self.twist * ease
+        self.ads -= self.ads * ease
+        self.gun_up -= self.gun_up * ease
+        self.wall_k -= self.wall_k * ease
+        if dt > 0.0:
+            self._anim_ctl().update(
+                dt, vel_xz=self.vel, yaw_deg=self.body_yaw, aiming=False,
+                sprint=running, crouch=False, floor_fn=ground_y, pos=self.pos)
+
+    def _update_exit(self, dt):
+        ex = self.exit
+        was = ex["x"]
+        ex["x"] = was + dt
+        self._place_exit(dt)
+        landed = ex["run"] + E.LEAP_S
+        if was < landed <= ex["x"] and self.audio is not None:
+            self.audio.thud()
+        self.recoil = self.gun_kick = self.cam_kick = self.shake = self.hurt = 0.0
+        self.brass = [b for b in self.brass if self.t - b[0] < 4.0]
+        self.impacts = [i for i in self.impacts if self.t - i[0] < 0.6]
+        self.tracers = [i for i in self.tracers if self.t - i[0] < 0.10]
+        self.sparks = [i for i in self.sparks if self.t - i[0] < 0.45]
+        self._update_guards(dt)        # they keep firing; nothing lands
+        if ex["x"] - ex["lift"] >= E.CUT_C:
+            self.finish("win")
+
+    def _rotor_bed(self):
+        """The rotors swell as the gunship comes in and as he closes on it."""
+        if self.audio is None:
+            return
+        pos, near = self._exfil_heli_state()[0], 1.0
+        if self.exit is None:
+            near = 1.0 - clamp((math.dist(pos, self.pos) - 4.0) / 34.0, 0.0, 0.85)
+        self.audio.loop("m6_heli_bed", 0.52 * near)
+
+    def draw_finale(self, surface, ms):
+        """One frame of the ``m6_helicopter`` film at ``ms``: this yard, this
+        gunship and these men, on the clock the boarding left running."""
+        if self.exit is None:          # film started on its own (dev jump, tools)
+            self.phase = "exfil"
+            self.exfil_t = E.HOVER_T
+            self.pos = E.ARRIVE
+            self.exit = E.begin(self, EXFIL_LZ, self.camera()[:3])
+        ex = self.exit
+        if not ex["film"]:
+            ex["film"] = True
+            self.pending = []
+            self.guards = E.film_guards(self, _make_guard)
+            self._anim = None
+        ex["x"] = ex["lift"] + E.CUT_C + clamp(ms, 0, E.FILM_MS) / 1000.0
+        self.t = ex["t0"] + ex["x"]
+        self.sprint = False
+        self.toast = None
+        self.hurt = 0.0
+        self._place_exit()
+        E.shoot(self, self._exfil_heli_state()[0], ground_y)
+        self._render(surface)
+
     # ── input ──────────────────────────────────────────────────────────
     def handle_event(self, event):
-        if not self._active or self.paused:
+        if not self._active or self.paused or self.exit is not None:
             return
         if event.type == pygame.MOUSEMOTION and not self.dying:
             dx, dy = event.rel
@@ -1195,7 +1305,7 @@ class YardScene:
                 _fpv.toggle_story_fp()
             elif event.key == pygame.K_e:
                 if self.phase == "exfil" and self.near_chopper:
-                    self.finish("win")
+                    self._board()
                 elif self.phase in ("fight", "terminal") and self.near_terminal:
                     self._trigger_terminal()
 
@@ -1215,6 +1325,11 @@ class YardScene:
                     self.begin_exfil()      # retry exfil dash from the Signal Box door
                 else:
                     self.restart()          # this fight only, from the body
+            return
+        if self.phase == "exfil":
+            self._rotor_bed()
+        if self.exit is not None:
+            self._update_exit(dt)
             return
         try:
             from mobile import aim_assist as _mob_aa, is_mobile as _is_mob_y3d
@@ -1314,7 +1429,7 @@ class YardScene:
             d_heli = math.hypot(self.pos[0] - bx, self.pos[2] - bz)
             self.near_chopper = d_heli <= EXFIL_PROMPT_R
             if d_heli <= EXFIL_BOARD_R:
-                self.finish("win")
+                self._board()
                 return
         if self.route_stage == 0 and (
                 math.hypot(self.pos[0] - SIDING_END[0], self.pos[2] - SIDING_END[1]) < 3.0
@@ -1756,7 +1871,7 @@ class YardScene:
         p_hit = clamp(0.62 + GUARD_AIM - dist * 0.014 - (0.16 if moving else 0.0)
                       - (0.08 if self.sprint else 0.0), 0.2, 0.9)
         roll = (math.sin(self.t * 91.7 + g["slot"] * 13.1) + 1.0) * 0.5
-        hit = roll < p_hit
+        hit = roll < p_hit and self.exit is None    # boarding: he is away
         wob = 0.0 if hit else 0.9
         dst = (chest[0] + math.sin(self.t * 8.3 + g["slot"]) * wob,
                chest[1] + 0.2, chest[2] + math.cos(self.t * 6.1 + g["slot"]) * wob)
@@ -1808,6 +1923,8 @@ class YardScene:
         flare = math.sin(math.pi * clamp((u - 0.35) / 0.65, 0.0, 1.0))
         pitch = 6.0 * (1.0 - u) - 10.0 * flare + 1.5 * math.sin(et * 1.4) * u
         roll = 8.0 * (1.0 - u) + 2.2 * math.cos(et * 1.3) * u
+        if self.exit is not None:
+            pos, yaw, pitch, roll = E.fly(self.exit, pos, yaw, pitch, roll)
         return pos, yaw, pitch, roll, (et * 920.0) % 360.0, (et * 1550.0) % 360.0, u
 
     def _draw_exfil_heli(self, r, tm):
@@ -1816,7 +1933,7 @@ class YardScene:
         hpos, hyaw, hpitch, hroll, mspin, tspin, u = self._exfil_heli_state()
         _c3.put_maru_gunship(r, hpos, hyaw, hpitch, -hroll, mspin, tspin)
         # Seat Maru in the pilot seat of maru_gunship.glb
-        L = _w.heli_xform(hpos, hyaw, hroll, hpitch)
+        L = E.hull(hpos, hyaw, hpitch, -hroll)
         ppose, _proot = _w.heli_pilot()
         pseat = _c3.maru_gunship_info().get("pilot_seat", (-0.42, 0.62, 1.92))
         _w.actor(r, "maru", dict(ppose, head_y=-14.0), L(*pseat), hyaw, int(tm),
@@ -1837,12 +1954,12 @@ class YardScene:
                      _fx.beacon((255, 44, 34), 0.65, tm, period_ms=800.0,
                                 phase=0.1, intensity=1.0),
                      layer=_fx.FX_LAYER)
-        r.add_sprite((hpos[0] + fz * 0.9, hpos[1] + 1.45, hpos[2] - fx * 0.9),
-                     _fx.glow((96, 224, 152), 1.1, tm, seed=918,
-                              core=(180, 255, 210), intensity=0.85),
+        r.add_sprite(L(0.0, 1.30, 2.75),       # cockpit instruments
+                     _fx.glow((96, 224, 152), 0.45, tm, seed=918,
+                              core=(180, 255, 210), intensity=0.6),
                      layer=_fx.FX_LAYER)
         # Rotor snow downwash on the clearing (GPU haze + GPU particle dust, 0 CPU items)
-        down_k = clamp((u - 0.25) / 0.75, 0.0, 1.0)
+        down_k = clamp((u - 0.25) / 0.75, 0.0, 1.0) * clamp(1.6 - hpos[1] / 6.0, 0.0, 1.0)
         if down_k > 0.05:
             gy = ground_y(hpos[0], hpos[2]) + 0.22
             for i in range(4):
@@ -1873,15 +1990,24 @@ class YardScene:
 
     # ── draw ───────────────────────────────────────────────────────────
     def draw(self, surface):
-        if not self._active:
-            return
+        if self._active:
+            self._render(surface)
+
+    def _render(self, surface):
         T.scene()._snapshot_for_blend(surface)
         r = T._renderer()
         ts = T.scene()
         set_t = T.DURATION + self.t       # the set's clock, after the cut
         tm = set_t * 1000.0
-        eye, tgt, fov, _dist = self.camera()
+        ex = self.exit
         exfil = (self.phase == "exfil")
+        fp_on = self._fp_active() and ex is None
+        cam_roll = self._fpv.camera_offsets()[3] if fp_on else 0.0
+        if ex is None:
+            eye, tgt, fov, _dist = self.camera()
+        else:
+            eye, tgt, fov, cam_roll = E.camera(ex, self._hull()[0], EXFIL_LZ,
+                                               self.pos)
         sweeps = _searchlight_sweeps(self.t, exfil=exfil)
         flashes = []
         if self.t - self.last_fire < 0.05 and self._muzzle:
@@ -1923,14 +2049,14 @@ class YardScene:
             if math.sin(self.t * 8.5) > 0.0:
                 flashes.append({"pos": (WALL_W + 2.5, 3.5, -9.0),
                                 "color": (255, 48, 36), "intensity": 1.1, "range": 14.0})
+        if ex is not None:
+            flashes = E.lights(ex, self._hull()[0]) + flashes
         r.light_cap = 64
         T._light(r, flashes=flashes, pools=pools)
         r.light_albedo = True
         r.light_gain = 1.92
         r.light = Light(direction=(-0.38, 0.64, -0.46), ambient=0.25,
                         diffuse=0.70, sky=0.11, tint=(0.74, 0.84, 1.08))
-        fp_on = self._fp_active()
-        cam_roll = self._fpv.camera_offsets()[3] if fp_on else 0.0
         r.set_camera(eye, tgt, fov, roll=cam_roll)
         vm_frame = None
         if fp_on:
@@ -1941,6 +2067,7 @@ class YardScene:
             self._muzzle = vm_frame["muzzle_world"]
         T._sky(r, tm)
         r.begin()
+        look.scene(r, "m6_yard")
         if getattr(r, "backend", "") == "gl":
             r.char_pop = 0.26
             r.set_sun_shadow((-0.38, -0.64, -0.46),
@@ -1948,7 +2075,7 @@ class YardScene:
                              k=0.44, col=(0.05, 0.08, 0.15))
             r.volumetrics = 0.65
             r.snow_accum = 0.50
-            r.lens_frost = 0.52
+            r.lens_frost = 0.52 if ex is None else 0.52 * (1.0 - E.film_k(ex))
             r.dof_strength = 0.32 * float(getattr(self, "ads", 0.0))
             r.ground_bounce = (0.50, 0.56, 0.68)
             r.fog_scatter = ((0.35, 0.28, 0.88), (40, 34, 30))
@@ -1970,7 +2097,8 @@ class YardScene:
             finally:
                 T._FULL_SET = False
                 _w.pack_memo_end(ok=ok)
-        ts._draw_yard_wires(r)
+        if ex is None or not E.in_bay(ex):     # the wires are lines, drawn over him
+            ts._draw_yard_wires(r)
         ts._draw_static_lights(r, set_t, train_offset=far, snow_n=150, beacon=True)
         _perimeter_sprites(r, tm, exfil=exfil)
         for i, (head, hit) in enumerate(sweeps):
@@ -1980,7 +2108,7 @@ class YardScene:
         self._draw_volkov(r, set_t)
         if exfil:
             self._draw_exfil_heli(r, tm)
-        if not fp_on:
+        if not fp_on and (ex is None or not E.inside_head(eye, self.pos)):
             self._draw_player(r, tm)
         self._draw_guards(r, tm)
         # Low air over the tracks and a cool haze behind the siding: the yard
@@ -2019,7 +2147,15 @@ class YardScene:
             overlay_fn=overlay_fn,
         )
         draw_vignette(surface)
-        self._draw_hud(surface)
+        if ex is None:
+            self._draw_hud(surface)
+        else:
+            if ex["x"] < E.HUD_S:          # the HUD fades, it does not blink off
+                clean = surface.copy()
+                self._draw_hud(surface)
+                clean.set_alpha(int(255 * ex["x"] / E.HUD_S))
+                surface.blit(clean, (0, 0))
+            E.bars(surface, ex)
 
     def _wounded(self):
         p = STATE.player
@@ -2159,6 +2295,8 @@ class YardScene:
             POSES["stand"], None,
             pitch_deg=0.0, time_s=self.t, breath_amp=0.22,
         )
+        if self.exit is not None:
+            pose = E.pose(self.exit, pose)
         # The torso turns back onto the aim from the hips and leans with the
         # pitch; shouldered, the head dips and leans onto the stock.
         u = (self.t - self.melee_t) / MELEE_S
@@ -2191,6 +2329,8 @@ class YardScene:
             at = (at[0] + f[0] * lunge, at[1], at[2] + f[2] * lunge)
         pose["head_y"] = _wrap(self._aim_body_yaw() - self.body_yaw - pose.get("twist", 0.0))
         pose["head_x"] = 0.03 * k
+        if self.exit is not None and self.exit["film"]:
+            pose["head_y"], pose["head_p"] = E.gaze(self.exit)
         pl, j0, root = h.pose_world(pose, at, self.body_yaw, rifle_on=False)
         sh = {slot: (root[0] + o[0], root[1] + o[1], root[2] + o[2])
               for slot, _k, _m, o, _g, _f in pl if slot in (4, 10)}
@@ -2276,7 +2416,8 @@ class YardScene:
         pose = _arm_ik(h, pose, "l", lt, at, self.body_yaw, pole_l)
         joints = _w.actor(r, key, pose, at, self.body_yaw, int(tm), seed=93,
                           amp=0.15, rifle_on=False, hd=True, bloody=True,
-                          expression="angry", shadow=T._shadow_for(self.pos[2]))
+                          expression=E.face(self.exit) if self.exit else "angry",
+                          shadow=T._shadow_for(self.pos[2]))
         head = joints.get("head")
         if head is not None:
             r.add_sprite(head, _w.breath(head, tm + 600, seed=93, intensity=0.10),
@@ -2405,6 +2546,9 @@ class YardScene:
             arms = _hold_cached(_w.hum(("guard", kind), True), POSES["ready"],
                                 "rifle", "ready", key=("guard", kind))
             pose = dict(pose, **{k: arms[k] for k in _HOLD_KEYS if k in arms})
+            if g.get("lean"):              # firing up at the gunship
+                sp -= g["lean"]
+                pose["spine"] = sp
             pose["rifle_p"] = arms.get("rifle_p", 0.0) + sp - POSES["ready"]["spine"]
             pose["rifle_y"] = arms.get("rifle_y", 0.0) + tw
             joints = _w.actor(r, ("guard", kind), pose, (x, y, z), g["yaw"],
@@ -2652,6 +2796,10 @@ def update(keys=None):
 
 def draw(surface):
     return _scene.draw(surface)
+
+
+def draw_finale(surface, ms):
+    return _scene.draw_finale(surface, ms)
 
 
 def handle_event(event):

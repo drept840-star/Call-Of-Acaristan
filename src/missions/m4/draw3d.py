@@ -29,6 +29,7 @@ import math
 from core.config import HEIGHT, TILE_SIZE, WIDTH, font_terminal_small, screen
 from core.state import STATE
 from engine.core import now_ms as _now_ms, now_s as _now_s
+from engine3d import look
 from game import topdown3d as td
 from game.topdown3d import K, to3
 from missions.m1 import draw3d as _m1
@@ -86,6 +87,12 @@ NIGHT_STREET = dict(_m1.NIGHT, ambient=0.48, diffuse=0.46, tint=(0.92, 0.96, 1.0
 NIGHT_STATION = dict(_m1.NIGHT, ambient=0.46, diffuse=0.44, tint=(0.96, 1.02, 0.98))
 AMBIENT_STREET = (152, 164, 190)
 AMBIENT_STATION = (162, 174, 166)
+
+
+def _look():
+    """engine3d.look profile of the current map."""
+    return "m4_station" if _station() else "m4_street"
+
 
 WALL_H = {"border": 4.2, "filler": 6.5, "station": 8.2, "cordon": 2.0, "build": 2.9, "weak": 2.9}
 _STYLE = {"row": ("brick", (84, 62, 52), (110, 92, 80)),
@@ -215,7 +222,8 @@ def render_world(surface, v):
                     if p is not None and not STATE.player_dead else [])
             r.flush_to(surface, bg=VOID, post={
                 "bloom": 0.24, "bloom_knee": 0.98,
-                "grade3d": (v, _night_lights() + dyn + cone, AMBIENT_STATION if station else AMBIENT_STREET),
+                "grade3d": look.grade(_look(), v, _night_lights(), dyn + cone,
+                                      AMBIENT_STATION if station else AMBIENT_STREET),
                 "char_lift": 0.85,
             })
             return True
@@ -1078,7 +1086,8 @@ def _draw_walls(r):
         zone = _cut_zone_for(full)
         along_x = w >= h
         n = w if along_x else h
-        levels = [min(_cut(zone, snap, c0 + i, r0 + j, shop) for j in range(h)) if along_x else
+        levels = [1.0] * n if not shop and _m1._box_up(zone, c0, r0, w, h, ("m4",)) else [
+                  min(_cut(zone, snap, c0 + i, r0 + j, shop) for j in range(h)) if along_x else
                   min(_cut(zone, snap, c0 + j, r0 + i, shop) for j in range(w)) for i in range(n)]
         i = 0
         while i < n:
@@ -1495,12 +1504,29 @@ def _draw_cast(r, flashes, tm):
 
 # ── fx ─────────────────────────────────────────────────────────────────
 
+def _supply_mesh():
+    """A dropped load: three planks strapped together."""
+    from engine3d import Mesh, box
+    m = Mesh()
+    for i in range(3):
+        m.add(box(0.62, 0.07, 0.2, (142 - 10 * i, 106 - 8 * i, 64 - 6 * i), center=(0.02 * i, 0.04 + 0.08 * i, 0.0)))
+    for dx in (-0.18, 0.18):
+        m.add(box(0.05, 0.27, 0.23, (56, 64, 46), center=(dx, 0.12, 0.0)))
+    return m
+
+
 def _draw_fx(r, flashes, tm):
     from core.config import C_BULLET
+    from engine3d import m_apply, m_mul, rot_x, rot_y
     t = _now_s()
     for pu in STATE.pickups:
         x, _, z = to3(pu[0], pu[1])
         bob = 0.06 * math.sin(t * 3 + pu[0])
+        if len(pu) > 2 and pu[2] == "supply":
+            _put(r, _mesh(("pickup", "supply"), _supply_mesh), (x, 0.2 + bob, z),
+                 yaw=(t * 60.0 + pu[0]) % 360.0)
+            r.add_sprite((x, 0.3, z), _glow((232, 190, 96), 0.3, tm, 0.35, 14), layer=_fx_layer())
+            continue
         kind = "bandage" if (pu[2] if len(pu) > 2 else "bandage") == "bandage" else "mag"
         _put(r, _mesh(("pickup", kind), lambda k=kind: _m1._pickup_mesh(k)), (x, 0.25 + bob, z),
              yaw=(t * 60.0 + pu[0]) % 360.0)
@@ -1533,6 +1559,17 @@ def _draw_fx(r, flashes, tm):
             _m1._fire(r, (x + math.cos(a) * d, 0.0, z + math.sin(a) * d), tm, int(fz.x) + i, size,
                       glow=(i == 0), smoky=(i == 0), bed=False, embers=(i == 0), heat=heat)
         flashes.append({"pos": (x, 1.0, z), "color": FIRE, "intensity": heat, "range": 4.0 + rad})
+    for b in STATE.thrown_bottles:
+        bt = b["t"]
+        p = to3(b["x"], b["y"], 0.9 + math.sin(bt * math.pi) * 1.2)
+        yaw = td.yaw_of(math.degrees(math.atan2(b["ty"] - b["start_y"], b["tx"] - b["start_x"])))
+        mesh, flame = _m1._molotov()
+        pitch = (b.get("spin", 0) + bt * 540) % 360.0
+        _put(r, mesh, p, yaw=yaw, pitch=pitch)
+        fx, fy, fz = m_apply(m_mul(rot_y(yaw), rot_x(pitch)), flame)
+        r.add_sprite((p[0] + fx, p[1] + fy, p[2] + fz), _glow((255, 140, 40), 0.22, tm, 1.0, 16),
+                     layer=_fx_layer())
+        r.add_sprite((p[0], 0.02, p[2]), td.shadow(0.16, alpha=120), layer=0)
     for laser in getattr(STATE, "m4_lasers", []) or []:
         a = max(0.0, min(1.0, laser.get("life", 0) / 45.0))
         p0 = to3(laser["from"][0], laser["from"][1], AIM_H + 0.2)
@@ -1628,7 +1665,7 @@ def _lamp_lights(r, v, flashes, tm):
     near.sort(key=lambda e: e[0])
     lights = [e[1] for e in near[:max(0, 64 - len(flashes))]]
     r.set_pools(pools)
-    r.set_lights(flashes[:64] + lights, cap=64)
+    r.set_lights(flashes[:64] + look.lamps(_look(), lights), cap=64)
     return flashes + lights, mist_lamps
 
 

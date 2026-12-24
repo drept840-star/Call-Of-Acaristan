@@ -4,6 +4,8 @@ budget_tokens: 1000
 ---
 # STATUS — first-try
 
+Short 07 One Line of Python revision 3 (38.6s visual-fix pass) is local in outputs/Meanwhile/07_Python/, with revision 2 in work/v2/. It also fixed detached rotor-tip markers in src/cutscenes/m6world3d.py::helicopter. No publishing.
+
 Short 06 Graphics to Low revision 4 (37.6s pacing edit) is local in outputs/Meanwhile/06_Degradation/. See docs/DEVLOG_01_HANDOFF.md and docs/ARCHITECTURE_MAP.md. No publishing or game changes.
 
 Short 05 uses outputs/Meanwhile/05_Realism/work/realism.py, takes.py, mix5.py and delivery.py. Local production, no publication. The driving test is a sketch.

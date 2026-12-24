@@ -284,13 +284,19 @@ M6_MID_CUTSCENES = {
 }
 
 # Post-exfil finale (after boarding Maru's gunship in Yard3D Phase 3):
-# cabin shot -> exterior maru_gunship.glb liftoff & north away-turn -> card.
+# yard3d has already played the boarding and the lift-off; the film carries the
+# same scene on (missions.m6.yard_exit): seen from the tracks, then the yard
+# falling away under the bay, then the card.  It fades itself out, and it
+# keeps the yard's own grade so the hand-over does not show.
 mission6_ending_shots = [
     {"scene": "m6_helicopter", "speaker": "", "text": "",
      "lighting": (6, 9, 15), "min_ms": 8800, "auto_advance": True,
-     "quiet_ui": True, "hard_cut_in": True,
-     "cues": [(200, "m6_heli_bed", 0.5), (600, "m6_wind_gust", 0.35),
-              (2900, "m6_heli_door", 0.6), (4800, "m6_heli_away", 0.55)]},
+     "quiet_ui": True, "hard_cut_in": True, "hard_cut": True,
+     "self_graded": True,
+     "cues": [(0, "m6_heli_away", 0.5), (350, "m6_report_far", 0.5),
+              (1300, "m6_report_far", 0.4), (2500, "m6_report_far", 0.35),
+              (3700, "m6_wind_gust", 0.5), (4500, "m6_tink", 0.35),
+              (5200, "m6_report_far", 0.2), (6100, "m6_breath", 0.4)]},
     {"scene": "title_card", "speaker": "",
      "text": "WHITEOUT\nTHE LAST SIGNAL",
      "lighting": (4, 6, 10), "min_ms": 2200},
@@ -310,3 +316,12 @@ try:  # pragma: no cover - registration is exercised by the smoke test
     from cutscenes import m6films as _m6films  # noqa: F401,E402
 except Exception as _m6_films_err:  # keep M6 importable without a 3D stack
     _m6films = None
+
+
+def _draw_finale(surface, ms):
+    from . import yard3d        # lazy: yard3d loads after meta
+    yard3d.draw_finale(surface, ms)
+
+
+if _m6films is not None:
+    _m6films.finale = _draw_finale

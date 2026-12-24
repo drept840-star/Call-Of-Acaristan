@@ -14,6 +14,7 @@ import math
 import os
 import random
 
+from engine3d import look as _look
 import pygame
 
 from core.config import (
@@ -249,6 +250,7 @@ def _draw_booth_shot(surface, t, kind):
     _m5.set_cam(r, t, eye, tgt, fov, hh=0.012, seed=81)
     buf.fill((9, 9, 14))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
     _add(r, _monitor_screens_mesh(mode, t))
 
@@ -359,6 +361,7 @@ def _draw_nation_3d(surface, t):
     _m5.night_sky(r, buf, t, (6, 10, 18), (14, 26, 26), stars=24, clouds=2,
                   sodium=(28, 54, 42), mist=(12, 22, 22))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
 
     # Crowd of silhouetted citizens stopped on the wet street staring up at the Vostral

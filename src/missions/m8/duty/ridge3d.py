@@ -1437,6 +1437,42 @@ class RidgeScene:
                          _fx.glow((255, 84, 46), 0.65, int(tm), flicker=0.14, intensity=0.9, max_px=18),
                          layer=_fx.FX_LAYER)
 
+        # The surround is blurred to a quarter size: figures 117 m away are a few
+        # smeared pixels there, so only the scope view poses them.
+        if not peripheral:
+            self._populate_pad_cast(r, tm)
+
+        rp = self.rescue_pos()
+        r_yaw = 135.0 if self._abort_t >= 0.0 else (_yaw_to(rp, PAD) if self.fail_t < 0.0 else 30.0)
+        r_pitch = -12.0 if self._abort_t >= 0.0 else -4.0
+        r_roll = 18.0 if self._abort_t >= 0.0 else 0.0
+        CS.put_helicopter(r, rp, r_yaw, r_pitch, r_roll,
+                          (tm * 1.5) % 360.0, (tm * 2.4) % 360.0)
+        r.add_sprite((rp[0], rp[1] - 0.4, rp[2]), _fx.glow((240, 244, 255), 1.2, int(tm), pulse=0.3),
+                     layer=_fx.FX_LAYER)
+
+        if not peripheral:
+            self._draw_bullet(r, tm)
+        self._draw_ridge_snow(r, tm, origin=cam_eye, yaw=cam_yaw)
+
+        mf_age = self._cap_real - self.muzzle_flash_t
+        if 0.0 <= mf_age < 0.08:
+            basis = m_mul(rot_y(self.yaw), rot_x(-self.pitch))
+            fp = v_add(EYE, m_apply(basis, (0.06, -0.07, 0.85)))
+            rad_f = 0.48 if self._flash_reduction() else 0.85
+            r.add_sprite(fp, _fx.flash(int(mf_age * 1000.0), (255, 224, 165), rad_f, 80), layer=_fx.FX_LAYER)
+
+        if not peripheral and ie < 0.72:
+            sy, sp = self.sway()
+            ryaw = self.yaw + sy - 10.0 * (1.0 - ie)
+            rpitch = self.pitch + sp - 14.0 * (1.0 - ie)
+            basis = m_mul(rot_y(ryaw), rot_x(-rpitch))
+            off_l = (0.14 * (1.0 - ie), -0.14 * (1.0 - ie) - 0.04, 0.42 - 0.14 * ie)
+            r_pos = v_add(EYE, m_apply(basis, off_l))
+            CS.put(r, "m8d_ridge_intro_rifle", _intro_rifle_mesh, r_pos, ryaw, rpitch, 0.0)
+
+    def _populate_pad_cast(self, r, tm):
+        """Everyone on the pad, their weapons, wounds, breath and dropped props."""
         self._draw_gore_world(r, tm)
 
         p_pos, p_yaw, p_pose = self.pres_spot()
@@ -1461,8 +1497,9 @@ class RidgeScene:
         if not u_hit:
             u_hum = _w.hum("ucilev")
             mob_fast = bool(getattr(r, "_mobile_fast", False))
-            # Cache Ucilev's iterative 2-arm IK hold (~8 Hz on mobile, per-frame on desktop)
-            u_bucket = int(tm // 125) if mob_fast else int(tm)
+            # Cache Ucilev's iterative 2-arm IK hold (~8 Hz on mobile, 15 Hz on desktop:
+            # he only breathes, 117 m away)
+            u_bucket = int(tm // (125 if mob_fast else 66))
             u_key = (u_pos, round(u_yaw, 2), u_bucket)
             u_cached = getattr(self, "_u_hold_cache", None)
             if u_cached is not None and u_cached[0] == u_key:
@@ -1550,35 +1587,6 @@ class RidgeScene:
                          layer=_fx.FX_LAYER)
 
         self._draw_dropped_props(r, tm)
-
-        rp = self.rescue_pos()
-        r_yaw = 135.0 if self._abort_t >= 0.0 else (_yaw_to(rp, PAD) if self.fail_t < 0.0 else 30.0)
-        r_pitch = -12.0 if self._abort_t >= 0.0 else -4.0
-        r_roll = 18.0 if self._abort_t >= 0.0 else 0.0
-        CS.put_helicopter(r, rp, r_yaw, r_pitch, r_roll,
-                          (tm * 1.5) % 360.0, (tm * 2.4) % 360.0)
-        r.add_sprite((rp[0], rp[1] - 0.4, rp[2]), _fx.glow((240, 244, 255), 1.2, int(tm), pulse=0.3),
-                     layer=_fx.FX_LAYER)
-
-        if not peripheral:
-            self._draw_bullet(r, tm)
-        self._draw_ridge_snow(r, tm, origin=cam_eye, yaw=cam_yaw)
-
-        mf_age = self._cap_real - self.muzzle_flash_t
-        if 0.0 <= mf_age < 0.08:
-            basis = m_mul(rot_y(self.yaw), rot_x(-self.pitch))
-            fp = v_add(EYE, m_apply(basis, (0.06, -0.07, 0.85)))
-            rad_f = 0.48 if self._flash_reduction() else 0.85
-            r.add_sprite(fp, _fx.flash(int(mf_age * 1000.0), (255, 224, 165), rad_f, 80), layer=_fx.FX_LAYER)
-
-        if not peripheral and ie < 0.72:
-            sy, sp = self.sway()
-            ryaw = self.yaw + sy - 10.0 * (1.0 - ie)
-            rpitch = self.pitch + sp - 14.0 * (1.0 - ie)
-            basis = m_mul(rot_y(ryaw), rot_x(-rpitch))
-            off_l = (0.14 * (1.0 - ie), -0.14 * (1.0 - ie) - 0.04, 0.42 - 0.14 * ie)
-            r_pos = v_add(EYE, m_apply(basis, off_l))
-            CS.put(r, "m8d_ridge_intro_rifle", _intro_rifle_mesh, r_pos, ryaw, rpitch, 0.0)
 
     def _dynamic_lights(self, close_cine=False):
         """Combine pad lights with two shadow-casting volumetric spots (escort truck + rescue chopper)."""
@@ -1679,23 +1687,28 @@ class RidgeScene:
                 self._periph_state = (self.yaw, self.pitch, self.t)
             surface.blit(blur_out, (0, 0))
         else:
-            periph_surf = _get_surf("periph", WIDTH, HEIGHT)
+            blur_m = _get_surf("blur_m", WIDTH // 4, HEIGHT // 4)
+            blur_out = _get_surf("blur_out", WIDTH, HEIGHT)
             need_periph = is_gl or self._periph_state is None or (
                 abs(self.yaw - self._periph_state[0]) > 0.25
                 or abs(self.pitch - self._periph_state[1]) > 0.25
                 or (self.t - self._periph_state[2]) > 0.18
             )
             if need_periph:
-                r = DS.ridge_frame(PAD, EYE, tgt, PERIPH_FOV, t=int(tm), lights=lights, pools=pools)
+                # no shadow maps for a view that is blurred away
+                r = DS.ridge_frame(PAD, EYE, tgt, PERIPH_FOV, t=int(tm), lights=lights, pools=pools,
+                                   shadows=not is_gl, scale=0.5)
                 self._populate_world(r, tm, ie, peripheral=True)
-                DS.ridge_present(r, periph_surf)
+                # Soft optical defocus keeping the snowy canyon readable outside the tube:
+                # resolved straight to the blur's quarter size, then stretched.
+                if is_gl:
+                    DS.ridge_present(r, blur_m)
+                else:
+                    periph_surf = _get_surf("periph", WIDTH, HEIGHT)
+                    DS.ridge_present(r, periph_surf)
+                    pygame.transform.smoothscale(periph_surf, (WIDTH // 4, HEIGHT // 4), blur_m)
+                pygame.transform.smoothscale(blur_m, (WIDTH, HEIGHT), blur_out)
                 self._periph_state = (self.yaw, self.pitch, self.t)
-
-            # Soft natural optical defocus keeping the snowy Carpathian canyon readable outside the tube
-            blur_m = _get_surf("blur_m", WIDTH // 4, HEIGHT // 4)
-            blur_out = _get_surf("blur_out", WIDTH, HEIGHT)
-            pygame.transform.smoothscale(periph_surf, (WIDTH // 4, HEIGHT // 4), blur_m)
-            pygame.transform.smoothscale(blur_m, (WIDTH, HEIGHT), blur_out)
             surface.blit(blur_out, (0, 0))
             periph_dim = _get_periph_tint()
             surface.blit(periph_dim, (0, 0), special_flags=pygame.BLEND_RGB_MULT)
@@ -2004,6 +2017,14 @@ def _get_hud_surf():
 def _lens_alpha(rad):
     """Silky circular glass-cutout & optical edge vignette mask (zero stepping)."""
     m = _LENS_ALPHA.get(rad)
+    base = int(HEIGHT * 0.42)
+    if m is None and rad != base:
+        # raising the scope asks for a new radius every frame: stretch the finished mask
+        m = pygame.transform.smoothscale(_lens_alpha(base), (rad * 2, rad * 2))
+        if len(_LENS_ALPHA) > 20:
+            _LENS_ALPHA.clear()
+            _LENS_WORK.clear()
+        _LENS_ALPHA[rad] = m
     if m is None:
         if len(_LENS_ALPHA) > 20:
             _LENS_ALPHA.clear()

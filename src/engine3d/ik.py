@@ -84,6 +84,36 @@ def _root(hum, p, pos, yaw):
     return hum.pose_world(p, pos, yaw, rifle_on=False)[2]
 
 
+def _fixed_root(hum, p, pos, yaw, side):
+    """``_root`` when no ``side`` arm pose can change it, else None.
+
+    Ground contact puts the body's lowest point at pos y + lift. A shoulder
+    further above that than the whole arm reaches can never be the contact."""
+    if "_places" in p:
+        return None
+    root = _root(hum, p, pos, yaw)
+    sc = hum._scale
+    sh = m_apply(_torso(p, _body(p, yaw)), (hum._sh * (-1 if side == "l" else 1) * sc, 0.5 * sc, 0.0))
+    r = hum._part_r
+    reach = max(r["uarm"], r["uarm_acc"], UARM + r["farm"]) * sc
+    return root if root[1] + sh[1] - reach > pos[1] + p["lift"] else None
+
+
+def _arm_joints(hum, p, S, root, side):
+    """World (shoulder, elbow, hand) of ``side`` for torso frame ``S`` (scaled):
+    the same maths as ``Humanoid._placements`` without the rest of the body."""
+    sx = -1 if side == "l" else 1
+    sh = _add(root, m_apply(S, (hum._sh * sx, 0.5, 0.0)))
+    U = m_mul(S, m_mul(rot_z(p[side + "sh_r"] * sx),
+                       m_mul(rot_x(-p[side + "sh_p"]), rot_y(p.get(side + "sh_y", 0.0)))))
+    el = (sh[0] - U[1] * UARM, sh[1] - U[4] * UARM, sh[2] - U[7] * UARM)
+    a = math.radians(-p[side + "el"])
+    c, s = math.cos(a), math.sin(a)
+    return sh, el, (el[0] - (U[1] * c + U[2] * s) * FARM,
+                    el[1] - (U[4] * c + U[5] * s) * FARM,
+                    el[2] - (U[7] * c + U[8] * s) * FARM)
+
+
 def _aim_zx(w, d, cur_a, cur_p):
     """Angles (A, P) in degrees with Rz(A) . Rx(-P) . w == d.
 
@@ -116,12 +146,12 @@ def shoulder_world(hum, pose, pos, yaw, side):
     return (sh[0] + root[0], sh[1] + root[1], sh[2] + root[2])
 
 
-def _arm_once(hum, p, pos, yaw, side, target, pole):
+def _arm_once(hum, p, pos, yaw, side, target, pole, root=None):
     sc = hum._scale
     sx = -1 if side == "l" else 1
     Q = _torso(p, _body(p, yaw))          # orthonormal: scale is applied below
     Qt = _t(Q)
-    root = _root(hum, p, pos, yaw)
+    root = root or _root(hum, p, pos, yaw)
     sh = m_apply(Q, (hum._sh * sx * sc, 0.5 * sc, 0.0))
     # target in torso-local, unscaled metres, shoulder at the origin
     d = _scale(m_apply(Qt, _sub(_sub(target, root), sh)), 1.0 / sc)
@@ -159,15 +189,17 @@ def _add(a, b):
     return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
 
 
-def solve_arm(hum, pose, pos, yaw, side, target, pole=None):
+def solve_arm(hum, pose, pos, yaw, side, target, pole=None, root=None):
     """-> pose copy whose ``side`` hand joint sits on world ``target``.
 
     ``pole`` is a torso-local direction (+x = the rig's right, +y up,
     +z forward) the elbow bends toward; the default points down, out and
-    a little back, like a relaxed arm."""
+    a little back, like a relaxed arm. ``root`` (from ``_fixed_root``) skips
+    the ground-contact re-solve."""
     p = _full(pose)
-    for _ in range(_PASSES):
-        _arm_once(hum, p, pos, yaw, side, target, pole)
+    root = root or _fixed_root(hum, p, pos, yaw, side)
+    for _ in range(1 if root else _PASSES):
+        _arm_once(hum, p, pos, yaw, side, target, pole, root)
     return _strip(p, pose)
 
 

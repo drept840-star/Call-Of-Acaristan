@@ -607,7 +607,7 @@ class M6TrainAudio:
             "reload", "m6_rifle_crack", "m6_breath", "m6_tink", "m6_whiz",
             "m6_headshot", "m6_body_thud", "m6_truck_arrive", "m6_tailgate",
             "m6_door_creak", "m6_tinnitus", "m6_report_far", "m6_doors_close",
-            "m6_train_depart", "m6_train_idle", "m6_wind_bed",
+            "m6_train_depart", "m6_train_idle", "m6_wind_bed", "m6_heli_bed",
             "m6_barrel_boom", "m6_flare_pop", "m6_train_horn", "m6_steam_hiss",
             "m6_cover_hit", "m6_heavy_shot", "m6_marksman_crack", "m6_glass_pop",
             "sniper_crack", "m8_cloth_1", "m8_bolt_cycle", "m6_rifle_rack",
@@ -626,7 +626,8 @@ class M6TrainAudio:
     def warm(self):
         """Synthesise every sound this scene can play (called from the
         scene's load-time warm-up, never during the fight)."""
-        for name in self.WARM:
+        # the ending film cuts in on a live frame: its sounds load here too
+        for name in dict.fromkeys(self.WARM + STEMS + FOLEY):
             try:
                 self.manager.get_sound(name)
             except Exception:
@@ -646,6 +647,33 @@ class M6TrainAudio:
             if ch is not None:
                 self._apply_loop_gain(name, gain)
                 self.loops[name] = ch
+
+    def loop(self, name, gain):
+        """Keep loop ``name`` running at ``gain``; cheap enough per frame."""
+        if self.closed or self.paused:
+            return
+        ch = self.loops.get(name)
+        sound = self.manager.get_sound(name)
+        if sound is None:
+            return
+        if ch is None or not ch.get_busy() or ch.get_sound() is not sound:
+            try:
+                ch = sound.play(loops=-1)
+            except Exception:
+                ch = None
+            if ch is None:
+                self.loops.pop(name, None)
+                return
+            self.loops[name] = ch
+        self._apply_loop_gain(name, gain)
+
+    def end_loop(self, name):
+        ch = self.loops.pop(name, None)
+        if ch is not None:
+            try:
+                ch.stop()
+            except Exception:
+                pass
 
     def _apply_loop_gain(self, name, gain):
         ch = self.loops.get(name)

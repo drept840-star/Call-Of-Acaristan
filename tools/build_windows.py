@@ -27,7 +27,7 @@ NAME = "Call of Acaristan"
 LAUNCHER_NAME = "Call of Acaristan Launcher"
 SEP = ";" if os.name == "nt" else ":"
 
-_SKIP_DIRS = {"__pycache__", ".git", "graphify-out", "_RETAKES", "TRAILER", "ANNOUNCE_25D"}
+_SKIP_DIRS = {"__pycache__", ".git", "graphify-out", "_RETAKES", "TRAILER", "ANNOUNCE_25D", "SHORTS", "DEVLOOGG"}
 _SKIP_SUFFIXES = (".pyc", ".pyo", ".pdf", ".blend", ".blend1")
 _SKIP_FILES = {"m3cell_balaceanu_patch.py"}
 
@@ -112,7 +112,11 @@ def _collect_src_bundle():
 def _write_spec(spec_path, assets_stage, game_icon, launcher_icon,
                 game_hidden, launcher_hidden, src_datas):
     src_dir = os.path.join(ROOT, "src")
-    game_script = os.path.join(ROOT, "acaristan.py")
+    # Build from a copy: PyInstaller searches the entry script's folder first, and
+    # from the repo root `import launcher` finds launcher.py, not src/launcher.
+    game_script = os.path.join(os.path.dirname(spec_path), "_ca_game_entry.py")
+    os.makedirs(os.path.dirname(spec_path), exist_ok=True)
+    shutil.copyfile(os.path.join(ROOT, "acaristan.py"), game_script)
     # The dev entry point is launcher.py, but a frozen EXE whose entry module is
     # named "launcher" shadows the src/launcher package on import. Use a
     # generated shim with a unique module name so `import launcher` resolves to
@@ -367,6 +371,13 @@ def main(argv):
         if not os.path.isfile(req_exe):
             print("BUILD CHECK FAILED: %s not built" % req_exe)
             return 1
+
+    from PyInstaller.archive.readers import CArchiveReader
+    archive = CArchiveReader(game_exe)
+    pyz = next(n for n in archive.toc if n.endswith(".pyz"))
+    if "launcher.updater" not in archive.open_embedded_archive(pyz).toc:
+        print("BUILD CHECK FAILED: src/launcher missing from the game EXE (menu version, multiplayer version gate)")
+        return 1
 
     found = []
     for exe in ("bore.exe", "playitd.exe"):

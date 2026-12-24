@@ -20,6 +20,7 @@ import pygame
 
 from core.config import C_ORANGE, HEIGHT, TILE_SIZE, WIDTH, font_terminal_small
 from engine.core import now_ms as _now_ms
+from engine3d import look
 from game import topdown3d as td
 from game.topdown3d import K, to3
 
@@ -113,7 +114,7 @@ def draw(ws, surface, fcx, fcy):
         if getattr(r, "backend", "") == "gl":
             r.flush_to(surface, bg=VOID, post={
                 "bloom": 0.22, "bloom_knee": 0.98,
-                "grade3d": (v, _grade_lights(ws), _ambient(ws)),
+                "grade3d": look.grade("walk", v, _grade_lights(ws), (), _ambient(ws)),
                 "char_lift": 0.85,
             })
             _cache["view"] = v
@@ -562,7 +563,7 @@ def _lights(ws, r, v, flashes, tm):
     near.sort(key=lambda e: e[0])
     r.set_pools(pools)
     picked = [e[1] for e in near[:max(0, 64 - len(flashes))]]
-    r.set_lights(flashes + picked, cap=64)
+    r.set_lights(flashes + look.lamps("walk", picked), cap=64)
     return flashes + picked + extra, mist_lamps
 
 

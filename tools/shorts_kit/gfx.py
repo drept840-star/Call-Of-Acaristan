@@ -66,12 +66,19 @@ def glow(x, y, z, color=(255, 190, 112), gain=.9, reach=3.0):
 
 
 def light(look, name="day", lum=1.0, extra=(), shade=.2):
-    """Light the set round the point the camera looks at. name: day, night or alarm.
+    """Light the set round the point the camera looks at. name: day, night, alarm or hand.
+
+    hand is the one to use for a new Short: moonlight plus only the lamps you pass, and they tint a surface instead
+    of painting over it, so black stays black. The other three wash dark clothes out close to a lamp.
 
     shade is the cast shadow. Keep it low indoors: the roof shades the whole room, faces included."""
     x, y, z = look
+    R.light_albedo, R.light_gain = name == "hand", 2.0
     warm, cold = (255, 190, 112), (150, 205, 255)
-    if name == "day":
+    if name == "hand":
+        lamps = []
+        R.light = Light(direction=(-.46, .7, .62), ambient=.4 * lum, diffuse=.5 * lum, sky=.18, tint=(.88, .94, 1.07))
+    elif name == "day":
         lamps = [glow(-1.1, y + 1.5, z + 1, warm, .8 * lum, 3.6), glow(1.3, y + .7, z - 1.1, cold, .85 * lum, 2.8),
                  glow(0, 2.6, -6.4, (214, 232, 255), .9 * lum, 4.2)]
         R.light = Light(direction=(-.46, .7, .62), ambient=.36 + .24 * lum, diffuse=.36 + .32 * lum, sky=.17,

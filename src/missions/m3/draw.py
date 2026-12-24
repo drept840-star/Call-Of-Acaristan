@@ -8367,10 +8367,19 @@ def _draw_volkov_in_game(surface, draw_x, draw_y, angle, kick_phase=0,
 from core.cutscene_registry import register_scene_renderers as _register_takes  # noqa: E402
 from engine.text import T as _T  # RPE6 Phase 4 text table
 
+
+def _staged_archives_take(phase):
+    def draw(surface, t):
+        from cutscenes import m3archives3d  # lazy: optional 3D stack
+        if not m3archives3d.draw("m3_archives_ingame_" + phase, surface, t):
+            draw_archives_transition_cinematic(surface, t, phase)
+    return draw
+
+
 _register_takes({
-    "m3_archives_ingame_enter": lambda surface, t, _p="enter": draw_archives_transition_cinematic(surface, t, _p),
-    "m3_archives_ingame_join": lambda surface, t, _p="join": draw_archives_transition_cinematic(surface, t, _p),
-    "m3_archives_ingame_reveal": lambda surface, t, _p="reveal": draw_archives_transition_cinematic(surface, t, _p),
+    "m3_archives_ingame_enter": _staged_archives_take("enter"),
+    "m3_archives_ingame_join": _staged_archives_take("join"),
+    "m3_archives_ingame_reveal": _staged_archives_take("reveal"),
     "m3_vostral_case_open": lambda surface, t, _p="open": draw_vostral_pickup_cinematic(surface, t, _p),
     "m3_vostral_take": lambda surface, t, _p="take": draw_vostral_pickup_cinematic(surface, t, _p),
     "m3_vostral_confirm": lambda surface, t, _p="confirm": draw_vostral_pickup_cinematic(surface, t, _p),

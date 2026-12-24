@@ -64,5 +64,39 @@ class PacerTest(unittest.TestCase):
         self.assertAlmostEqual(p.wait(), 0.2, places=3)   # + the first sleep's overshoot
 
 
+    def test_screen_rate_runs_between_steps(self):
+        from engine.core.clock import Clock
+        f, frames = _Fake(), 750
+        p, clock, steps, alphas = Pacer(f.clock, f.sleep), Clock(), [], []
+        p.set_screen_hz(75)
+        t0 = f.t
+        for _ in range(frames):
+            steps.append(clock.advance(p.wait()))
+            alphas.append(clock.alpha)
+            f.t += 0.008
+        self.assertAlmostEqual(frames / (f.t - t0), 75.0, delta=0.5)
+        self.assertAlmostEqual(sum(steps), 600, delta=2)          # still 60 game steps a second
+        self.assertEqual(set(steps), {0, 1})
+        self.assertTrue(all(0.0 <= a <= 1.0 for a in alphas))
+
+    def test_heavy_frames_at_screen_rate_keep_game_speed(self):
+        f = _Fake()
+        p = Pacer(f.clock, f.sleep)
+        p.set_screen_hz(75)
+        total = 0.0
+        for _ in range(400):
+            total += p.wait()
+            f.t += 0.0150                                         # fits 60, not 75
+        self.assertAlmostEqual(total, f.t, delta=0.03)
+
+    def test_screen_rate_off_is_60_again(self):
+        f = _Fake()
+        p = Pacer(f.clock, f.sleep)
+        p.set_screen_hz(75)
+        p.wait()
+        p.set_screen_hz(0)
+        self.assertAlmostEqual(p.wait(), STEP, places=9)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -129,9 +129,11 @@ EXPRESSIONS = {
 
 def mouth_flap(t_ms: int, seed: int = 0) -> float:
     """Deterministic talking mouth opening 0..1 (closed-form, seeded)."""
-    ph = (t_ms + seed * 137) % 360
-    v = math.sin(ph * 0.11) * 0.5 + math.sin(ph * 0.043 + 1.7) * 0.5
-    return max(0.0, min(1.0, 0.25 + v * 0.75))
+    # Two unrelated syllable rates (about 4.3 and 2.7 Hz): slow enough to read
+    # at 30 fps, and the pattern does not visibly repeat.
+    a = t_ms + seed * 137
+    v = math.sin(a * 0.027) * 0.5 + math.sin(a * 0.017 + 1.7) * 0.5
+    return max(0.0, min(1.0, 0.35 + v * 0.75))
 
 
 def solve_look(eye, target, body_yaw_deg: float):
@@ -468,7 +470,20 @@ class Humanoid:
         if not masked:
             mc = mix(skin, (60, 20, 20), .35)
             curve, mw = exp["mouth_curve"], 0.07 * exp["mouth_w"]
-            if curve == 0.0 and open_h <= 0.001:
+            if open_h > 0.001:
+                # One dark silhouette hanging from the lip line. Lip segments
+                # drawn over the opening read as a second mouth.
+                dark = (61, 26, 22)
+                tall = 0.010 + 0.027 * open_h
+                wide = (0.067 - 0.008 * open_h) * exp["mouth_w"]
+                face.append(box(wide, tall, 0.004, dark,
+                                center=(0, 0.066 - tall / 2, 0.122), skip=flat))
+                if curve:       # corners join the opening: up = smile, down = frown
+                    for sx_ in (-1, 1):
+                        face.append(box(0.010, 0.010, 0.004, dark,
+                                        center=(sx_ * (wide / 2 + 0.004), 0.061 + min(curve, 0.005), 0.122),
+                                        skip=flat))
+            elif curve == 0.0:
                 face.append(box(0.07, 0.014, 0.004, mc, center=(0, 0.06, 0.122), skip=flat))
             else:
                 face.append(box(mw * 0.52, 0.011, 0.004, mc,
@@ -476,10 +491,6 @@ class Humanoid:
                 for sx_ in (-1, 1):
                     face.append(box(mw * 0.3, 0.009, 0.004, mc,
                                     center=(sx_ * mw * 0.38, 0.06 + curve, 0.122),
-                                    skip=flat))
-                if open_h > 0.001:
-                    face.append(box(mw * 0.55, 0.006 + 0.026 * open_h, 0.004,
-                                    (52, 22, 20), center=(0, 0.055, 0.1215),
                                     skip=flat))
         if s.get("glasses"):
             gc = s["glasses"]
@@ -559,11 +570,12 @@ class Humanoid:
         """Switch face expression / talking mouth (P11 step 8).
 
         Rebuilds only the face decal parts; body templates are untouched.
+        The opening snaps to quarters: the GL backend keeps one mesh per step.
         """
         if name is not None:
             self._expression = str(name)
         if mouth_open is not None:
-            self._mouth_open = max(0.0, min(1.0, float(mouth_open)))
+            self._mouth_open = round(max(0.0, min(1.0, float(mouth_open))) * 4) / 4
         face, face2, _masked = self._face_parts()
         self._parts["face"] = self._flatten(face)
         self._parts["face2"] = self._flatten(face2)

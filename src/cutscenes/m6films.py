@@ -22,6 +22,7 @@ this module); it reads the current shot through ``core.cutscene_registry``.
 import math
 import random
 
+from engine3d import look as _scene_look
 import pygame
 
 from core.config import HEIGHT, SCENE_BOT, SCENE_TOP, WIDTH, font_terminal_small
@@ -117,11 +118,6 @@ def _shot_text():
 # east, pedal-turns nose-west over the shelf so the door faces the crossing
 # (m6world3d.crossing_far, 80-100 m north) and settles to a ~2 m hover;
 # Biribel drops off the sill into the powder and walks north.
-_PICKUP_XZ = (-2.0, 15.5)
-_PICKUP_GROUND = _w.height_at(*_PICKUP_XZ)
-# Door toward the runner from the east, tail pointed back between the lot
-# lamps and the hut: the 6.2 m disc and the boom clear the compound.
-_PICKUP_YAW = -30.0
 _HOVER_XZ = (-1.0, -47.55)
 _LZ_GROUND = _w.height_at(*_HOVER_XZ)
 _HOVER_Y = _LZ_GROUND + 1.96            # skid bottom (y + 0.045) ~2 m over the shelf
@@ -355,16 +351,6 @@ def heli_depart(t):
             _HELI_BANK - 6.0 * math.sin(math.pi * turn), 9.0 * q2)
 
 
-def pickup_pos(t):
-    """The Huey coming down into the customs lot, then holding at the skid."""
-    k = _w.ease5(t, 0, 3200)
-    bob = 0.08 * math.sin(t * 0.0016) + 0.03 * math.sin(t * 0.0031 + 1.2)
-    sway = 0.25 * math.sin(t * 0.0011 + 0.4)
-    return (_PICKUP_XZ[0] + sway,
-            _PICKUP_GROUND + 0.75 + 8.5 * (1.0 - k) + bob,
-            _PICKUP_XZ[1] + 0.18 * math.sin(t * 0.0009 + 2.0))
-
-
 def heli_at(scene, t):
     """Airframe placement ``scene`` draws at ``t`` -> (pos, yaw, bank, pitch);
     None for sets without a helicopter.  The probe and tests read this."""
@@ -378,26 +364,6 @@ def heli_at(scene, t):
         return jump_heli(t), hover_yaw(t), hover_bank(t), 0.0
     if scene == "m6_insert_ground":
         return heli_depart(t)
-    if scene == "m6_helicopter":
-        t = min(t, 8800)
-        if t < 4400:
-            k = _w.ease5(t, 0, 750)
-            p = pickup_pos(4600)
-            # Cabin shot: open right door turned toward the capital (+z)
-            return ((p[0], p[1] + 0.90 + 0.25 * k, p[2]),
-                    -90.0, -1.5 + 0.4 * math.sin(t * 0.0018), -1.0)
-        # Exterior wide shot: lift off nose-west above the rail yard, then
-        # bank right and climb north away from the capital lights into the hills.
-        q = _w.travel(t, 4400, 4400)
-        p = pickup_pos(4600)
-        base = (p[0], p[1] + 1.15, p[2])
-        s = q * q
-        k = 2.0 * s * (1.0 - s)
-        return ((base[0] - 9.5 * k - 14.0 * s * s,
-                 base[1] + 3.2 * k + 16.0 * s * s,
-                 base[2] - 34.0 * s * s),
-                -90.0 - 95.0 * _w.ease5(t, 4400, 3600),
-                1.5 + 18.0 * math.sin(math.pi * q), -4.5 * q)
     return None
 
 
@@ -551,6 +517,7 @@ def _insert_cabin(surface, t):
              moon=(50, 25.0), sodium=None, seed=33, star_cut=0.25)
     _w.static_scene(r, _RUN_SET)
     r.begin()
+    _scene_look.scene(r, "m6_film")
     _w.run_valley(r, t)
     _w.static_end(r)
     _w.helicopter(r, t, heli, yaw=hyaw, rotor_speed=1.0, bank=hbank,
@@ -802,6 +769,7 @@ def _insert_chase(surface, t):
              moon=(50, 25.0), sodium=None, seed=33, star_cut=0.25)
     _w.static_scene(r, _RUN_SET)
     r.begin()
+    _scene_look.scene(r, "m6_film")
     _w.run_valley(r, t)
     _w.static_end(r)
     _w.helicopter(r, t, heli, yaw=hyaw, rotor_speed=1.0, bank=hbank,
@@ -884,6 +852,7 @@ def _ridge(r, buf, t, seed):
              moon=(25, 24.0), sodium=(54, 36, 24), seed=seed, star_cut=0.3)
     _w.static_scene(r, _RIDGE_SET)
     r.begin()
+    _scene_look.scene(r, "m6_film")
     _w.terrain(r, t)
     _w.crossing_far(r, t)
     _w.dark_hills(r)
@@ -1702,6 +1671,7 @@ def _boxcar_scene(scene):
         _w.night(r, buf, t, top=(5, 8, 15), bot=(20, 27, 42), stars=30,
                  sodium=(52, 36, 24), seed=seed)
         r.begin()
+        _scene_look.scene(r, "m6_film")
         _w.boxcar_interior(r, t, glow=glow)
         cast, nb = boxcar_stage(scene, t, second)
         drawn = [_w.actor(r, a["key"], a["pose"], a["pos"], a["yaw"], t,
@@ -1973,6 +1943,7 @@ def _customs_return(surface, t):
              moon=(28, 0.30), sodium=(60, 40, 26), seed=73)
     _w.static_scene(r, "m6_customs_return")
     r.begin()
+    _scene_look.scene(r, "m6_film")
     _w.terrain(r, t, lights=False)
     _w.border_compound(r, t)
     # the hut's lit doorway, on the side the camera can see
@@ -2009,6 +1980,7 @@ def _customs_terminal(surface, t):
     tgt = (-0.900, 1.553, 1.440)
     _cam(r, t, eye, tgt, 44 - k * 14, hh=0.004, seed=37)
     r.begin()
+    _scene_look.scene(r, "m6_film")
     if getattr(r, "backend", "") == "gl":
         r.char_pop = 0.24
     crt = _w.terminal_office(r, t)
@@ -2050,11 +2022,13 @@ def _head_point(pose, pos, yaw, right=0.0, up=0.0, fwd=0.0, key=_BIRI):
 
 
 def _handset_pose_key(key, pose, pos, yaw, pole=None):
-    """Right hand holding the handset to the right ear -> (pose, ear, mouth)."""
-    ear = _head_point(pose, pos, yaw, right=0.140, up=0.000, fwd=0.010, key=key)
-    mouth = _head_point(pose, pos, yaw, right=0.118, up=-0.125, fwd=0.095, key=key)
-    grip = _head_point(pose, pos, yaw, right=0.175, up=-0.055, fwd=0.045, key=key)
-    return _hand(key, pose, pos, yaw, "r", grip, pole), ear, mouth
+    """Right hand holding the handset to the right ear -> (pose, ear, mouth).
+    The fist closes on the middle of the handle with the elbow down and
+    forward; the earpiece and mouthpiece stay clear of it."""
+    ear = _head_point(pose, pos, yaw, right=0.150, up=0.005, fwd=0.000, key=key)
+    mouth = _head_point(pose, pos, yaw, right=0.128, up=-0.115, fwd=0.150, key=key)
+    grip = _head_point(pose, pos, yaw, right=0.195, up=-0.085, fwd=0.075, key=key)
+    return _hand(key, pose, pos, yaw, "r", grip, pole or (0.30, -1.0, 0.55)), ear, mouth
 
 
 def _handset_pose(pose, pos, yaw):
@@ -2110,7 +2084,19 @@ def _draw_handset(r, hs, joints, yaw, jack=_R_JACK, cord=True):
     if phand is not None:
         # telephone_handset spans X=[-0.13, 0.13]; rotate +90 Y so length aligns with Z
         rot_h = m_mul(m_mul(rot_y(ya), rot_x(pa)), rot_y(90.0))
-        out.add(phand, m=tuple(c * 1.05 for c in rot_h), t=_lerp3(ear, mouth, 0.5))
+        mid = _lerp3(ear, mouth, 0.5)
+        # Held to the ear: the handle's back (+Y) turns to the fist, so the cups
+        # face the head. (The desk pickup grips on the axis and keeps rot_h.)
+        x = tuple(-a / ln for a in ax)
+        b = [joints["rhand"][i] - mid[i] for i in range(3)]
+        along = sum(b[i] * x[i] for i in range(3))
+        b = [b[i] - along * x[i] for i in range(3)]
+        if sum(c * c for c in b) > 0.02 ** 2:
+            y = _unit(b)
+            z = _cross(x, y)
+            rot_h = tuple(v[i] for i in range(3) for v in (x, y, z))
+            mid = tuple(mid[i] + 0.026 * y[i] for i in range(3))
+        out.add(phand, m=tuple(c * 1.05 for c in rot_h), t=mid)
     else:
         col, cap = (64, 70, 52), (48, 52, 40)
         m = Mesh()
@@ -2153,6 +2139,7 @@ def _radio_take(surface, t, variant, seed, tag):
         eye = _lerp3(eye, tgt, 0.12 * _k(t, 0, 6600))
     _cam(r, t, eye, tgt, fov, hh=hh, seed=seed)
     r.begin()
+    _scene_look.scene(r, "m6_film")
     if getattr(r, "backend", "") == "gl":
         r.char_pop = 0.28
     from engine3d.rig import mouth_flap
@@ -2304,6 +2291,7 @@ def _vasile_office_take(surface, t, line):
     tgt = _lerp3((0.25, 1.36, 2.85), (0.25, 1.30, 1.60), turn)
     _cam(r, t, eye, tgt, 42 + 4 * turn, hh=0.008, seed=38)
     r.begin()
+    _scene_look.scene(r, "m6_film")
     if getattr(r, "backend", "") == "gl":
         r.char_pop = 0.28
     _w.vasile_office(r, t)
@@ -2328,6 +2316,7 @@ def _radio_insert(surface, t):
     eye = (-0.82 - k * 0.08, 1.62 - k * 0.03, -0.26 - k * 0.05)
     _cam(r, t, eye, (0.58, 1.24, 1.34), 44, hh=0.004, seed=46)
     r.begin()
+    _scene_look.scene(r, "m6_film")
     if getattr(r, "backend", "") == "gl":
         r.char_pop = 0.26
     from engine3d.core import box
@@ -2365,6 +2354,7 @@ def _maru_insert(surface, t):
     _rig_terminal(r, fill=(-0.45, 0.44, -0.78), lamp=0.65)
     _cam(r, t, (1.28, 1.18, 1.00), (0.74, 1.04, 1.56), 34, hh=0.004, seed=47)
     r.begin()
+    _scene_look.scene(r, "m6_film")
     if getattr(r, "backend", "") == "gl":
         r.char_pop = 0.24
     from engine3d.core import box
@@ -2416,6 +2406,7 @@ def _cut_line(surface, t):
         _cam(r, t, (-0.86, 1.60, -0.22), (0.54, 1.24, 1.32), 44,
              hh=0.004, seed=48)
         r.begin()
+        _scene_look.scene(r, "m6_film")
         if getattr(r, "backend", "") == "gl":
             r.char_pop = 0.26
         from engine3d.core import box
@@ -2444,6 +2435,7 @@ def _cut_line(surface, t):
     _cam(r, t, (-1.38, 1.64, -1.82), (0.44, 1.42, 0.88), 40,
          hh=0.006, seed=49)
     r.begin()
+    _scene_look.scene(r, "m6_film")
     if getattr(r, "backend", "") == "gl":
         r.char_pop = 0.28
     _w.terminal_office(r, t, handset=True)
@@ -2460,323 +2452,13 @@ def _cut_line(surface, t):
     _w.finish(surface, 6313, "THE CALL // CUT", t=t, ps2=True)
 
 
-_PICKUP_ROUTE = {}
-_BENCH = {}
-
-
-def _pickup_route():
-    route = _PICKUP_ROUTE.get("v")
-    if route is None:
-        route = _PICKUP_ROUTE["v"] = _w.path([(9.5, 17.0), (-0.75, 17.3)])
-    return route
-
-
-def _bench_seat(key, x, z, floor_y, upper, yaw=90.0):
-    """Seated rig on a bench: soles on the cabin floor at (x, z), thighs on a
-    seat top ``HELI_BENCH_H`` above it."""
-    h = _w.hum(key)
-    pose = _w.sit_pose(h, _w.HELI_BENCH_H, upper)
-    a = _w.ankles(h, pose, (0.0, floor_y, 0.0), yaw)
-    dx = 0.5 * (a["l"][0] + a["r"][0])
-    dz = 0.5 * (a["l"][2] + a["r"][2])
-    return pose, (x - dx, floor_y, z - dz)
-
-
-def _door_jump_seat(r, L):
-    """Fold-down seat by the door for H2 only: the insertion's door sitter
-    would clip it, so the airframe does not carry it."""
-    from engine3d.core import Mesh
-    m = Mesh()
-    for name, lohi in _w.solids("heli_cabin").items():
-        _w._mesh_solid(m, lohi, (22, 24, 27) if "cushion" in name
-                       else (40, 43, 47))
-    m.verts = [L(*v) for v in m.verts]
-    _w.add(r, m, bias=0.4)
-
-
-def _north_ridge(r):
-    """The dark hills north of the border, on the away-turn."""
-    from engine3d.core import prism
-    for i, (x, z, w, h, d) in enumerate(((38, -44, 42, 21, 26),
-                                        (78, -54, 50, 28, 30),
-                                        (114, -40, 36, 18, 24))):
-        prof = [(x - w, 0.0), (x - w * 0.58, h * 0.30),
-                (x - w * 0.26, h * 0.66), (x - w * 0.04, h * 0.90),
-                (x + w * 0.14, h), (x + w * 0.42, h * 0.62),
-                (x + w * 0.74, h * 0.26), (x + w, 0.0)]
-        _w.add(r, prism(prof, d, (14 + i, 16 + i, 23 + i), z0=z - d / 2))
-
-
-def _turn_ridge(r):
-    """Soft dark hills north-west of the border for the away-turn."""
-    from engine3d.core import prism
-    for i, (x, z, w, h, d) in enumerate(((-30, -30, 38, 17, 24),
-                                        (-72, -36, 46, 24, 28),
-                                        (-112, -28, 34, 15, 22))):
-        n = 14
-        prof = []
-        for j in range(n + 1):
-            u = j / n
-            hh = h * math.sin(math.pi * u) ** 1.2 * (
-                0.78 + 0.22 * math.sin(u * 17.0 + i * 2.3))
-            prof.append((x - w + 2.0 * w * u, hh))
-        _w.add(r, prism(prof, d, (26 + 2 * i, 32 + 2 * i, 50 + 3 * i),
-                        z0=z - d / 2))
-
-
-def _heli_pickup(surface, t):
-    """H1: the Huey comes down into the lot; Biribel runs under the disc."""
-    t = min(t, 4600)
-    r, buf = _w.rend()
-    r.fog, r.fog_start, r.fog_end = (11, 14, 22), 24.0, 150.0
-    heli, hyaw, hbank, hpitch = heli_at("m6_helicopter", t)
-    L = _w.heli_xform(heli, hyaw, hbank, hpitch)
-    from engine3d.core import Light
-    r.light = Light(direction=(-0.30, 0.55, -0.55), ambient=0.23,
-                    diffuse=0.50, sky=0.08, tint=(0.80, 0.88, 1.06))
-    # Biribel runs west under the rotor; the camera trails him.
-    hum = _w.hum(_BIRI)
-    route = _pickup_route()
-    stride = _w.walk_stride(route.length, 0.92)
-    g0, g1 = _w.walk_span(route.length, stride)
-    run = _w.travel(t, 500, 3000)
-    g = g0 + (g1 - g0) * run
-    pose, pos, yaw = _w.walk(
-        hum, route, g, stride, speed=2.2,
-        ground=lambda x, z: _w.height_at(x, z) - 0.03)
-    pose["spine"] = 9 + 7 * run
-    pose["head_p"] = -4
-    climb = _w.ease5(t, 3600, 700)
-    if climb > 0.0:
-        pose["lhip_p"] = -20.0 * climb
-        pose["lkn"] = 58.0 * climb
-        pose["rsh_p"] = 64.0 * climb
-        pose["rel"] = 20.0
-        pose["spine"] = 9 + 5 * climb
-        pose["lift"] = 0.24 * climb
-    r.set_lights([
-        {"pos": (6.2, 1.60, 8.0), "color": (255, 198, 122),
-         "intensity": 0.60, "range": 6.0},
-        {"pos": (heli[0] + 1.2, heli[1] + 1.2, heli[2]),
-         "color": (255, 88, 60), "intensity": 0.45, "range": 2.4},
-        {"pos": (17.0, 4.0, 21.0), "color": (120, 150, 200),
-         "intensity": 0.60, "range": 14.0},
-        # moon rim on the airframe so it separates from the night
-        {"pos": (heli[0] - 5.0, heli[1] + 5.0, heli[2] - 4.0),
-         "color": (150, 180, 230), "intensity": 2.2, "range": 14.0},
-        # cold key and amber kicker on Biribel so the runner reads against
-        # the dark airframe
-        {"pos": (pos[0] + 2.2, pos[1] + 2.4, pos[2] + 3.0),
-         "color": (176, 200, 240), "intensity": 1.5, "range": 6.5},
-        {"pos": (pos[0] - 1.6, pos[1] + 1.4, pos[2] + 1.2),
-         "color": (255, 176, 104), "intensity": 0.8, "range": 4.0},
-        # nose light: a cold spot raking the snow under the disc
-        {"pos": L(0.0, 0.95, 3.40), "kind": "spot",
-         "dir": (0.0, -0.94, 0.34), "cone": 0.72,
-         "color": (255, 240, 200), "intensity": 1.4, "range": 13.0},
-    ])
-    descend = _w.ease5(t, 0, 3200)
-    eye = (16.0 - 2.0 * run, 2.8 - 0.4 * run, 23.0 - 1.0 * run)
-    tgt = (-1.0 + 0.5 * run, 1.3 + 6.6 * (1.0 - descend), 15.5)
-    _cam(r, t, eye, tgt, 60, hh=0.014, seed=74,
-         roll=0.35 * math.sin(t * 0.0011))
-    _w.night(r, buf, t, top=(5, 8, 15), bot=(20, 27, 44), stars=54,
-             moon=(26, 0.28), sodium=(62, 40, 26), seed=75, star_cut=0.42)
-    _w.static_scene(r, "m6_heli_pickup")
-    r.begin()
-    _w.terrain(r, t, lights=False)
-    _w.border_compound(r, t)
-    _w.static_end(r)
-    _w.helicopter(r, t, heli, yaw=hyaw, rotor_speed=0.95, bank=hbank,
-                  pitch=hpitch, blur=0.6)
-    r.add_sprite(L(0.0, 0.98, 3.52),
-                 _fx.glow((255, 242, 210), 0.42, t, seed=90,
-                          intensity=1.0), layer=_fx.FX_LAYER)
-    joints = _w.actor(r, _BIRI, pose, pos, yaw, t, seed=76, amp=0.32,
-                      expression="stern")
-    hand = joints.get("lhand")
-    if hand is not None:
-        _notebook_prop(r, _local(hand, yaw, up=0.035), yaw, carry=True)
-    # rotor wash on the snow: haze, motes and radial streaks
-    ground = _w.height_at(heli[0], heli[2]) + 0.35
-    down = (heli[0], ground, heli[2])
-    r.add_sprite(down, _fx.haze((176, 190, 212), 4.8, t, seed=78,
-                                intensity=0.20), layer=_fx.FX_LAYER)
-    r.add_sprite(down, _fx.dust_motes(t, seed=78, count=40,
-                                      spread_m=(4.2, 1.0),
-                                      col=(190, 202, 220)),
-                 layer=_fx.FX_LAYER)
-    for i in range(14):
-        u, v = _w._u(i, 78, 1), _w._u(i, 78, 2)
-        a = u * 6.283
-        rad = 0.5 + v * 4.6
-        x = heli[0] + math.cos(a) * rad
-        z = heli[2] + math.sin(a) * rad
-        r.add_line3d((x, ground + 0.15, z),
-                     (x + math.cos(a) * 0.9, ground + 0.45,
-                      z + math.sin(a) * 0.9), (92, 104, 128), 1, layer=4)
-    _w.snow3d(r, t, seed=79, n=58, spread=22, height=15, speed=0.9)
-    r.flush(buf)
-    _w.present(surface, buf)
-    _w.finish(surface, 6314, "KRAP BORDER CUSTOMS // 04:12", t=t)
-
-
-def _in_cabin(pos, yaw, bank, pitch):
-    """Test for world points inside the airframe's cabin pod, so snow never
-    draws indoors.  Inverts heli_xform: undo yaw, bank, then pitch."""
-    from engine3d.core import m_apply, rot_x, rot_y, rot_z
-
-    def inside(p):
-        v = m_apply(rot_y(-yaw), (p[0] - pos[0], p[1] - pos[1], p[2] - pos[2]))
-        v = m_apply(rot_z(-bank), v)
-        v = m_apply(rot_x(-pitch), v)
-        return (abs(v[0]) < 1.22 and _w.HELI_FLOOR_Y < v[1] < _w.HELI_ROOF_Y
-                and -1.52 < v[2] < 1.92)
-    return inside
-
-
-def _heli_cabin(surface, t):
-    """H2 (0..4400 ms): inside the door right after boarding. Biribel seated
-    with the notebook, the capital glow outside the door, Maru glancing back
-    as the door slides shut."""
-    t = min(t, 4400)
-    r, buf = _w.rend_cine()
-    r.fog, r.fog_start, r.fog_end = (10, 12, 18), 18.0, 140.0
-    heli, hyaw, hbank, hpitch = heli_at("m6_helicopter", t)
-    L = _w.heli_xform(heli, hyaw, hbank, hpitch)
-    open_k = 1.0 - _w.ease5(t, 2400, 1100)
-    from engine3d.core import Light
-    r.light = Light(direction=(0.42, 0.38, -0.55), ambient=0.30,
-                    diffuse=0.62, sky=0.06, tint=(1.02, 0.92, 0.84))
-    r.set_lights([
-        {"pos": L(-0.2, 1.85, 0.4), "color": (255, 82, 54),
-         "intensity": 0.72, "range": 2.4},
-        {"pos": L(0.6, 1.25, -0.7), "color": (74, 210, 140),
-         "intensity": 0.42, "range": 1.8},
-        {"pos": L(-0.9, 1.60, -0.8), "color": (146, 168, 204),
-         "intensity": 0.58, "range": 2.8},
-    ])
-    # Biribel has his back to the open door, so the capital's lights sit
-    # behind him; Maru flies from the right-hand seat ahead of him.
-    pose, root = _bench_seat(
-        _BIRI, 0.28, 0.45, 0.62,
-        dict(spine=4, head_p=1, lsh_p=12, lel=26, rsh_p=10, rel=24), yaw=-90.0)
-    seat = L(*root)
-    yaw = hyaw - 90.0
-    look_out = L(7.0, 1.3, 4.0)          # over his shoulder, out the door
-    look_front = L(-2.0, 1.5, 0.5)       # back toward the lens
-    _ppose, proot = _w.heli_pilot()
-    phead = (proot[0], 1.92, proot[2] + 0.10)
-    look_at = (look_out if 1100 < t < 2700
-               else (L(*phead) if t >= 2700 else look_front))
-    pose["twist"], pose["head_y"] = _look(seat, yaw, look_at)
-    pose["head_p"] = 1.0 if t > 2200 else -4.0
-    # Maru glances back as the door slides shut
-    glance = _w.ease5(t, 2800, 650)
-    tw, hy = _look(proot, 0.0, (root[0], 1.90, root[2]))
-    pilot = (tw * glance, hy * glance)
-    eye = L(-0.80, 1.86, -1.30)
-    tgt = L(0.30, 1.48, 1.30)
-    _cam(r, t, eye, tgt, 72, hh=0.008, seed=80)
-    _w.night(r, buf, t, top=(5, 7, 14), bot=(22, 24, 40), stars=40,
-             moon=(-8, 11.0), sodium=(96, 52, 28), seed=81, star_cut=0.45,
-             gpu=(getattr(r, "backend", "") == "gl"))
-    _w.static_scene(r, "m6_heli_cabin")
-    r.begin()
-    if getattr(r, "backend", "") == "gl":
-        r.char_pop = 0.28
-    _w.capital(r, t)
-    _north_ridge(r)
-    _w.static_end(r)
-    _w.helicopter(r, t, heli, yaw=hyaw, rotor_speed=0.85, bank=hbank,
-                  pitch=hpitch, door=open_k, blur=0.5, pilot=pilot)
-    # the capital's lights, seen through the open door behind him
-    r.add_sprite(L(8.0, 1.1, 6.0),
-                 _fx.window_glow(_fx.SODIUM, 6.0, 2.2, 0.14),
-                 layer=_fx.FX_LAYER)
-    r.add_sprite(L(10.0, 0.7, 8.0),
-                 _fx.window_glow(_fx.SODIUM, 9.0, 1.8, 0.10),
-                 layer=_fx.FX_LAYER)
-    for i in range(7):
-        r.add_sprite(L(12.0 + (i % 3) * 1.2, 0.7 + (i % 4) * 0.45,
-                       5.0 + (i * 1.7) % 6.0),
-                     _fx.glow(_fx.SODIUM_PALE, 0.24, t, seed=91 + i,
-                              intensity=0.55),
-                     layer=_fx.FX_LAYER)
-    _door_jump_seat(r, L)
-    nb_pos = _local(seat, yaw, up=0.74, fwd=0.34)
-    for side, sgn in (("l", -1), ("r", 1)):
-        pose = _hand(_BIRI, pose, seat, yaw, side,
-                     _local(nb_pos, yaw, right=sgn * 0.082))
-    _w.actor(r, _BIRI, pose, seat, yaw, t, seed=82, amp=0.22,
-             expression="sad" if t > 1400 else "neutral")
-    _notebook_prop(r, nb_pos, yaw, carry=False)
-    _w.snow3d(r, t, seed=84, n=36, spread=8, height=6, speed=1.2,
-              skip=_in_cabin(heli, hyaw, hbank, hpitch), depth=True)
-    _w.present_cine(surface, r, buf, bloom=0.32, bloom_knee=0.86)
-    _w.finish(surface, 6315, "EN ROUTE // KRAP BORDER", t=t, ps2=True)
-
-
-def _heli_turn(surface, t):
-    """H3 (4400..8800 ms): exterior wide shot of Maru's gunship
-    (maru_gunship.glb) lifting off above the rail yard and banking north
-    away from the capital lights into the dark hills."""
-    t = min(t, 8800)
-    r, buf = _w.rend_cine()
-    r.fog, r.fog_start, r.fog_end = (11, 13, 21), 70.0, 260.0
-    heli, hyaw, hbank, hpitch = heli_at("m6_helicopter", t)
-    q = _w.travel(t, 4400, 4400)
-    lift = heli_at("m6_helicopter", 4400)[0]
-    _rig_insert(r, amb=0.26, dif=0.54, fill=(0.40, 0.55, -0.45),
-                bounce={"pos": (heli[0] + 3.0, heli[1] - 4.0, heli[2] + 4.0),
-                        "color": (255, 176, 112), "intensity": 1.15,
-                        "range": 22.0})
-    eye = (lift[0] + 38.0, lift[1] + 6.5 + 3.5 * q, lift[2] + 10.0)
-    anchor = (lift[0] - 10.0, lift[1] + 6.0, lift[2] - 4.0)
-    f = 0.60
-    tgt = tuple(anchor[i] * (1.0 - f) + heli[i] * f for i in range(3))
-    _cam(r, t, eye, tgt, 48, hh=0.010, seed=45,
-         roll=-0.16 * math.sin(math.pi * q))
-    _w.night(r, buf, t, top=(5, 7, 14), bot=(22, 24, 40), stars=64,
-             moon=(-8, 11.0), sodium=(96, 52, 28), seed=46, star_cut=0.35,
-             gpu=(getattr(r, "backend", "") == "gl"))
-    _w.static_scene(r, "m6_heli_turn")
-    r.begin()
-    if getattr(r, "backend", "") == "gl":
-        r.char_pop = 0.24
-    _w.terrain(r, t, lights=False)
-    _w.border_compound(r, t, warm=0.35)
-    _w.capital(r, t, dx=-60.0, dz=-10.0)
-    _w.static_end(r)
-    from cutscenes import cast3d as _c3
-    mspin = (t * 0.92) % 360.0
-    tspin = (t * 1.55) % 360.0
-    # Shared gunship GLB (roll polarity opposite to heli_xform: pass -hbank)
-    _c3.put_maru_gunship(r, heli, hyaw, hpitch, -hbank, mspin, tspin)
-    L = _w.heli_xform(heli, hyaw, hbank, hpitch)
-    ppose, _proot = _w.heli_pilot()
-    pseat = _c3.maru_gunship_info().get("pilot_seat", (-0.42, 0.62, 1.92))
-    _air_actor(r, "maru", ppose, pseat, 0.0, t, L, seed=62, amp=0.15,
-               expression="neutral", mouth=0.0)
-    r.add_sprite(L(0.0, 2.72, -1.62),
-                 _fx.beacon((255, 44, 34), 0.95, t, period_ms=900.0,
-                            phase=0.75, intensity=1.0), layer=_fx.FX_LAYER)
-    r.add_sprite(L(0.08, 3.20, -7.80),
-                 _fx.beacon((255, 248, 226), 0.75, t, period_ms=1100.0,
-                            phase=0.25, intensity=0.95), layer=_fx.FX_LAYER)
-    r.add_sprite(L(0.0, 0.85, 3.55),
-                 _fx.glow((255, 242, 208), 0.85, t, seed=48,
-                          core=(255, 255, 240), intensity=0.90), layer=_fx.FX_LAYER)
-    _w.snow3d(r, t, seed=47, n=64, spread=24, height=16, speed=1.0)
-    _w.present_cine(surface, r, buf, bloom=0.34, bloom_knee=0.84)
-    _w.finish(surface, 6307, "THE LAST SIGNAL", t=t, ps2=True)
+finale = None       # missions.m6.meta installs the yard's own draw here
 
 
 def _helicopter(surface, t):
-    if t < 4400:
-        _heli_cabin(surface, t)
-    else:
-        _heli_turn(surface, t)
+    """The flight out.  The yard draws it itself, on the clock the boarding
+    left running: same set, same gunship, same men (missions.m6.yard_exit)."""
+    finale(surface, t)
 
 
 # ═══════════════════════════════════════════════════════════════════════════

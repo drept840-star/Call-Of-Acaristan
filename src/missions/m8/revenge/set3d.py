@@ -19,6 +19,7 @@ import math
 from functools import lru_cache
 import random
 
+from engine3d import look as _look
 from engine3d import (Mesh, POSES, blend, box, clamp, disc_xz, ik, m_mul,
                       prism, quad_xz, rot_z, M_IDENT)
 from engine3d.core import Light, rot_y
@@ -904,6 +905,7 @@ def frame(eye, tgt, fov, lights=(), t=0, size=None, roll=0.0, draw_truck=True, m
     from . import chase_set as _cs        # hard stratus streaks, not soft ellipse bands
     _cs.stratus(r, r.surface, t, DUSK_CLOUDS)
     r.begin()
+    _look.scene(r, "m8_dusk")
     ld = r.light.dir
     r.set_sun_shadow((-ld[0], -ld[1], -ld[2]), (tgt[0], 0.0, tgt[2]), 26.0,
                      k=0.50, col=(0.18, 0.16, 0.26), depth_span=55.0)

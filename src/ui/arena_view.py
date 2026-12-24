@@ -34,8 +34,10 @@ from core import artpack
 from core.state import STATE
 from entities import fallen as _fallen
 from entities.player import Player
+from game.melee3d import SWING_S
 from net import protocol as P
 from missions import arena as AR
+from engine.core import now_ms
 from engine.text import T as _T  # RPE6 Phase 4 text table
 from engine.ui import Theme as _Theme
 from engine.ui import health_bar as _health_bar
@@ -347,7 +349,7 @@ def _fit_px(text, font, max_w):
 class _PoseMeta:
     """What a posed sprite currently shows (per player slot). Kept beside the sprite instead of
     as ad hoc ``_arena_*`` attributes on the shared ``Player`` type (RPE6 D4)."""
-    __slots__ = ("look", "weapon", "state", "reload", "reload_total", "muzzle")
+    __slots__ = ("look", "weapon", "state", "reload", "reload_total", "muzzle", "melee_at")
 
     def __init__(self):
         self.look = None      # appearance key applied to the sprite
@@ -356,6 +358,7 @@ class _PoseMeta:
         self.reload = 0       # local reload clock (frames left)
         self.reload_total = 1
         self.muzzle = 0       # muzzle-flash frames left
+        self.melee_at = None  # now_ms() when the shown gun-butt swing began
 
 _UTIL_ZONE_CACHE = {}
 _UTIL_RADIAL_CACHE = {}
@@ -1402,6 +1405,14 @@ class ArenaView(object):
             else:
                 meta.reload = 0
             self._reload_prev[pid] = (ent[6] == P.PS_RELOADING)
+            # Gun-butt swing: the entity says only "in melee", so the swing runs
+            # on a local clock from the first frame that says it.
+            if ent[6] == P.PS_MELEE:
+                if meta.melee_at is None:
+                    meta.melee_at = now_ms()
+                    self.on_melee_swing(pid, ent, world)
+            else:
+                meta.melee_at = None
             # Muzzle flash: the snapshot only carries F_FIRING for the few
             # ticks the host has the muzzle up, so turn it into a short
             # per-render timer here. Otherwise a 20 Hz packet that catches a
@@ -1410,6 +1421,23 @@ class ArenaView(object):
                            else max(0, meta.muzzle - 1))
             out[pid] = (v, ent)
         return out
+
+    def melee_u(self, pid):
+        """0..1 through ``pid``'s gun-butt swing, or None when there is none."""
+        meta = self._view_meta.get(pid)
+        if meta is None or meta.melee_at is None:
+            return None
+        u = (now_ms() - meta.melee_at) / (1000.0 * SWING_S)
+        return u if 0.0 <= u < 1.0 else None
+
+    def on_melee_swing(self, pid, ent, world):
+        """A swing just started: heard by whoever is close to it."""
+        me = (world or {}).get(self._local_id)
+        if me is None:
+            return
+        from core.config import audio  # lazy: config pulls audio
+        audio.play_3d("melee_swing", (ent[2], ent[3]), (me[2], me[3]),
+                      max_dist=700, base_volume=0.45)
 
     def draw_players(self, surface, posed, local_id):
         """Draw every posed player, then name tags and health bars.
@@ -1442,13 +1470,15 @@ class ArenaView(object):
             meta = self._view_meta.setdefault(pid, _PoseMeta())
             total = max(1, meta.reload_total)
             reload_progress = (1.0 - meta.reload / float(total)) if reloading else 0.0
+            swing = self.melee_u(pid)
             # Reuse the real sprite: real walk cycle, real breathing, real
             # recoil. The camera goes in as fcx/fcy exactly as the missions
             # pass it, because Player.draw subtracts it itself.
             v.draw(surface, int(self.cam_x), int(self.cam_y),
                    walls=(), reload_active=reloading,
                    reload_progress=reload_progress,
-                   melee_active=ent[6] == P.PS_MELEE,
+                   melee_active=swing is not None,
+                   melee_progress=swing or 0.0,
                    is_moving=moving)
             # Muzzle flash, matching the campaign's: the shared 80x80
             # MUZZLE_FLASH sprite centred on the barrel tip. Drawn for every
@@ -1673,7 +1703,7 @@ class ArenaView(object):
         k_wpn, k_hs, dealt = None, False, 0
         if isinstance(death_recap, (list, tuple)) and len(death_recap) >= 4:
             if killer is None or death_recap[0] == killer:
-                k_wpn = AR.weapon_stats(death_recap[1])["name"]
+                k_wpn = AR.kill_name(death_recap[1])
                 k_hs = bool(death_recap[2])
                 dealt = int(death_recap[3] or 0)
         _mphud.draw_respawn_card(

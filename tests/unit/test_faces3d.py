@@ -44,6 +44,24 @@ class Faces(unittest.TestCase):
         for t in range(0, 5000, 137):
             self.assertTrue(0.0 <= mouth_flap(t, 3) <= 1.0)
 
+    def test_mouth_flap_does_not_strobe(self):
+        for t in range(0, 5000, 16):
+            self.assertLess(abs(mouth_flap(t + 16, 3) - mouth_flap(t, 3)), 0.4)
+
+    def test_gl_template_follows_mouth_and_warm_expression(self):
+        import engine3d
+        r = engine3d.Renderer(64, 64)
+        if getattr(r, "backend", "") != "gl":
+            self.skipTest("no GL")
+        hum = humanoid3d("vasile", scar=(9, 8, 7))
+        for mouth in (0.0, 0.5, 1.0):
+            hum.set_expression("neutral", mouth)
+            r.add_humanoid(hum, {}, (0, 0, 0), 0.0, rifle_on=False)
+        r.warm_rigs([hum], ("neutral", "sad", "angry"))
+        meshes = {e[1].read() for k, e in r._rigs.items() if k[0] == hum._gl_spec_key}
+        self.assertEqual(len(meshes), 5)
+        self.assertEqual((hum._expression, hum._mouth_open), ("neutral", 1.0))
+
     def test_solve_look_clamps(self):
         hy, hp = solve_look((0, 1.6, 0), (10, 1.6, 0.2), 0)
         self.assertTrue(-38.0 <= hy <= 38.0)

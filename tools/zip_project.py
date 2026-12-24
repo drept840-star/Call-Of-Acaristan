@@ -40,7 +40,7 @@ baseline rows would fail on missing oracles.
 
 ``--handoff`` builds a review bundle from the CURRENT working tree (uncommitted
 edits included; ``.git`` is never packed - ship a ``git bundle`` alongside it):
-``--slim --with-tests`` plus ``.wolf/`` (agent state), minus
+``--slim --with-tests`` minus
 ``tests/golden/_verify/`` (the previous ``ae_golden.py verify`` run's diff/now
 frames, rewritten on demand). Every committed test baseline survives, so
 ``python tools/ae_ci.py`` still runs right after unpacking. Output is
@@ -63,7 +63,7 @@ tools/m5_r2_shots + tools/out, assets/voice/_radio_cache/ (auto-regenerated),
 assets/bin/bore.exe (re-fetch via tools/download_bore.py), nested zips,
 *.mp4/*.xz/*.txt dumps, logs and local save/settings state,
 trailer-only media (sfx_wav/, assets/music/trailer, voice Trailer/ and Old
-Fisherman/), dev state (.wolf/, .qoder/, validation/, docs/engine evidence
+Fisherman/), dev state (.qoder/, validation/, docs/engine evidence
 and audit), and every .wav that has an .ogg twin (the game plays the .ogg).
 The slim build fails if the bundle would unzip to more than 128 MiB.
 With --slim --with-tests: keeps tests/ complete (nothing inside it is slim-
@@ -124,7 +124,7 @@ SLIM_EXCLUDE_DIRS = {
     "sfx_wav", "assets/music/trailer",
     "assets/voice/Trailer", "assets/voice/Old Fisherman",
     # Dev/agent state and evidence, not read by the game.
-    ".wolf", ".qoder", ".codex", ".claude", ".cursor", "apollo-agent",
+    ".qoder", ".codex", ".claude", ".cursor", "apollo-agent",
     "archive", "handoff", "SKILLS", "validation",
     "docs/engine/evidence", "docs/engine/audit",
 }
@@ -187,8 +187,6 @@ def iter_files(root: Path, patterns: list[str], include_venv: bool = False, slim
                with_radio_cache: bool = False, with_tests: bool = False, handoff: bool = False):
     slim_dirs = set(SLIM_EXCLUDE_DIRS)
     slim_files = set(SLIM_EXCLUDE_FILES)
-    if handoff:
-        slim_dirs.discard(".wolf")  # reviewers need the agent handoff state
     if slim and with_radio_cache:
         # Keep the pre-rendered radio FX cache (~28 MiB): faster first
         # mission load, fully offline. Still drops the bore binary.
@@ -399,7 +397,7 @@ def main(argv: list[str] | None = None) -> int:
                          "(tools/ae_ci.py) and the replay-parity oracle. Ignored without --slim.")
     ap.add_argument("--handoff", action="store_true",
                     help="Review bundle from the current working tree (uncommitted edits included): --slim "
-                         "with --with-tests, plus .wolf/ agent state, minus tests/golden/_verify/ scratch "
+                         "with --with-tests, minus tests/golden/_verify/ scratch "
                          "frames. Own output name (<dir>-handoff.zip) and Pixeldrain tracker; same 128 MiB cap.")
     ap.add_argument("--no-upload", action="store_true", help="Only build the zip, skip the Pixeldrain upload.")
     ap.add_argument("--api-key", default=None, help="Pixeldrain API key (saved to .pixeldrain_api_key for future runs).")

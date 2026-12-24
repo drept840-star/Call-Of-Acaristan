@@ -208,6 +208,7 @@ class FPVController:
         # Special one-shot beats (M6 Yard melee punch, M8 Mansion kick & crate)
         self.melee_t = -9.0
         self.melee_dur = 0.48
+        self.melee_style = "punch"
         self.kick_t = -9.0
         self.kick_dur = 0.78
         self.crate_t = -9.0
@@ -293,7 +294,9 @@ class FPVController:
             self._pump_ejected = False
             self._pump_slammed = False
 
-    def on_melee(self, dur=0.48):
+    def on_melee(self, dur=0.48, style="punch"):
+        """``punch``: the right fist, gun aside. ``butt``: the gun itself, both hands on it."""
+        self.melee_style = style
         self.melee_t = self.t
         self.melee_dur = max(0.25, float(dur))
         self.nod_pv -= 10.0
@@ -771,12 +774,23 @@ class FPVController:
         # Shotgun pump rack (outside reload)
         pump_k = self._pump_stroke() if (rig == "shotgun" and not self._reloading) else 0.0
 
-        # M6 Yard FP melee hook punch
+        # FP melee: M6 Yard hook punch, or the gun butt
         m_age = self.t - self.melee_t
-        melee_gun_x = melee_gun_y = melee_gun_yaw = melee_gun_cant = 0.0
+        melee_gun_x = melee_gun_y = melee_gun_z = 0.0
+        melee_gun_yaw = melee_gun_pitch = melee_gun_cant = 0.0
         rhand_off = (0.0, 0.0, 0.0)
         rhand_rot = (0.0, 0.0, 0.0)
-        if 0.0 <= m_age < self.melee_dur:
+        if 0.0 <= m_age < self.melee_dur and self.melee_style == "butt":
+            mu = m_age / self.melee_dur
+            ck = _smooth(mu / 0.24) * (1.0 - _smooth((mu - 0.24) / 0.16))
+            st = _smooth((mu - 0.24) / 0.16) * (1.0 - _smooth((mu - 0.54) / 0.46))
+            melee_gun_x = 0.07 * ck - 0.17 * st
+            melee_gun_y = -0.05 * ck + 0.05 * st
+            melee_gun_z = -0.09 * ck + 0.16 * st
+            melee_gun_yaw = 10.0 * ck - 72.0 * st
+            melee_gun_pitch = 16.0 * ck + 26.0 * st
+            melee_gun_cant = -14.0 * ck + 38.0 * st
+        elif 0.0 <= m_age < self.melee_dur:
             mu = m_age / self.melee_dur
             g_env = _smooth(mu / 0.18) * (1.0 - _smooth((mu - 0.66) / 0.34))
             melee_gun_x = -0.18 * g_env
@@ -838,7 +852,7 @@ class FPVController:
         sight_x, sight_y = sight[0] * k, sight[1] * k
 
         fwd_d = (hip_f + (spec["ads_fwd"] - hip_f) * a
-                 - self.rec_z + rg_z + sp_z - wall_back)
+                 - self.rec_z + rg_z + sp_z - wall_back + melee_gun_z)
         rgt_o = (hip_r * (1.0 - a) - sight_x * a
                  + sway_x + rg_x + sp_x + melee_gun_x)
         dwn_o = (hip_d + (sight_y - hip_d) * a
@@ -855,7 +869,7 @@ class FPVController:
         yaw_deg = (-4.5 * (1.0 - a) + self.rec_y + rg_yaw + sp_yaw
                    + melee_gun_yaw - 20.0 * wk)
         pitch_deg = (self.rec_p + rg_pitch + sp_pitch + 4.0 * pump_k
-                     - 28.0 * swap_k - 14.0 * wk)
+                     - 28.0 * swap_k - 14.0 * wk + melee_gun_pitch)
         cant_deg = (4.0 * (1.0 - a) + self.rec_r + rg_cant + sp_cant + swap_roll
                     + melee_gun_cant + kick_roll + crate_roll + 18.0 * wk
                     + 5.0 * pump_k

@@ -2,6 +2,7 @@
 import math
 import os
 
+from engine3d import look as _look
 import pygame
 
 from core.config import HEIGHT, SCENE_TOP, WIDTH
@@ -422,6 +423,7 @@ def _draw(scene, surface, t):
     else:
         buf.fill((12, 22, 26))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
     if key == "dock":
         _shutter(r, t)

@@ -8,6 +8,7 @@ The old m3ops takes remain the fallback when 3D is disabled or unavailable.
 import math
 import os
 
+from engine3d import look as _look
 import pygame
 
 from core.config import HEIGHT, SCENE_TOP, WIDTH
@@ -51,6 +52,9 @@ def _rig(who):
         _cache["rigs"][who] = humanoid3d(
             who, **(_PRISONER if who == "biribel" else {}))
     return _cache["rigs"][who]
+
+
+_PACKED = {}                       # GL rows of the hand props (topdown3d.put)
 
 
 def _mesh(r, mesh):
@@ -258,7 +262,8 @@ def _volkov_exit(t):
 
 
 def _actor(r, who, pose, pos, yaw, t, talk=False):
-    from engine3d import mouth_flap, os12_mesh, m_apply, m_mul, rot_x, rot_y, v_add
+    from engine3d import mouth_flap, os12_mesh
+    from game import topdown3d as td
     h = _rig(who)
     h.set_expression("stern" if who == "volkov" else "neutral",
                      mouth_flap(int(t), 3) if talk else 0)
@@ -269,36 +274,42 @@ def _actor(r, who, pose, pos, yaw, t, talk=False):
         if "k9" not in _cache["props"]:
             _cache["props"]["k9"] = os12_mesh()
         gun = _cache["props"]["k9"]
-        rotation = m_mul(rot_y(yaw + pose.get("rifle_y", 0)),
-                         rot_x(pose.get("rifle_p", 40)))
-        verts = [v_add(m_apply(rotation, v), joints["rhand"])
-                 for v in gun.verts]
-        r.add_dynamic(verts, [(f[0], f[1], f[2], f[3], None, f[4]) for f in gun.faces])
+        td.put(r, gun, joints["rhand"], yaw + pose.get("rifle_y", 0),
+               pitch=pose.get("rifle_p", 40), cache=_PACKED, static=False)
     return joints
 
 
-def _radio(r, centre, t, boot=False):
-    from engine3d import box
-    x, y, z = centre
+def _radio_mesh(boot):
+    from engine3d import Mesh, box
+    m = Mesh()
     # Broad face points south, toward all three handoff/insert lenses.
-    _mesh(r, box(0.15, 0.23, 0.07, (26, 39, 35), center=centre))
-    _mesh(r, box(0.10, 0.065, 0.008, (87, 178, 125) if boot else (23, 47, 38),
-                 center=(x, y + 0.025, z - 0.041), emissive=boot))
-    _mesh(r, box(0.015, 0.19, 0.015, (73, 85, 75),
-                 center=(x - 0.052, y + 0.2, z)))
+    m.add(box(0.15, 0.23, 0.07, (26, 39, 35), center=(0.0, 0.0, 0.0)))
+    m.add(box(0.10, 0.065, 0.008, (87, 178, 125) if boot else (23, 47, 38),
+                 center=(0.0, 0.025, -0.041), emissive=boot))
+    m.add(box(0.015, 0.19, 0.015, (73, 85, 75),
+                 center=(-0.052, 0.2, 0.0)))
     # Rubber corner guards and controls give the insert a real manufactured
     # silhouette without enlarging the prop or breaking the hand contact.
     for dx in (-0.067, 0.067):
         for dy in (-0.098, 0.098):
-            _mesh(r, box(0.022, 0.04, 0.085, (12, 20, 18),
-                         center=(x + dx, y + dy, z)))
+            m.add(box(0.022, 0.04, 0.085, (12, 20, 18),
+                         center=(dx, dy, 0.0)))
     for dx in (-0.025, 0.025):
-        _mesh(r, box(0.022, 0.018, 0.012, (131, 143, 120),
-                     center=(x + dx, y - 0.018, z - 0.044)))
-    _mesh(r, box(0.025, 0.025, 0.025, (112, 121, 100),
-                 center=(x + 0.043, y + 0.126, z)))
+        m.add(box(0.022, 0.018, 0.012, (131, 143, 120),
+                     center=(dx, -0.018, -0.044)))
+    m.add(box(0.025, 0.025, 0.025, (112, 121, 100),
+                 center=(0.043, 0.126, 0.0)))
     for dy in (-0.05, -0.07, -0.09):
-        _mesh(r, box(0.09, 0.008, 0.008, (8, 17, 14), center=(x, y + dy, z - 0.041)))
+        m.add(box(0.09, 0.008, 0.008, (8, 17, 14), center=(0.0, dy, -0.041)))
+    return m
+
+
+def _radio(r, centre, t, boot=False):
+    from game import topdown3d as td
+    key = "radio_on" if boot else "radio"
+    if key not in _cache["props"]:
+        _cache["props"][key] = _radio_mesh(boot)
+    td.put(r, _cache["props"][key], centre, cache=_PACKED, static=False)
 
 
 def _draw(scene, surface, t):
@@ -328,6 +339,7 @@ def _draw(scene, surface, t):
     fx.set_cam(r, t, eye, target, fov, hh=0.0)
     buf.fill((13, 24, 23))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
     # Sliding steel leaves close AFTER the prisoner has cleared the threshold.
     shut = _k(t, 820, 600) if scene == SCENES[0] else 1.0

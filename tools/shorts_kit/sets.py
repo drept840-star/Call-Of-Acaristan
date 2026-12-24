@@ -172,6 +172,40 @@ def mug(m, p, turn=None, c=(206, 44, 38)):
     m.add(a, turn or rot_z(0), p)
 
 
+def dish(m, p, tilt=0, turn=0, roll=0, r=.17):
+    """A dinner plate with a blue rim. Its top faces +y before it is turned."""
+    a, n = Mesh(), 28
+    ring = [(math.cos(k * math.tau / n), math.sin(k * math.tau / n)) for k in range(n)]
+    white, blue, under = (208, 218, 230), (34, 88, 172), (196, 202, 204)
+    # (radius, height) from the middle of the top, over the rim, to the middle of the bottom
+    line = [(0, .004, white), (.56, .004, white), (.62, .012, (184, 196, 212)), (.8, .1, white), (.9, .125, blue), (1, .135, blue),
+            (1, .1, under), (.62, -.03, under), (.56, -.06, blue), (.5, -.03, under), (0, -.03, under)]
+    for (r0, h0, _), (r1, h1, c) in zip(line, line[1:]):
+        for (x0, z0), (x1, z1) in zip(ring, ring[1:] + ring[:1]):
+            q = [(r * r0 * x0, r * h0, r * r0 * z0), (r * r0 * x1, r * h0, r * r0 * z1), (r * r1 * x1, r * h1, r * r1 * z1), (r * r1 * x0, r * h1, r * r1 * z0)]
+            a.face(list(dict.fromkeys(q)), c, double=True)
+    m.add(a, m_mul(rot_y(turn), m_mul(rot_z(roll), rot_x(tilt))), p)
+
+
+def egg(m, p, tilt=0, turn=0, roll=0, r=.085):
+    """A fried egg."""
+    a, n = Mesh(), 18
+    ring = [(1 + .16 * math.sin(3 * k * math.tau / n) + .1 * math.sin(5 * k * math.tau / n + 1), k * math.tau / n) for k in range(n)]
+    top, rim = ([(r * q * s * math.cos(t), y, r * q * s * math.sin(t)) for q, t in ring] for s, y in ((.9, .012), (1, .003)))
+    a.face(top, (255, 255, 250), double=True)
+    for k in range(n):
+        a.face([rim[k], rim[(k + 1) % n], top[(k + 1) % n], top[k]], (206, 148, 74), double=True)       # crisp edge
+    dome = [(.4 * r * math.cos(b), .011 + .3 * r * math.sin(b)) for b in (0, .35, .75, 1.15, math.pi / 2)]
+    for (r0, h0), (r1, h1) in zip(dome, dome[1:]):
+        for k in range(n):
+            s, t = k * math.tau / n, (k + 1) * math.tau / n
+            q = [(r0 * math.cos(s), h0, r0 * math.sin(s)), (r0 * math.cos(t), h0, r0 * math.sin(t)),
+                 (r1 * math.cos(t), h1, r1 * math.sin(t)), (r1 * math.cos(s), h1, r1 * math.sin(s))]
+            a.face(list(dict.fromkeys(q)), (255, 156, 12), double=True)
+    block(a, -.12 * r, .013 + .29 * r, -.12 * r, .12 * r, .004, .09 * r, (255, 236, 170))
+    m.add(a, m_mul(rot_y(turn), m_mul(rot_z(roll), rot_x(tilt))), p)
+
+
 def piggy(m, x, y, z, yaw=0, scale=.8, walked=None):
     """Bodi's pig. It faces +x. walked: metres travelled, or None to stand."""
     a = Mesh().add(pig.pig_pose(-1 if walked is None else pig.walking_frame(walked)))
@@ -193,6 +227,138 @@ def car(m, x, y, z, body, yaw=0, scale=1.0):
                 block(a, .585 * k, .218, .44 * s, .4, .165, .08, (28, 32, 42), j * 45)
                 block(a, .585 * k, .218, .485 * s, .2, .08, .02, CHROME, j * 45)
     turned(m, a, x, y, z, yaw, scale=scale)
+
+
+TEAL, PAPER, OFFWHITE = (30, 128, 132), (188, 138, 84), (222, 204, 164)
+
+
+def van_face(a, back=None, lit=False, plate="VOLK 1"):
+    """Front of the getaway van, facing +z with the windscreen left open. back: colour behind the paint, for the cardboard one."""
+    body, d = (TEAL if back else paint("steel", TEAL)), (.02 if back else .1)
+    cream = OFFWHITE if back else paint("steel", OFFWHITE)
+    for x, y, w, h, c in ((0, .72, 1.9, .62, body), (0, 1.94, 1.9, .34, cream), (-.88, 1.4, .14, .76, body), (.88, 1.4, .14, .76, body)):
+        block(a, x, y, -d / 2, w, h, d, c)
+        if back:
+            block(a, x, y, -d - .02, w, h, .04, back)
+    for x, y, w, h, c in ((0, .985, 1.66, .05, INK), (0, 1.765, 1.66, .04, INK), (-.8, 1.38, .035, .8, INK), (.8, 1.38, .035, .8, INK),
+                          (0, .72, .84, .24, INK), (0, .47, 2.0, .15, CHROME), (0, .9, 1.88, .035, cream)):
+        block(a, x, y, .012, w, h, .024, c)
+    for k in range(4):
+        block(a, 0, .64 + k * .055, .026, .78, .02, .02, (112, 124, 136))
+    for s in (-1, 1):
+        block(a, s * .68, .72, .014, .33, .31, .03, CHROME)
+        block(a, s * .68, .72, .03, .25, .23, .03, (255, 246, 214) if lit else (222, 214, 178), emit=lit)
+        block(a, s * .68, .53 + .03, .03, .16, .045, .03, (240, 132, 30))
+        block(a, s * .36, 1.03, .03, .56, .022, .02, INK, s * 7)
+        block(a, s * 1.03, 1.3, -.01, .17, .28, .03 if back else .07, INK)
+        block(a, s * .95, 1.3, -.01, .12, .03, .02, INK)
+    block(a, 0, 1.84, .012, 1.9, .05, .024, TEAL)
+    block(a, 0, 2.085, .02, 1.9, .03, .04, INK)                    # rain gutter
+    for x in (-.78, -.3, 0, .3, .78):
+        block(a, x, 1.985, .014, .13, .06, .028, INK)
+        block(a, x, 1.985, .024, .1, .036, .03, (240, 132, 30))
+    block(a, 0, .47, .03, .52, .15, .02, CREAM)
+    letters(a, plate, 0, .47, .045, .1, INK)
+
+
+def van(m, x, y, z, yaw=0, lit=True):
+    """The real getaway van. Its nose is at z and it faces +z. Sit the driver at (x - .43, y, z - .75)."""
+    a, body, cream, iron = Mesh(), paint("steel", TEAL), paint("steel", OFFWHITE), STEEL["iron"]
+    van_face(a, lit=lit)
+    n = 3.3
+    for s in (-1, 1):
+        block(a, s * .92, .72, -n / 2, .07, .62, n, body)
+        block(a, s * .92, 1.94, -n / 2, .07, .34, n, cream)
+        block(a, s * .92, 1.4, -n / 2 - .55, .07, .76, n - 1.1, body)
+        block(a, s * .965, .72, -1.15, .02, .03, .2, CHROME)
+        for q in (-.55, -2.6):
+            wheel(a, s * .86, .34, q, .34)
+    block(a, 0, 1.24, -n, 1.9, 1.72, .07, body)
+    block(a, 0, 2.13, -n / 2, 1.9, .06, n, cream)
+    block(a, 0, .42, -n / 2, 1.8, .06, n, iron)
+    block(a, 0, 1.24, -1.35, 1.8, 1.7, .05, (34, 38, 48))         # wall behind the seats
+    block(a, 0, .97, -.2, 1.76, .1, .3, INK)                      # dashboard
+    block(a, 0, .24, -.1, 1.4, .36, .05, INK)                     # hides the driver's legs
+    turned(m, a, x, y, z, yaw)
+
+
+def van_cutout(m, x, y, z, fall=0, roll=0):
+    """The same van as a painted sheet of cardboard. fall: degrees it has tipped forward."""
+    a = Mesh()
+    van_face(a, back=PAPER)
+    b = Mesh()
+    letters(b, "FRIDGE", 0, 0, .065, .3, (92, 52, 28))
+    a.add(b, m_mul(rot_y(180), rot_z(180)), (0, .74, 0))           # reads right once it has fallen on its face
+    block(a, 0, .24, -.03, 1.0, .4, .03, INK)
+    for px, py, w, h, r in ((-.88, 1.03, .09, .24, 10), (.88, 1.03, .09, .24, -8), (-.88, 1.76, .09, .24, -10), (.88, 1.76, .09, .24, 7),
+                            (.2, 1.96, .4, .08, 3)):
+        block(a, px, py, -.066, w, h, .012, (196, 200, 196), r)    # duct tape, clear of the windscreen
+    turned(m, a, x, y, z, 0, fall, roll)
+
+
+def bedsheet(m, z, w=2.1, drop=0, top=0, x=0):
+    """A dark sheet on a washing line. drop: 0 hanging, 1 in a heap on the floor with the line.
+
+    top: for a view into the cab, hang it from this height, x to the side, and leave the poles out."""
+    if top:
+        low, high = top - 1.9, top
+    else:
+        low, high = .34 * (1 - drop), 2.06 * (1 - drop)
+        line = max(.02, 2.08 * (1 - drop))
+        for s in (-1, 1):
+            post(m, (s * (w / 2 + .08), 0, z), (s * (w / 2 + .08), 2.12, z), .05, WOOD)
+            block(m, s * (w / 2 + .08), .03, z, .3, .06, .3, IRON)
+            block(m, s * w * .36, line, z + .02 + .3 * drop, .04, .1, .05, CREAM)
+        post(m, (-w / 2 - .08, line, z + .3 * drop), (w / 2 + .08, line, z + .3 * drop), .018, CREAM)
+    folds = round(w / .15)
+    for k in range(folds if high - low > .02 else 0):
+        block(m, x + (k - (folds - 1) / 2) * w / folds, (low + high) / 2 + .02 * (k % 2) * (1 - drop), z + .018 * (k % 2), w / folds + .004,
+              high - low, .012, (40, 44, 58) if k % 2 else (34, 38, 50))
+    if drop:                                                      # crumpled cloth: long soft ridges, thin at the edges
+        nx, nz = 30, 9
+
+        def at(i, j):
+            x, d = i / nx * 2 - 1, j / nz * 2 - 1
+            wide = .3 + .07 * math.sin(5 * x + 1) + .04 * math.sin(13 * x)
+            ridge = .6 + .25 * math.sin(9 * x + 4 * d) + .25 * math.sin(4 * x - 7 * d + 2)
+            up = ridge * max(0, 1 - d * d) * min(1, 6 * (1 - abs(x)))
+            return (x * w * .5, .012 + drop * .27 * up, z + .08 + d * wide), up
+
+        a = Mesh()
+        for i in range(nx):
+            for j in range(nz):
+                q = [at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)]
+                lit = sum(u for _, u in q) / 4                    # ridges catch the light, hollows do not
+                a.face([p for p, _ in q], tuple(round(c * (.55 + 1.1 * lit)) for c in (58, 64, 86)), double=True)
+        m.add(a, rot_y(0), (0, 0, 0))
+
+
+def cans(m, x, z, n=2, c=((196, 60, 34), (222, 170, 40), (60, 120, 170))):
+    """A stack of paint cans."""
+    for k in range(n):
+        y = k * .19
+        column(m, x + .015 * (-1) ** k, y, z, .15, .18, CHROME)
+        column(m, x + .015 * (-1) ** k, y + .035, z, .154, .1, c[k % 3])
+
+
+def cash(m, p, n=5, yaw=0, size=.2):
+    """A fan of banknotes held at p."""
+    a = Mesh()
+    for k in range(n):
+        b, r = Mesh(), (k - (n - 1) / 2) * min(17, 95 / n)
+        block(b, 0, size * .72, .004 * k, size * .62, size * 1.25, .005, (108, 170, 104) if k % 2 else (134, 194, 122))
+        block(b, 0, size * .78, .004 * k + .004, size * .26, size * .4, .004, (226, 236, 200))
+        a.add(b, rot_z(r), (0, 0, 0))
+    turned(m, a, *p, yaw)
+
+
+def word(m, text, at, height, eye, c=(255, 178, 20), roll=0.0):
+    """A spoken word as a solid thing in the room, turned toward the camera."""
+    a = Mesh()
+    letters(a, text, 0, 0, 0, height * 1.03, INK)
+    a.verts = [(x * 1.02 + .02 * height, y - .07 * height, z - .035 * height) for x, y, z in a.verts]
+    letters(a, text, 0, 0, 0, height, tuple(round(v * .8) for v in c), emit=True)
+    turned(m, a, *at, math.degrees(math.atan2(eye[0] - at[0], eye[2] - at[2])), 0, roll)
 
 
 def tree(m, x, y, z):
@@ -263,8 +429,8 @@ DEPOT_SOLIDS = [("left racks", (-5.75, 2.2, .3), (1.1, 4.4, 16.6)), ("right rack
 
 
 @lru_cache(None)
-def yard(night=False):
-    """Loading yard and the town behind it."""
+def yard(night=False, cones=True):
+    """Loading yard and the town behind it. cones: False when somebody drives in."""
     m, rng, iron = Mesh(), random.Random(7), STEEL["iron"]
     for i in range(-9, 10):
         for j in range(6):
@@ -289,7 +455,7 @@ def yard(night=False):
     forklift(m, 2.0, -12.6, 38)
     for k, c in ((0, (224, 84, 28)), (1, (66, 146, 152))):
         car(m, 5.2 + k * 3.6, .02, -17.4, c)
-    for x, z in ((.9, -10.6), (1.5, -10.9), (-.9, -10.2)):
+    for x, z in ((.9, -10.6), (1.5, -10.9), (-.9, -10.2)) if cones else ():
         cone(m, x, z)
     for k in range(-10, 11):
         block(m, k * 2, 1, -24, .08, 2, .08, IRON)
@@ -423,7 +589,27 @@ def hall(night=False):
     return pack(m)
 
 
-def depot(night=False):
+@lru_cache(None)
+def far_wall():
+    """The wall opposite the dock, for shots that look toward +z."""
+    m, a, rng = Mesh(), Mesh(), random.Random(5)
+    block(a, 0, 3.1, 0, 14.4, 6.4, .3, BRICK)
+    block(a, 0, .6, .18, 14.4, 1.2, .1, PLASTER)
+    for x in (-4.8, -2.4, 2.4, 4.8):
+        block(a, x, 3.1, .2, .3, 6.4, .2, IRON)
+    block(a, 0, 1.25, .22, 1.9, 2.5, .1, STEEL["blue"])
+    block(a, 0, 1.25, .28, .04, 2.5, .03, INK)
+    sign(a, "EXIT", 0, 2.85, .25, 1.1, .42, (28, 112, 74), CREAM)
+    vending(a, -1.75, .8, 6)
+    for x, y, d, c in ((1.9, .45, .9, 0), (2.9, .45, .9, 1), (2.4, 1.3, .8, 2), (3.8, .4, .8, 0), (-3.1, .45, .9, 1), (-4.0, .4, .8, 2)):
+        crate(a, x, y, .9, d, CRATES[c])
+    lamp(a, 0, 3.7, 1.6)
+    turned(m, a, 0, 0, 9.5, 180)
+    return pack(m)
+
+
+def depot(night=False, cones=True):
     """Queue the whole depot for this frame."""
-    R.add_packed(yard(night))
+    R.add_packed(far_wall())
+    R.add_packed(yard(night, cones))
     R.add_packed(hall(night))

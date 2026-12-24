@@ -765,6 +765,13 @@ def weapon_stats(weapon_id):
     """
     return WEAPONS.get(weapon_id, WEAPONS[DEFAULT_WEAPON])
 
+
+def kill_name(weapon_id):
+    """What the kill confirm and death recap call the thing that did it."""
+    if weapon_id == P.WPN_MELEE:
+        return P.WPN_NAMES[P.WPN_MELEE].upper()
+    return weapon_stats(weapon_id)["name"]
+
 # ── Loadout ────────────────────────────────────────────────────────────
 # A player OWNS a set of weapons, and may only switch to one they are
 # carrying. Without this the number keys hand out the rifle and the SMG
@@ -806,6 +813,7 @@ def _equip(st, weapon_id, tick=0):
     st["weapon"] = weapon_id
     st["ammo"] = int(mags.get(weapon_id, weapon_stats(weapon_id)["mag"]))
     st["reload"] = 0
+    st["melee"] = 0
     ready_at = int(st.setdefault("next_fire", {}).get(weapon_id, 0))
     st["cooldown"] = max(0, ready_at - int(tick))
     st["spread"] = min(st.get("spread", SPREAD_MIN), SPREAD_MAX * 0.4)
@@ -961,6 +969,16 @@ def step_move(x, y, mx, my, speed, walls, diagonal=0.707,
 # Rewind is deliberately short: enough to cover the 100 ms render delay and
 # ordinary transit jitter, but not enough to let a client claim an old fight.
 MAX_REWIND_TICKS = 24
+# Gun-butt melee, any gun in hand (60 Hz ticks, sim px at 40 px/m). The swing
+# lasts as long as game/melee3d.SWING_S so the pose and the hit line up.
+MELEE_TICKS = 30
+MELEE_HIT_TICK = 12
+MELEE_COOLDOWN_TICKS = 42
+MELEE_REACH = 76.0
+MELEE_CONE = 0.55
+MELEE_DAMAGE = 55
+MELEE_BACK_DAMAGE = 200         # kills through full armour
+MELEE_BACK_COS = 0.35
 POSITION_HISTORY_TICKS = MAX_REWIND_TICKS + 4
 
 
@@ -1086,6 +1104,8 @@ class ArenaSim(object):
             "fire_latch": False,
             "spread": SPREAD_MIN,
             "muzzle": 0,          # ticks left of muzzle flash, for the view
+            "melee": 0,           # ticks left of the gun-butt swing
+            "melee_cd": 0,        # ticks until the next one may start
             "sprinting": False,
             "ads": False,
             # Whether the player actually moved this tick. Drives PS_MOVING so
@@ -1285,6 +1305,7 @@ class ArenaSim(object):
         st["cooldown"] = 0
         st["spread"] = SPREAD_MIN
         st["muzzle"] = 0
+        st["melee"] = 0
         st["dry_latch"] = False
         st["fire_latch"] = False
         util = getattr(self, "utility", None)
@@ -1364,6 +1385,8 @@ class ArenaSim(object):
         st["spread"] = max(SPREAD_MIN, st["spread"] - SPREAD_RECOVER)
         if st["muzzle"] > 0:
             st["muzzle"] -= 1
+        if st.get("melee_cd", 0) > 0:
+            st["melee_cd"] -= 1
 
         stats = weapon_stats(st["weapon"])
 
@@ -1405,7 +1428,8 @@ class ArenaSim(object):
                     st["ammo"] += take
                     st["reserve"][st["weapon"]] = res - take
                 st.setdefault("mags", {})[st["weapon"]] = st["ammo"]
-        elif inp and ((inp.get("b", 0) or 0) & P.F_RELOAD) \
+        elif inp and st.get("melee", 0) <= 0 \
+                and ((inp.get("b", 0) or 0) & P.F_RELOAD) \
                 and st["ammo"] < stats["mag"] and (res < 0 or res > 0):
             st["reload"] = stats["reload"]
 
@@ -1472,11 +1496,15 @@ class ArenaSim(object):
 
         # ── firing ──
         if locked_move:
+            st["melee"] = 0
             return
+        swinging = self._step_melee(st, inp)
         if not (buttons & P.F_FIRING):
             # Releasing the trigger rearms both dry clicks and semi-auto fire.
             st["dry_latch"] = False
             st["fire_latch"] = False
+            return
+        if swinging:
             return
         if st["sprinting"]:
             return
@@ -1501,6 +1529,68 @@ class ArenaSim(object):
         pitch_in = inp.get("p") if (inp and "p" in inp) else None
         self._shoot(st, weapon_stats(st["weapon"]), rewind_tick=rewind_tick,
                     pitch_3d=pitch_in)
+
+    def _step_melee(self, st, inp):
+        """Start or advance the gun-butt swing. True while the gun is busy."""
+        if inp and inp.get("wmelee") and st.get("melee_cd", 0) <= 0:
+            st["melee"] = MELEE_TICKS
+            st["melee_cd"] = MELEE_COOLDOWN_TICKS
+            st["reload"] = 0
+            self.rules.cancel_protection(st["id"])
+            return True
+        if st.get("melee", 0) <= 0:
+            return False
+        st["melee"] -= 1
+        if st["melee"] == MELEE_TICKS - MELEE_HIT_TICK:
+            self._melee_hit(st, self._bounded_rewind_tick(inp.get("rt") if inp else None))
+        return True
+
+    def _melee_hit(self, st, rewind_tick):
+        """Land the swing on the nearest enemy in front, as the attacker saw it."""
+        frame = self._history_frame(rewind_tick) if rewind_tick is not None else None
+        team = st.get("team", TEAM_NONE)
+        friendly = self.rules.mode in (MODE_TDM, MODE_DEFUSAL) and team != TEAM_NONE
+        rad = math.radians(st["angle"])
+        fx, fy = math.cos(rad), math.sin(rad)
+        best, best_d = None, MELEE_REACH
+        for other in self.players.values():
+            oid = other["id"]
+            if oid == st["id"] or other["dead"] or (friendly and other.get("team") == team):
+                continue
+            x, y = other["x"], other["y"]
+            if frame is not None and oid in frame:
+                x, y, was_dead, _team, life = frame[oid]
+                if was_dead or life != self.rules.spawned_at.get(oid, 0):
+                    continue
+            dx, dy = x - st["x"], y - st["y"]
+            d = math.hypot(dx, dy)
+            if d > best_d or (d > 12.0 and (dx * fx + dy * fy) / d < MELEE_CONE):
+                continue
+            # The same trace a bullet uses, eye to chest: walls, tall props and
+            # window frames stop the stock, waist-high cover does not.
+            bearing = math.degrees(math.atan2(dy, dx)) if d > 1.0 else st["angle"]
+            pitch = -math.degrees(math.atan2(0.30, max(0.4, d * K_3D)))
+            kind, _tid, _dist_px, _zone, end3 = hitscan3d(
+                st["x"], st["y"], bearing % 360.0, pitch, self.walls, self.cover,
+                [(oid, x, y)], range_px=MELEE_REACH + 8.0,
+                windows=self.windows, props=self.prop_boxes)
+            if kind == "player":
+                best, best_d = (other, end3), d
+        if best is None:
+            return
+        victim, end3 = best
+        vid = victim["id"]
+        if self.rules.protection_flag(vid, self.tick):
+            return
+        va = math.radians(victim["angle"])
+        back = math.cos(va) * fx + math.sin(va) * fy > MELEE_BACK_COS
+        dmg = MELEE_BACK_DAMAGE if back else MELEE_DAMAGE
+        ix, iy = end3[0] / K_3D, -end3[2] / K_3D
+        self.damage(vid, dmg, killer_id=st["id"], weapon=P.WPN_MELEE)
+        if not victim["dead"]:
+            self.events.append([P.EV_HIT, st["id"], vid, dmg, ix, iy])
+        self.events.append([P.EV_WOUND, st["id"], vid,
+                            P.pack_wound(end3[1], "chest", P.WPN_MELEE), ix, iy])
 
     def _remember_positions(self, tick):
         """Keep a small authoritative record for fair, bounded hit checks."""
@@ -1936,8 +2026,11 @@ class ArenaSim(object):
 
     # ── damage ──
 
-    def damage(self, victim_id, amount, killer_id=None, headshot=False):
+    def damage(self, victim_id, amount, killer_id=None, headshot=False,
+               weapon=None):
         """Apply damage. Returns True if this killed them.
+
+        ``weapon`` names the kill when it was not the gun the killer holds.
 
         Armour soaks two thirds of incoming damage while it lasts, which is
         what makes the armour pickups worth leaving cover for: they convert a
@@ -1972,12 +2065,13 @@ class ArenaSim(object):
         st["dead"] = True
         self._drop_weapon_on_death(st)
         if self.defusal is not None:
-            kill_wpn = (self.players.get(killer_id) or {}).get("weapon", DEFAULT_WEAPON)
+            kill_wpn = weapon if weapon is not None else (
+                self.players.get(killer_id) or {}).get("weapon", DEFAULT_WEAPON)
             self.defusal.on_player_killed(self, killer_id, victim_id, kill_wpn)
         if killer_id is not None and killer_id != victim_id:
             victim_streak = int(self.rules.streaks.get(victim_id, 0))
             killer = self.players.get(killer_id) or {}
-            kill_wpn = killer.get("weapon", DEFAULT_WEAPON)
+            kill_wpn = weapon if weapon is not None else killer.get("weapon", DEFAULT_WEAPON)
             self.events.append([P.EV_KILL, killer_id, victim_id,
                                 kill_wpn,
                                 st["x"], st["y"]])
@@ -2030,6 +2124,7 @@ class ArenaSim(object):
                 P.ENT_PLAYER if pid == self.session.local_id else P.ENT_REMOTE,
                 st["x"], st["y"], st["angle"], max(0, st["hp"]),
                 (P.PS_DEAD if st["dead"] else
+                 P.PS_MELEE if st.get("melee", 0) > 0 else
                  P.PS_RELOADING if st.get("reload", 0) > 0 else
                  P.PS_SHOOTING if st.get("muzzle", 0) > 0 else
                  P.PS_MOVING if st.get("moving") else P.PS_IDLE),

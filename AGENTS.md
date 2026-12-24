@@ -1,62 +1,37 @@
-## Agent workflow (read this first)
-- `docs/ARCHITECTURE_MAP.md` names the exact files per task, cross-module call chains, the weapon ID crosswalk and per-subsystem gates. Check it before opening files.
-- MANDATORY: every change, major or small, MUST update `docs/ARCHITECTURE_MAP.md` in the same change. New, moved, renamed or deleted files, new call chains, entry points, gates, weapon IDs or env flags all go in the map. A change is not done until the map matches the code. If a change truly alters nothing the map describes, say so explicitly in the handoff.
-- Shell is Windows PowerShell: no `head`/`grep`/`cat`. Use `python -c "..."`, `dir`, or `Select-Object -First N`. Run commands from the repo root (`First try/`). Game code is under `src/` so `python -c "import sys; sys.path.insert(0,'src'); ..."`.
-- Batch independent reads/searches in one block. Prefer `read_files` over shell for file content. Always use absolute paths.
-- Never edit without reading the owner module + its facade `__init__.py` first. Confirm import order in the facade before adding cross-part imports.
-- Fast iteration loop (while editing): never run the full `smoke_test.py` or `ae_ci.py` on every edit. Syntax: `python -m compileall -q src/<touched_pkg>` (or `-q src`). Targeted tests: `python tools/smoke_test.py --only <area>` (e.g. `--only m8`, `--only m6_train`, `--only mp`) and/or the matching `python -m unittest tests/unit/test_<...>.py`. Line endings (only on touched files): `python tools/ae_normalize.py --changed`. Boundaries (only if you touched `src/engine/` or added cross-package imports): `python tools/check_boundaries.py`.
-- Final handoff (run ONCE at the end of a multi-file task, not between edits): `python tools/smoke_test.py --fast` (or full `python tools/smoke_test.py` if you touched multiplayer/sprites/M4-siege) + `python -m compileall -q src`. Only run `python tools/ae_ci.py --quick` (or full `ae_ci.py`) when touching RPE6/engine/data schemas/API boundaries or explicitly requested. For map changes also prove byte-identical output (diff baked `list[str]` row-by-row against the legacy literal) before deleting the old literal.
-- RPE6 (engine migration, `docs/engine/STATUS.md` is the plan of record): text files are LF/UTF-8 without BOM (`.gitattributes`; `.bat/.ps1` stay CRLF) — check with `python tools/ae_normalize.py` (dry run prints `AE NORMALIZE: OK`). Game time: read `engine.core.now_ms()/now_s()` (imported as `_now_ms`/`_now_s`), never `pygame.time.get_ticks()`/`time.time()` in gameplay, UI or draw code; real timestamps (saves, net, profiling) keep the OS clocks. Check tools that need to move time call `engine.core.pin_wall(...)`/`unpin_wall()`. Full gate: `python tools/ae_ci.py` (`AE CI: OK`).
-- Pygame imports log noise (`Loaded optional sound ...`, `Warning: no fast renderer`) — that is normal, not a failure. Smoke test needs `SDL_VIDEODRIVER/AUDIODRIVER=dummy` (it sets this itself).
+# Call of Acaristan
 
-## Map authoring contract (post-MapBuilder)
-- Runtime stays `list[str]` (one char per TILE_SIZE tile). Never change the runtime type: collision, MiniMap, camera clamp, bullets, A* all depend on it.
-- Author via `src/core/mapbuilder.py` (`MapBuilder`: `room/rect/h_wall/v_wall/block/with_spawns/to_strings/validate`). `core/mapbuilder.py` must stay dependency-free (no pygame, no game imports) so `missions.*` can import it without cycles.
-- Split layers: `M*_STRUCTURE_MAP` (collision/visuals only: C/W/D/./B...) built by `_build_*_structure()`, plus `M*_SPAWNS` as `[(char, col, row)]` (P/E/K/V/N/X...). Bake with `_builder.with_spawns(M*_SPAWNS).to_strings()` into the legacy public name (`mission1_map`, `MISSION2_MAP`, ...). Consumers keep reading the baked name untouched.
-- Validate: `MapBuilder.validate()` must return `[]` (sealed shell, rectangular, known tiles). Spawns sit on floor, never inside walls. Door rows are gameplay logic (e.g. M1 `is_bay row==19`, `is_gate row==15` in `m1/main.py`) — if you move a door row, update the consumer too.
-- `src/core/level_editor.py` saves to `maps/*.map` but nothing loads it at runtime. Do not wire it as a loader without adding the load path + validation + a smoke check.
+Pygame game with its own engine. Run from the repo root: `python acaristan.py` (launcher, adds `src/` to `sys.path`, imports `src/app.py`).
 
-## Repository Layout (domain packages)
-- `acaristan.py` is a thin launcher (`sys.path` += `src/` + `import app`). Game code lives in packages under `src/`: `core/`, `entities/`, `missions/` (`m0/`-`m8/`, `arena.py`, `walking_sim.py`), `cutscenes/`, `ui/`, `audio/`, `fx/`. `src/app.py` is the entry module.
-- Each package `__init__.py` for `missions.m1`-`missions.m8`, `ui`, `cutscenes` is a **re-export facade** — edit the part modules (`map.py`, `sniper.py`, `widgets.py`, …), never inline logic in the `__init__` (except the `_LIVE_STATE`/`__getattr__` block).
-- **Shared mutable state rule:** module globals rebound post-import (`_objective`, `_dialogue_*`, `_last_keys`, `MISSION3_MAP`, …) live in ONE owner part and are accessed elsewhere ONLY via `import <owner.path> as _o` + `_o.name` (e.g. `import missions.m1.update as _o`). Never `from <owner> import <mutable>` (snapshots go stale), never rebind via a facade. The facades expose them as PEP 562 live views (read-only path).
-- Import direction must stay acyclic at load time: parts may top-level-import EARLIER-loading parts only (facade order = load order, listed top-down in each `__init__.py`). References to later parts go in lazy function-level imports with a `# lazy:` comment. Cross-package imports use absolute dotted paths (`from core import STATE`); intra-package facade imports are relative (`from .map import *`).
-- `tools/smoke_test.py` is the gate: `python tools/smoke_test.py` must print `SMOKE TEST: OK`. Run it after every multi-file change, plus `python -m compileall -q src`.
+## Working rules
+- Read the module you edit and its package `__init__.py` first.
+- `docs/ARCHITECTURE_MAP.md` lists exact files per task (section 6), call chains (4), gotchas (7) and env flags (11). It is ~390 KB: grep it or read one section, never the whole file.
+- Mandatory: when a change adds, moves or deletes files, or alters call chains, entry points, gates, weapon IDs or env flags, update the map in the same change. If nothing it describes changed, say so.
+- Checks: `python -m compileall -q src/<pkg>` plus one targeted check, `python tools/smoke_test.py --only <area>` or the matching `python -m unittest tests/unit/test_<x>.py`. The full `smoke_test.py` and `ae_ci.py` are slow: ask before running them.
+- Touched `src/engine/` or cross-package imports: `python tools/check_boundaries.py`. Changed an engine public name: `python tools/ae_api_snapshot.py record` and commit `tests/api/engine_api.json`.
+- Text files are LF, UTF-8, no BOM (`.bat`/`.ps1` stay CRLF). After scripted edits: `python tools/ae_normalize.py --changed`.
+- `Loaded optional sound ...` and `no fast renderer` on import are normal log noise.
 
-## 3D renderer (engine3d)
-- Two backends, one API: `SoftwareRenderer` (CPU painter, always works) and `GLRenderer` (`src/engine3d/gl.py`, ModernGL, hidden GL 3.3 context -> off-screen FBO -> read back into the pygame Surface). Create renderers with `engine3d.Renderer(...)`: it picks GL and silently falls back to software. Force with `ACARISTAN_RENDERER=gl|software`.
-- The pygame window stays a normal 2D window. Never switch the display to `pygame.OPENGL`; cinematics keep drawing sky/rain/letterbox on the Surface around `flush()`.
-- Characters: use `r.add_humanoid(hum, pose, pos, yaw, rifle_on=...)` (returns joints). GL skins them on the GPU; `Humanoid.build()` + `add_dynamic` is the slow path. For joints only, use `Humanoid.pose_world()`.
-- Layers keep painter meaning (higher layer always on top). Sprites are pygame callbacks composited after read-back and depth-masked; they may paint up to `SPRITE_REACH_M` metres from their anchor.
-- Fog is flat per face (mean vertex depth), and `visible_sphere` culls whole objects: keep big slabs banded/`seg`-subdivided. A face whose corners straddle the camera plane survives near-clipping as a frame-wide polygon and can never be culled, so "merge the far bands into one quad" costs far more than it saves.
-- Don't reach into `r._items` (backend-private). Depth-of-field: `flush_split()` / `flush_near_blur()`.
-- Verify renderer changes: `python tools/engine3d_check.py` (GL vs software parity on the M2 ambush + timing; `--shots` saves side-by-sides; `--stress` = 60-actor crowd). The smoke test includes `engine3d_*` checks (GL one SKIPs without a GPU).
+## Code contracts
+- `src/engine/` is pure: it never imports game code and has no import-time side effects. Game-side adapters live in `src/game/`.
+- Package `__init__.py` files for `missions.m1`-`m8`, `ui` and `cutscenes` are re-export facades. Put logic in the part modules.
+- Facade order is load order. Parts top-level-import earlier parts only; later parts go in function-level imports marked `# lazy:`.
+- Globals rebound after import have one owner module. Read them as `import <owner> as _o; _o.name`, never `from <owner> import name`, and never rebind them through a facade.
+- Gameplay, UI and draw code read time from `engine.core.now_ms()/now_s()`, never `pygame.time.get_ticks()` or `time.time()`. Saves, net and profiling use OS clocks.
+- Legacy tables, 2D paths and procedural renderers behind `ACA_*` flags (e.g. `ACA_*_SRC=legacy`, `ACA_TD_2D=1`) are live fallbacks, not dead code.
 
-## M6 playable 3D scenes (train scene + yard fight) - frame budget
-- Both scenes render at an internal scale (`train3d.RES`, 0.64 = 640x448) and upscale. Everything expensive in them - the FBO colour+depth readback, `_composite`, the grade LUT, `present_crisp`, the sky repaint - scales with that buffer's AREA, so the resolution is the lever: `src/missions/m6/perf.py` maps `quality_3d` 2/1/0 -> 0.64/0.56/0.48 and that is all it does by default. **The adaptive path (warm-up measurement + frame-interval watchdog) is opt-in (`ACA_M6_AUTO=1`) and must stay that way**: a tier change re-targets the GL framebuffer and, mid-fight, is a hitch not an optimisation. Any per-frame machinery here (clock reads, logging, allocation) is a bug. Never change the scale mid-frame; a change rebuilds the renderer + re-bakes the set (~100-180 ms), which is why measurement happens before the first visible frame and `drop_renderer_caches()` exists.
-- Rules for those two scenes: they must never bypass `train3d._renderer()` / `train3d.buffer_size()` (that pair is what applies the scale), and a tool that rebinds `train3d.RW/RH` (the trailer) pins the buffer - the governor then stands down.
-- Determinism: `ACA_FREEZE=1` disables measurement and watchdog, so goldens/parity/smoke always render at the setting's tier. `ACA_M6_RES=<scale>` forces one, `ACA_M6_DRS=0` disables the governor, `ACA_M6_DEBUG=1` prints the resolved scale and the frame medians, `ACA_M6_HUD=1` draws an ms/fps strip.
-- A tier change must stay free: use `Renderer.resize()` (projection is resolution independent; the bake and rig templates survive). Rebuilding the renderer costs a 150 ms freeze - that was the scene's biggest hitch. Recovery is cross-faded by `_snapshot_for_blend` / `_resolution_blend`.
-- Load-time warm-up owns every one-off cost: sounds (`M6TrainAudio.warm()`), rigs and their expressions, the static bake, the live memo. Nothing may synthesise, build a template or re-bake during the fight; `build/m6_hitches.log` names whatever slips through.
-- Measure with `python tools/m6_bench.py [train|yard|films] [--backend=gl|software] [--profile]`, `python tools/m6_phases.py [train|yard]` (per-phase table), `python tools/m6_hitch.py [train|yard] [frames]` (spike attribution) and `python tools/m6_loop_probe.py --dev-mission6-train 600` (whole game loop). `python tools/m6_diag.py [train|yard]` is the one command to ask an owner for. None are CI gates.
+## Read before editing that area
+- 2D maps and spawns: `docs/rules/maps.md`
+- 3D renderer, M6 frame budget: `docs/rules/render3d.md`
+- Sprites, portraits, radio UI: `docs/rules/sprites.md`
+- Dialogue, story, voice lines: `docs/rules/story.md`
 
-## Sprite pipeline (generated sheets)
-- Art is authored by code, never hand-painted: one generator per family in `tools/sprites/<family>.py` (`vehicles`, `props`, `fx`, `portraits`), sharing `palette.py` (locked palette + `ramp()`: cool shadows, warm highlights) and `kit.py` (outline/shadow/AO helpers, 5x7 font from `src/game/art/m5/_kit.py`, `Sheet` packer, previews). Output: `assets/art/spr_<name>.png` + `.json` (`frames{key: rect, anchor, ...}`, optional integer `scale`). Rebuild everything with `python tools/build_all_sprites.py [--preview] [--skip-legacy]`; it fails loudly.
-- Deterministic only: fixed `random.Random(seed)`, no time/global RNG, sorted JSON. The smoke check `sprite_pipeline` rebuilds twice into temp dirs and requires identical bytes **and** equality with the committed sheets, so commit regenerated PNG/JSON together with generator changes.
-- Runtime access only through `core.artpack`: `vehicle(key)`, `prop(key)`, `fx(key)`, `frame(sheet, key)`, `frame_anchor(...)`, `blit_frame(surf, sheet, key, pos)`. All return None/False under `ACA_ART=legacy|off` or when a sheet/frame is missing. Every call site keeps its procedural renderer as the fallback - never delete it.
-- Anchors: vehicles = collision-rect top-left; props = the prop's world pos (procedural `sx, sy`); fx = centre. A sprite must land exactly where the procedural draw did. Live-state bits (LEDs, fuel pool, sparks, glints, ember pulses) stay procedural on top; periodic bits are baked as a few frames and picked from the same formula the legacy code used.
-- Scaling: integer nearest-neighbour only (`pygame.transform.scale` by k); no smoothscale, no fractional factors.
-- Radio UI (`src/ui/radio.py`): caller-ID busts come from `spr_portraits` (24 px, key via `radio.PORTRAIT_KEYS`, `unknown` fallback; a new speaker needs a frame in `tools/sprites/portraits.py` + a key, the smoke check fails otherwise). Cast faces are derived from `engine.anim` `SPECS` (owner `src/engine/anim/figure_kit.py`; `cutscenes/figure_kit` is a deprecated re-export) (same table as the 2D cutscenes and 3D rigs) - change a look there and re-run `portraits.py`, never hand-paint a face; verify with `tools/sprites/portrait_refs.py`; smoke asserts skin/hair/coat colours match SPECS. Radio text uses the bitmap fonts in `src/ui/pixfont.py` (`R7` body, `R5` labels) at an integer pixel unit (`radio.unit_for`, 2 at 1000x700) - no TTF, no smoothscale in the widget.
-- Evidence/tools: `tools/sprites/t7_probe.py` (before/after lineups in `shots/polish_pass/07/`, draw-time table; `--no-t7` = pre-T7 look), `tools/sprites/inventory.py` + `status.json` -> `validation/sprite_inventory.md`.
+## Layout
+- `src/engine/` kernels, `src/engine3d/` 3D renderer, `src/game/` adapters, authored data (`content/`) and mission art (`art/`; `src/art/m5` is only a shim).
+- `src/missions/m0`-`m8`, `arena.py` (multiplayer), `src/cutscenes/`, `src/entities/`, `src/ui/`, `src/audio/`, `src/net/`, `src/fx/`, `src/mobile/`, `src/core/` (legacy runtime, `STATE`).
+- `tools/` gates, renders and builds; `tests/`; `assets/`; `docs/` (plans are point-in-time, the shipped game wins).
+- Skip: `build/`, `dist/`, `previews/`, `shots/`, `_shots/`, `outputs/`, `crash_reports/`, `trailers/`, `.venv/`, dot-folders of other agents, and root logs and zips.
 
-## Story canon (read before writing dialogue)
-- `docs/LORE.md` is the reference dossier; `docs/MISSION3..8_PLOT.md` are the per-mission plans. The **shipped game wins** when they disagree, and the doc is corrected to match.
-- `docs/FIXES_STORIES.md` logs the 2026-10-20 consistency pass: the eight contradictions it fixed and the two gaps it closed. Do not "repair" anything back to a pre-pass reading — e.g. the M5 reveal (Retardovici is the puppeteer, not Balaceanu's puppet) is a deliberate re-read of M3/M4, and the M2 auth chain naming `VASILE, C.` is a plant for M6.
-- Locked numbers: the Vostral is **six years old** (a Y-6 whisper, press at Y-1); the campaign calendar is M1 Day 0, M2 Day 1, M3 Day 4, M4 Day 6, M5 Day ~8, M6 Day ~10, M7 Day ~11, M8 Day ~12. Missions 7 and 8 are implemented (`src/missions/m7/`, `src/missions/m8/`: both M8 routes, Revenge and Duty, are playable); where `docs/MISSION8_PLOT.md` and the game differ, the game wins.
-- A new spoken line needs a `VO_xxx` row in `src/audio/voice_manifest.py` plus a `KNOWN_MISSING_AUDIO` entry (caption-only until recorded) — and it must NOT go into `VOICE_ORDER`, which drives the unrenamed-file matcher and would steal an existing take. Never edit a line that already has a recorded take: fix the timeline instead.
-
-<!-- openwolf:begin -->
-# OpenWolf
-
-This project uses OpenWolf for context management. Read and follow .wolf/OPENWOLF.md at session start. Check .wolf/cerebrum.md before generating code. Grep .wolf/anatomy.md for a file's path before reading it (never read the whole index).
-<!-- openwolf:end -->
+## Looking things up
+- Who calls X, what depends on Y: `graphify query "<q>" --graph src/graphify-out/graph.json`. Exact strings: grep.
+- Resuming earlier work: `docs/STATUS.md`. Keep it under 500 words and replace old state instead of appending.
+- Past mistakes and preferences: grep `docs/LESSONS.md`. Old bug causes and fixes: grep `docs/history/buglog.json`.

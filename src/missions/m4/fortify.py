@@ -8,8 +8,8 @@ windows take boards. Damage states by hp fraction: intact, damaged, broken
 open again and only a wreck is left).
 
 Every hold is E held at the site: movement is locked while it runs and a hit
-on Biribel cancels it. Building and upgrading happen in the fortify stage
-only; repairs cost one supply a step and work in the siege as well.
+on Biribel cancels it. Building and upgrading happen in the fortify stage and
+in the breaks between waves; repairs cost one supply a step and work any time.
 """
 
 import math
@@ -82,21 +82,35 @@ def _place(site, kind):
     }
 
 
+def _can_build():
+    stage = getattr(STATE, "mission4_stage", None)
+    if stage == STAGE_SIEGE:
+        from missions.m4 import siege  # lazy: siege imports this module
+        return siege.in_break()
+    return stage == STAGE_FORTIFY
+
+
+def _enemy_on(site):
+    """A loyalist standing in the opening would be walled into the barricade."""
+    c, r = site
+    tile = pygame.Rect(c * TILE_SIZE, r * TILE_SIZE, TILE_SIZE, TILE_SIZE)
+    return any(e.hp > 0 and tile.colliderect(e.rect) for e in STATE.enemies)
+
+
 def action_at(site):
     """(mode, kind, cost, frames, label) of what E would do at a site, or None."""
     if site is None:
         return None
-    stage = getattr(STATE, "mission4_stage", None)
     bar = STATE.m4_barricades.get(site)
     if not standing(bar):
-        if stage != STAGE_FORTIFY:
+        if not _can_build() or _enemy_on(site):
             return None
         kind = "planks" if site_kind(*site) == "door" else "boards"
         label, cost, _hp = M4_BARRICADE_KINDS[kind]
         return ("build", kind, cost, M4_BUILD_HOLD, "BUILD " + label)
     if bar["hp"] < bar["max"]:
         return ("repair", bar["kind"], M4_REPAIR_COST, M4_REPAIR_STEP, "REPAIR")
-    if stage == STAGE_FORTIFY and bar["kind"] == "planks":
+    if bar["kind"] == "planks" and _can_build():
         label, cost, _hp = M4_BARRICADE_KINDS["plate"]
         return ("upgrade", "plate", cost - M4_BARRICADE_KINDS["planks"][1], M4_BUILD_HOLD,
                 "UPGRADE TO " + label)

@@ -22,7 +22,7 @@ Layers:
                accidentally delete a spawn.
 
 No game imports here on purpose: ``core`` must stay importable by
-``missions.*`` without cycles (see AGENTS.md).
+``missions.*`` without cycles (see docs/rules/maps.md).
 """
 
 # Chars that block movement (authoritative for validation / audits).

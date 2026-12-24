@@ -4,7 +4,7 @@ import math
 from engine.core import LEGACY_RNG as _rng_legacy  # RPE6 R6: named 'legacy' rng stream
 import time
 import pygame
-from core.config import (C_BIRIBEL, C_BLOOD, C_TERMINAL, ENEMY_DAMAGE, HEIGHT, Particle, SPEAKER_COLORS, TILE_SIZE, WIDTH, audio, get_scaled_mouse)
+from core.config import (C_BIRIBEL, C_BLOOD, C_TERMINAL, DOOR_INTERACT_RANGE, DOOR_OPEN_RANGE, ENEMY_DAMAGE, HEIGHT, Particle, SPEAKER_COLORS, TILE_SIZE, WIDTH, audio, get_scaled_mouse)
 from entities.art_cache import get_blood_decal, get_glow, get_shadow
 from entities.enemy_ai import Enemy, enemy_hear_shot
 from entities import corpse
@@ -36,11 +36,31 @@ from core.camera import tick_camera_fx, follow_gameplay
 
 from missions.m1.map import _tc, MAP_W, MAP_H, M1_TRIGGERS, M1_BAY_ROW
 from missions.m1.roles import role_of, role_step, spawn_role_enemy, spawn_ciocan, ciocan_step
-from missions.m1.main import _init_mission_specials, _trigger_civilian_payoff
+from missions.m1.main import M1_GEORGE_REST, _init_mission_specials, _trigger_civilian_payoff, m1_side_door, settle_breach
 from missions.m1.hotwire import _reset_hotwire_minigame
 from missions.m1.stealth import stealth_update, takedown_target, do_takedown, update_bricks
 from missions.m1.m1_audio import update_m1_music
 from engine.core import now_ms as _now_ms  # RPE6 B-001 timebase
+
+def _side_door_breach():
+    """First time at the side door: Biribel kicks it in and shoots George. The world
+    takes its end state here, so the film (requested only when it can be drawn)
+    is presentation and skipping it changes nothing."""
+    george = STATE._m1_george
+    if george is not None:
+        george["pool"] = min(1.0, george["pool"] + 0.003)
+        return
+    if STATE.player_dead:
+        return
+    door = m1_side_door()
+    px, py = STATE.player.rect.center
+    reach = DOOR_INTERACT_RANGE if door.target_open else DOOR_OPEN_RANGE   # E opens it from further out
+    if math.hypot(px - door.rect.centerx, py - door.rect.centery) > reach:
+        return
+    STATE.player.rect.center = door.rect.center
+    settle_breach(M1_GEORGE_REST["pool0"])
+    STATE._m1_breach_film = td.active_cam() is not None
+
 
 def debug_jump_to_exfil():
     """Developer helper: jump straight to escape truck with hostiles cleared."""
@@ -900,6 +920,7 @@ def game_update(keys):
             STATE.spare_mags -= 1
             STATE.is_reloading = False
     if STATE.player:
+        _side_door_breach()
         for d in STATE.doors:
             d.update(STATE.player.rect, STATE.enemies)
     _update_volkov_escape()     # Volkov's run (after Doors so they cannot fight the shutter)

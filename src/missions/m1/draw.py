@@ -721,12 +721,32 @@ _register_takes({
 })
 
 
+def _breach_take(start, end):
+    """One scene of the George film (breach3d), held inside its shot window. The
+    film is 3D only: with the renderer gone the player ends it (``needs_3d``)."""
+    def _draw(surface, t):
+        from missions.m1 import breach3d  # lazy: 3D only
+        if not (td.active_cam() is not None and breach3d.frame(surface, max(start, min(end - 1, int(t))))):
+            surface.fill((0, 0, 0))
+    return _draw
+
+
+_register_takes({
+    "m1_breach_card": _breach_take(0, 2800),
+    "m1_breach_quiet": _breach_take(2800, 4600),
+    "m1_breach_kick": _breach_take(4600, 5550),
+    "m1_breach_shot": _breach_take(5550, 6800),
+    "m1_breach_floor": _breach_take(6800, 8000),
+})
+
+
 # ── Static bake + lighting fixtures (Mission 3 pipeline, Mission 1 wiring) ──
 # Mission 1 re-rendered its whole tile grid, walls and desk bodies every
 # frame. The static half (floors, walls, desk bodies, bay label, dressing)
 # is baked into chunked offscreen surfaces once; only animated state
 # (breach markers, doors, desk indicator dots, blood, actors) draws live.
 _M1_CAM = [0, 0]
+_M1_BREACH_ART = {}
 _M1_SOLID_TILES = ("C", "W", "D", "d", "T", "f", "S")
 
 
@@ -1673,6 +1693,12 @@ def _submit_ground_decor(q, cam_x, cam_y):
         else:
             door_tile = DOOR_TILE
             door_frame = DOOR_FRAME_TILE
+            if d.broken:             # kicked in: the leaf hangs inward off the west jamb
+                q.submit(_SurfaceDraw(door_frame, (dr.x, dr.y), space=_SCREEN),
+                         _L.DECALS_DYNAMIC, sort_key=2)
+                q.submit(_SurfaceDraw(_broken_leaf(), (dr.x, dr.y + TILE_SIZE // 2), space=_SCREEN),
+                         _L.DECALS_DYNAMIC, sort_key=2)
+                continue
             if d.anim_progress < 1.0:
                 draw_h = int(TILE_SIZE * (1.0 - d.anim_progress))
                 src = pygame.Rect(0, 0, TILE_SIZE, draw_h)
@@ -1775,6 +1801,57 @@ def _draw_m1_van(surface, cam_x, cam_y):
     pygame.draw.rect(surface, (120, 26, 22), (x + 116, y + 46, 4, 6))
 
 
+def _broken_leaf():
+    """The kicked-in side door from above: buckled panel, torn lock edge, bits of frame."""
+    s = _M1_BREACH_ART.get("leaf")
+    if s is None:
+        s = _M1_BREACH_ART["leaf"] = pygame.Surface((TILE_SIZE, TILE_SIZE + 24), pygame.SRCALPHA)
+        pygame.draw.polygon(s, (12, 13, 16), [(6, 2), (15, 2), (24, 56), (14, 58)])
+        pygame.draw.polygon(s, (86, 90, 96), [(5, 0), (12, 0), (20, 54), (11, 56)])
+        pygame.draw.line(s, (128, 132, 138), (6, 2), (12, 54), 1)
+        pygame.draw.line(s, (54, 57, 62), (12, 30), (17, 42), 4)
+        pygame.draw.line(s, (150, 154, 160), (11, 56), (20, 54), 2)
+        for x, y, w, h in ((40, 40, 7, 3), (51, 54, 10, 2), (30, 66, 5, 3), (58, 36, 4, 4)):
+            s.fill((112, 116, 122), (x, y, w, h))
+    return s
+
+
+def _draw_george(surface, cam_x, cam_y):
+    """2D George where the side-door film leaves him: on his back, cap on, mug
+    beside him. Not a corpse.Corpse: those fade, alarm guards and count as kills."""
+    g = getattr(STATE, "_m1_george", None)
+    if g is None:
+        return
+    rad = math.radians(g["yaw"])
+    fx, fy = math.sin(rad), -math.cos(rad)      # towards his feet
+    x, y = g["pos"][0] - cam_x - fx * 8, g["pos"][1] - cam_y - fy * 8
+    if not render_util.screen_visible(x - 80, y - 80, 160, 160):
+        return
+
+    def at(along, side):
+        return (int(x + fx * along - fy * side), int(y + fy * along + fx * side))
+
+    pool = int(10 + 16 * g["pool"])
+    pygame.draw.ellipse(surface, (74, 10, 12), pygame.Rect(0, 0, pool * 2, int(pool * 1.5)).move(
+        at(-8, 0)[0] - pool, at(-8, 0)[1] - int(pool * 0.75)))
+    navy, blue, skin = (28, 48, 80), (53, 92, 136), (223, 157, 107)
+    for side in (-1, 1):
+        pygame.draw.line(surface, navy, at(6, 4 * side), at(28, 7 * side), 7)
+        pygame.draw.circle(surface, (20, 21, 32), at(30, 7 * side), 4)
+        pygame.draw.line(surface, blue, at(-12, 7 * side), at(-7, 19 * side), 6)
+        pygame.draw.circle(surface, skin, at(-4, 22 * side), 3)
+    pygame.draw.polygon(surface, blue, [at(-15, -9), at(-15, 9), at(7, 7), at(7, -7)])
+    pygame.draw.polygon(surface, navy, [at(-13, -6), at(-13, 6), at(4, 5), at(4, -5)])
+    pygame.draw.circle(surface, (120, 18, 20), at(-7, 2), 3)
+    pygame.draw.circle(surface, navy, at(-26, 0), 9)
+    pygame.draw.circle(surface, skin, at(-22, 0), 7)
+    pygame.draw.line(surface, (70, 32, 18), at(-19, -4), at(-19, 4), 2)
+    pygame.draw.circle(surface, (255, 189, 42), at(-31, 0), 2)
+    mx, my = int(g["mug"][0] - cam_x), int(g["mug"][1] - cam_y)
+    pygame.draw.ellipse(surface, (46, 26, 16), (mx - 14, my - 3, 16, 9))
+    pygame.draw.rect(surface, (206, 44, 38), (mx - 3, my - 3, 7, 6))
+
+
 def _draw_m1_actors(surface, cam_x, cam_y):
     """Bottles in flight + escape run + corpses + living actors (authored order)."""
     draw_thrown_bottles(surface, cam_x, cam_y)
@@ -1811,6 +1888,7 @@ def _draw_m1_actors(surface, cam_x, cam_y):
         _draw_m1_van(surface, cam_x, cam_y)
     _m1_stealth.draw_brick_piles(surface, cam_x, cam_y)
     # Fallen enemy bodies - under the living enemies, over the floor decals.
+    _draw_george(surface, cam_x, cam_y)
     corpse.draw_corpses(surface, cam_x, cam_y)
     for e in STATE.enemies:
         e.draw(surface, cam_x, cam_y)

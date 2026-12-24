@@ -126,6 +126,7 @@ mobile_perf_hud = _settings["mobile_perf_hud"]
 mobile_quality = _settings["mobile_quality"]
 mobile_res_scale = _settings["mobile_res_scale"]
 mobile_fps_cap = _settings["mobile_fps_cap"]
+frame_rate_screen = _settings["frame_rate_screen"]
 mobile_perf_mode = _settings["mobile_perf_mode"]
 master_volume = _settings["master_volume"]
 music_volume = _settings["music_volume"]
@@ -188,6 +189,7 @@ def _current_settings_dict():
         "mobile_quality": mobile_quality,
         "mobile_res_scale": mobile_res_scale,
         "mobile_fps_cap": mobile_fps_cap,
+        "frame_rate_screen": frame_rate_screen,
         "mobile_perf_mode": mobile_perf_mode,
         "master_volume": master_volume,
         "music_volume": music_volume,
@@ -412,7 +414,7 @@ def _present_frame():
 def handle_settings_event(event):
     global settings_active_tab, settings_jump_group, _settings_drag_bar, _binding_capture
     global display_mode, res_idx, mobile_fill_mode, mobile_perf_hud
-    global mobile_quality, mobile_res_scale, mobile_fps_cap, mobile_perf_mode
+    global mobile_quality, mobile_res_scale, mobile_fps_cap, mobile_perf_mode, frame_rate_screen
     global _settings_status, _settings_save_failed
     global master_volume, music_volume, sfx_volume, voice_volume, mute_on_focus_loss, dynamic_music
     global crosshair, crosshair_size, auto_reload, aim_assist, subtitles, subtitle_lang
@@ -566,6 +568,9 @@ def handle_settings_event(event):
             elif menu.settings_display_right_rect.collidepoint(mp):
                 display_mode = (display_mode + 1) % len(menu.DISPLAY_MODES)
                 mode_changed = True
+            elif menu.settings_frame_rate_left.collidepoint(mp) or menu.settings_frame_rate_right.collidepoint(mp):
+                frame_rate_screen = not frame_rate_screen
+                mob_changed = True
         if mode_changed or mob_changed:
             if mode_changed:
                 apply_display_mode(display_mode, menu.SETTINGS_RESOLUTIONS[res_idx])
@@ -830,6 +835,13 @@ class CutscenePlayer:
     def elapsed_ms(self):
         now = self._paused_at if self._paused_at is not None else _now_ms()
         return now - self.start_time
+
+    @property
+    def fade_alpha(self):
+        """Black over the picture: 15 -> 8 darkens into the shot swap, which
+        lands on full black at -12, and -12 -> 0 clears."""
+        t = self.transition_timer
+        return int(255 * (15 - t) / 7) if t > 0 else int(255 * -t / 12)
 
     @property
     def paused(self):
@@ -3401,7 +3413,7 @@ class _SettingsState(GameState):
             bindings=_input_adapter.display_bindings(), binding_capture=_binding_capture,
             jump_group=settings_jump_group, save_locked=save_system.is_save_locked(),
             unlocked_missions=save_system.get_unlocked_missions(),
-            subtitle_lang=subtitle_lang,
+            subtitle_lang=subtitle_lang, frame_rate_screen=frame_rate_screen,
         )
 
 
@@ -3462,7 +3474,7 @@ class _CutsceneState(GameState):
         if cp and cp.finale_audio:
             cp.finale_audio.stop()
         if (not getattr(self, "_keep_music_for_credits", False)
-                and (cp is None or cp.after_state not in ("M7_RESUME", "M8_RESUME"))):
+                and (cp is None or cp.after_state not in ("M1_RESUME", "M7_RESUME", "M8_RESUME"))):
             audio.fade_out_music(900)
         # Dedicated finale cues must not leak into the completion/menu state.
         for name in ("m4_tension", "m4_cuff_close", "m4_crowd", "m4_aftermath",
@@ -3535,6 +3547,11 @@ class _CutsceneState(GameState):
             # idempotent start idiom, same as the MISSION4 branch above).
             gc.start_mission5(preserve_timer=True)
             trigger_transition("GAME")
+            pygame.mouse.set_visible(False)
+        elif after == "M1_RESUME":
+            # The George film over live M1 play: straight back in, never a restart.
+            audio.stop("elec_hum")       # a skip must not leave the clock humming
+            gsm.transition("GAME")
             pygame.mouse.set_visible(False)
         elif after == "M6_RESUME":
             from missions.m6 import flow as _m6_flow  # lazy: M6-only
@@ -3659,6 +3676,10 @@ class _CutsceneState(GameState):
             return
         if shot is None or cp.transition_timer != 0:
             return
+        if shot.get("skip_film") and cp.elapsed_ms < shot.get("min_ms", 0):
+            voice.cut()                  # one press ends the whole cut (auto-advance waits for min_ms)
+            self._handle_end()
+            return
         if cp.char_idx < len(shot["text"]):
             cp.char_idx = len(shot["text"])
         else:
@@ -3699,6 +3720,11 @@ class _CutsceneState(GameState):
         shot = cp.current_shot
         if shot is None:
             return
+        if shot.get("needs_3d"):
+            from game import topdown3d as _td  # lazy: 3D films only
+            if _td.active_cam() is None:   # renderer lost mid-film
+                self._handle_end()
+                return
         elapsed = cp.elapsed_ms
         if cp.finale_audio:
             cp.finale_audio.update(elapsed)
@@ -3802,7 +3828,8 @@ class _CutsceneState(GameState):
                        "seby_pickup_body", "seby_pickup_reach", "seby_pickup_raise",
                        "m1_escape_dashboard", "m1_escape_closeup",
                        "m1_escape_truck", "m1_escape_rear", "m1_dropoff", "m1_dropoff_follow",
-                       "m1_dropoff_entry"}
+                       "m1_dropoff_entry", "m1_breach_card", "m1_breach_quiet",
+                       "m1_breach_kick", "m1_breach_shot", "m1_breach_floor"}
         amb = {"ambient_drone"}
         if cp.after_state in ("M7_RESUME", "MISSION7_COMPLETE"):
             from missions.m7 import flow as _m7_flow  # lazy: M7-only
@@ -3911,15 +3938,10 @@ class _CutsceneState(GameState):
                 from cutscenes.m5shadow3d import draw_controls
                 draw_controls(surface, cp.paused, cp.skip_confirm, t_ms)
         # Shot transition fade
-        if abs(cp.transition_timer) > 0:
-            fade_alpha = 0
-            if cp.transition_timer > 0:
-                fade_alpha = int(255 * (cp.transition_timer / 15))
-            else:
-                fade_alpha = int(255 * (1 - abs(cp.transition_timer) / 12))
+        if cp.fade_alpha > 0:
             fade_surf = pygame.Surface((WIDTH, HEIGHT))
             fade_surf.fill((0, 0, 0))
-            fade_surf.set_alpha(min(255, fade_alpha))
+            fade_surf.set_alpha(cp.fade_alpha)
             surface.blit(fade_surf, (0, 0))
 
 
@@ -4439,6 +4461,10 @@ class _GameState_(GameState):
             start_cutscene(gc.mission3_ending_shots, "MISSION3_COMPLETE", use_fades=True)
             trigger_transition("CUTSCENE")
             pygame.mouse.set_visible(True)
+        elif getattr(STATE, "_m1_breach_film", False):
+            STATE._m1_breach_film = False
+            start_cutscene(gc.breach_shots, "M1_RESUME", use_fades=False)
+            gsm.transition("CUTSCENE")
         elif getattr(gc, "request_mission4_ending", False):
             gc.request_mission4_ending = False
             start_cutscene(gc.mission4_ending_shots, "MISSION4_COMPLETE", use_fades=True)
@@ -5182,6 +5208,8 @@ running = True
 import time as _loop_time
 from core.frame_pacer import Pacer as _Pacer
 from core import runtime_perf as _runtime_perf
+from core import smoothing as _smoothing
+from game import topdown3d as _loop_td
 from ui.main import CURSOR_ARROW_STATES as _CURSOR_ARROW_STATES
 from ui import hud as _loop_hud
 try:
@@ -5197,6 +5225,8 @@ try:
 except Exception:
     _loop_gles = None
 _pacer = _Pacer()
+_smooth_hz = 0          # screen rate while the frame is blended, else 0
+_frame_steps = 1        # game steps the last frame ran
 try:
     from mobile import is_mobile as _boot_is_mob_p
     if _boot_is_mob_p():
@@ -5289,14 +5319,36 @@ def _is_game_shoot_locked() -> bool:
     return False
 
 
+def _smooth_play() -> bool:
+    """True in plain top-down play, the scenes core.smoothing can blend. The rest stays at 60.
+
+    Call once per frame: asks whether the top-down camera drew the last one
+    (the yard, the train and the sniper share these missions but not that camera)."""
+    drawn, _loop_td.FRAME["drawn"] = _loop_td.FRAME["drawn"], False
+    return bool(drawn and SETTINGS.frame_rate_screen and gsm.current_name == "GAME" and not gsm.transitioning
+                and not _fixedstep.is_enabled() and not _input_recorder.enabled()
+                and os.environ.get("ACA_FREEZE", "") != "1" and os.environ.get("ACA_NO_INTERP", "") != "1"
+                and STATE.player is not None
+                and not getattr(STATE, "mission2_evidence_cinematic_active", False)
+                and not _is_game_modal_ui_active())
+
+
 # RPE6 ADAPTER A-002: the loop body is unchanged; it now runs as one frame
 # of a scene hosted by engine.core.App.run_scene (crash reports on uncaught
 # errors). Every name the body assigns stays a module global, exactly as
 # under the old module-level `while running:` loop.
 def _legacy_frame():
     global CURSOR_ARROW_STATES, _frame_ms, _hud, _mp_live, _s, _sim_step, current_name, dt, event, keys, mouse_visible, mouse_x, mouse_y, music_state, new_mode, running, upload_os
-    global _dev_sim_ms, _dev_draw_ms, gsm_frame_count, _last_gc_state, _last_mouse_visible
+    global _dev_sim_ms, _dev_draw_ms, gsm_frame_count, _last_gc_state, _last_mouse_visible, _smooth_hz, _frame_steps
     _dev_t0 = _loop_time.perf_counter()
+    _smooth = _smooth_play()
+    if _smooth and not _smooth_hz:
+        _smooth_hz = _smoothing.screen_hz()
+    elif not _smooth:
+        _smooth_hz = 0
+        _smoothing.forget()
+    _smooth = _smooth_hz > 0
+    _pacer.set_screen_hz(_smooth_hz)
     dt = min(_pacer.wait(), MAX_DT)   # whole 1/60 s steps per frame (core.frame_pacer)
     _work_t0 = _loop_time.perf_counter()
     if _loop_pg is not None:
@@ -5316,7 +5368,7 @@ def _legacy_frame():
     except Exception:
         pass
 
-    if hasattr(audio, "update"):
+    if hasattr(audio, "update") and _frame_steps:   # its delays count 1/60 s steps
         audio.update()
 
     # ── Radio director: release queued transmissions (called in all states;
@@ -5496,6 +5548,7 @@ def _legacy_frame():
     # else. Audio, ambience, event handling and rendering stay per-frame so
     # they keep their real-time feel and the frame rate stays free of
     # simulation concerns.
+    _frame_steps = 1
     if _fixedstep.is_enabled():
         for _sim_step in range(_fixedstep.clock().steps(dt)):
             # Each tick sees exactly one fixed dt, so `60.0 * STATE.dt` is
@@ -5508,7 +5561,12 @@ def _legacy_frame():
         # fixed-step clock (App.clock, 60 Hz, max 5 steps/frame). Render,
         # audio and events stay per-frame, exactly like the MP branch above.
         _eng_clock = _rpe6_config._engine_app.clock
-        for _sim_step in range(_eng_clock.advance(dt)):
+        _steps = _eng_clock.advance(dt)
+        if _smooth:
+            _frame_steps = _steps
+        for _sim_step in range(_steps):
+            if _smooth:
+                _smoothing.remember()
             STATE.dt = _eng_clock.dt
             if not gsm.transitioning:
                 gsm.current.update(_eng_clock.dt)
@@ -5519,7 +5577,7 @@ def _legacy_frame():
         gsm.current.set_ambience()
 
     # ── World ambience layers (zone-driven loops + scheduled foley) ──
-    if not _GameState_._egg3d_live():
+    if _frame_steps and not _GameState_._egg3d_live():
         ambience.update_ambience()
     # Stream menu music on menu-family states
     music_state = gsm.next_state if gsm.transitioning and gsm.fade_speed > 0 else current_name
@@ -5529,7 +5587,13 @@ def _legacy_frame():
 
     _dev_sim_ms = (_loop_time.perf_counter() - _work_t0) * 1000.0   # RPE6 P10 sim split (unslept)
     # ── Render dispatch ──
-    gsm.current.render(screen)
+    # A frame between two steps must not use up counters that the draw code ticks once per step.
+    _held = None if _frame_steps else (STATE.muzzle_flash_timer, STATE.crosshair_kick)
+    if _smooth:
+        with _smoothing.blended(_rpe6_config._engine_app.clock.alpha):
+            gsm.current.render(screen)
+    else:
+        gsm.current.render(screen)
 
     # ── Screen-space cursors (two call sites, mutually exclusive) ──
     # Both are drawn here, after the state's own pass, so they persist no
@@ -5540,7 +5604,10 @@ def _legacy_frame():
     _hud = _loop_hud
     if _mob_active and _mob_aa is not None and current_name in ("GAME", "WALK", "MULTIPLAYER") and not _mob_modal:
         _mob_aa.draw_lock_indicator(screen)
-    _hud.draw_crosshair(screen, current_name)
+    # the state that was just drawn: an update may have hard-cut to a film
+    _hud.draw_crosshair(screen, gsm.current_name)
+    if _held is not None:
+        STATE.muzzle_flash_timer, STATE.crosshair_kick = _held
     # MULTIPLAYER is a menu-family state, but a live arena match renders
     # through that state name and aims with the combat reticle. Keep the
     # arrow during play; keep it visible on the host's frozen waiting screen

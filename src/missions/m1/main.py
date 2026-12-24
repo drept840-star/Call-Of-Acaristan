@@ -56,7 +56,27 @@ def _m1_rain_drops():
 
 rain_drops = _m1_rain_drops()
 
+# Where the side-door film (breach3d) leaves George, in sim px and rig degrees.
+M1_GEORGE_REST = {"pos": (332.0, 750.0), "yaw": 290.0, "mug": (281.0, 749.0), "mug_yaw": 35.0,
+                  "pool0": 0.8}
+
+
+def m1_side_door():
+    """The street door on row 10, the only way into the building."""
+    return next(d for d in STATE.doors if d.rect.y == M1_STREET_ROW * TILE_SIZE)
+
+
+def settle_breach(pool):
+    """The world after the side-door film: door kicked open, George on the floor.
+    ``pool`` is how far his blood has spread (1 = done)."""
+    m1_side_door().break_open()
+    STATE._m1_george = dict(M1_GEORGE_REST, pool=pool)
+
+
 def start_mission(preserve_timer=False):
+    # A retry after a death keeps the body and the broken door and skips the film.
+    george_dead = (STATE.player_dead and STATE.active_mission == "MISSION1"
+                   and getattr(STATE, "_m1_george", None) is not None)
     STATE.active_mission = "MISSION1"
     STATE.active_mission_id = "MISSION_1"
     STATE.active_mission_title = "Black Notebook"
@@ -77,6 +97,8 @@ def start_mission(preserve_timer=False):
     # DEATH state rendered normally.
     death_anim.reset_stale_visuals()
     STATE.request_escape_cutscene = False
+    STATE._m1_george = None                # the George film's body (settle_breach)
+    STATE._m1_breach_film = False
     STATE.notebook_collected = False
     STATE.exfil_reached = False
     STATE.rain_drops = _m1_rain_drops()
@@ -280,6 +302,8 @@ def start_mission(preserve_timer=False):
                 commander_enemy.speed = 2.2
                 STATE.enemies.append(commander_enemy)
                 STATE.commander_pos = None
+    if george_dead:
+        settle_breach(1.0)
     for e in STATE.enemies:
         col = e.rect.centerx // TILE_SIZE
         row = e.rect.centery // TILE_SIZE

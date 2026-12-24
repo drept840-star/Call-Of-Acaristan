@@ -27,7 +27,7 @@ from missions.m4.meta import (
     M4_SOLID_CHARS, M4_ROLE_TUNING,
     PLAYER_START_TILE, VASILE_CACHE_TILE, STATION_DOOR_TILE, VASILE_START_TILE,
     LIAISON_TILE, JAMMER_TILE, VASILE_STATION_TILE, VASILE_ARRIVE_TILE, M4_DOOR_FADE_OUT,
-    M4_PLAYER_HP, M4_SQUAD_DOWN, M4_COVER_DMG,
+    M4_PLAYER_HP, M4_SQUAD_DOWN, M4_COVER_DMG, M4_ALLY_EARLY, M4_IDLE_ALLY, STAGE_SIEGE,
     C_SYSTEM, C_VASILE, C_MARU,
     M4_VASILE_HP, M4_POSTS, M4_SQUADS, M4_SQUAD_ENTRY_TILE,
     M4_SOLDIER_HP, M4_SOLDIER_DMG_TAKEN, M4_CIVILIAN_HP,
@@ -246,6 +246,8 @@ def _reset_world_lists():
     STATE.particles = []
     STATE.floating_texts = []
     STATE.fire_zones = []
+    STATE.thrown_bottles = []
+    STATE.molotov_fires = []
     STATE.m4_barriers = []
     STATE.m4_breach_walls = []
     STATE.m4_sites = []
@@ -602,6 +604,10 @@ def _ally_fire(a, target, aim=None):
     mx = a["x"] + math.cos(a["angle"]) * reach
     my = a["y"] + math.sin(a["angle"]) * reach
     pellets = a.get("pellets", 1)
+    damage = a["damage"] * M4_ALLY_EARLY[_tone_choice()].get(getattr(STATE, "m4_wave", 0), 1.0)
+    from missions.m4 import siege  # lazy: siege imports this module
+    if siege.player_idle():
+        damage *= M4_IDLE_ALLY
     for i in range(pellets):
         if pellets == 1:
             spread = _rng_legacy.uniform(-0.04, 0.04)
@@ -612,7 +618,7 @@ def _ally_fire(a, target, aim=None):
             "x": mx, "y": my, "prev_x": mx, "prev_y": my,
             "dx": math.cos(shot_a) * 22, "dy": math.sin(shot_a) * 22,
             "life": int(a["range"] / 22) + 2, "owner": "player",
-            "damage": a["damage"], "ally": a["name"],
+            "damage": damage, "ally": a["name"],
         })
     target.alerted = True
     a["muzzle"] = 4
@@ -643,6 +649,13 @@ def _ally_follow(a, walls, dt_mul):
         a["path_goal"] = None
 
 
+def _siege_break():
+    if getattr(STATE, "mission4_stage", None) != STAGE_SIEGE:
+        return False
+    from missions.m4 import siege  # lazy: siege imports this module
+    return siege.in_break()
+
+
 def _update_m4_allies(solid_walls):
     allies = getattr(STATE, "m4_allies", None)
     if not allies or getattr(STATE, "m4_dialogue_active", False):
@@ -655,8 +668,10 @@ def _update_m4_allies(solid_walls):
         for k in ("hit_flash", "muzzle", "hurt"):
             if a[k] > 0:
                 a[k] -= 1
-        if a["hurt"] <= 0 and a["downed"] <= 0 and a["name"] != "VASILE" and a["hp"] < a["max_hp"]:
-            a["hp"] = min(a["max_hp"], a["hp"] + 0.3 * dt_mul)   # out of fire: patch up
+        # Out of fire the squad patches up; Vasile only gets to in a siege break.
+        if (a["hurt"] <= 0 and a["downed"] <= 0 and a["hp"] < a["max_hp"]
+                and (a["name"] != "VASILE" or _siege_break())):
+            a["hp"] = min(a["max_hp"], a["hp"] + 0.3 * dt_mul)
         if a["downed"] > 0:
             if a["name"] == "VASILE":
                 continue          # escort.update_vasile_down owns the revive

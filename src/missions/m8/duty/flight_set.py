@@ -23,6 +23,7 @@ import random
 from cutscenes import fire3d as F3D
 from cutscenes import m6fx3d as _fx
 from cutscenes import m7world3d as W7
+from engine3d import look as _look
 from engine3d import Mesh, box
 from engine3d.core import Light, m_apply, m_mul, rot_x, rot_y, rot_z, v_add
 from engine3d.textures import tex
@@ -1459,6 +1460,7 @@ def frame(eye, tgt, fov, t=0, size=None, lights=(), pools=(), roll=0.0):
 
     _flight_sky(r, t, eye[2])
     r.begin()
+    _look.scene(r, "m8_flight")
     ld = r.light.dir
     r.set_sun_shadow((-ld[0], -ld[1], -ld[2]), focus, 38.0,
                      k=0.52, col=(0.08, 0.11, 0.20), depth_span=72.0)

@@ -32,6 +32,7 @@ import pygame
 from core.config import HEIGHT, TILE_SIZE, WIDTH, font_terminal_small, screen
 from core.state import STATE
 from engine.core import now_ms as _now_ms, now_s as _now_s
+from engine3d import look
 from game import topdown3d as td
 from game.topdown3d import K, to3
 from missions.m1 import draw3d as _m1
@@ -76,6 +77,13 @@ BLAST = (255, 170, 90)
 VOID = _m1.VOID
 AMBIENT_CONTROL = (118, 130, 114)
 AMBIENT = (74, 86, 114)
+
+
+def _look():
+    """engine3d.look profile of the current wing."""
+    return "m2_control" if _d._m2_wing_name() == "control" else "m2_road"
+
+
 NIGHT = dict(_m1.NIGHT, ambient=0.42, diffuse=0.44, tint=(0.90, 0.94, 1.02))
 
 _BUILD = pygame.Rect(MISSION2_BUILDINGS[0])
@@ -102,7 +110,11 @@ def game_draw3d(fcx, fcy):
     _d._M2_CAM[0], _d._M2_CAM[1] = cam_x, cam_y
     v = td.View(CAM, fcx + WIDTH / 2.0, fcy + HEIGHT / 2.0)
     _tick()
-    if not render_world(screen, v):
+    # The tanker's flash is a solid colour for 100 frames: nobody sees the world
+    # under it. Every tenth frame still draws, so the flames are loaded when it clears.
+    hidden = (STATE.gc_flash_timer > 30 and not getattr(STATE, "reduced_motion", False)
+              and getattr(STATE, "mission2_tanker_blast_timer", 0) % 10)
+    if not hidden and not render_world(screen, v):
         return False
     _d._PROJ[0] = v
     try:
@@ -190,7 +202,8 @@ def render_world(surface, v):
                     if wing != "control" and p is not None and not STATE.player_dead else [])
             r.flush_to(surface, bg=VOID, post={
                 "bloom": 0.24, "bloom_knee": 0.98,
-                "grade3d": (v, _night_lights() + dyn + cone, AMBIENT_CONTROL if wing == "control" else AMBIENT),
+                "grade3d": look.grade(_look(), v, _night_lights(), dyn + cone,
+                                      AMBIENT_CONTROL if wing == "control" else AMBIENT),
                 "char_lift": 0.85,
             })
             return True
@@ -706,7 +719,8 @@ def _draw_walls(r):
     for c0, r0, w, h, kind, _var in _wall_boxes():
         along_x = w >= h
         n = w if along_x else h
-        levels = [min(level(c0 + i, r0 + j) for j in range(h)) if along_x else
+        levels = [1.0] * n if _m1._box_up(zone, c0, r0, w, h, ("m2",)) else [
+                  min(level(c0 + i, r0 + j) for j in range(h)) if along_x else
                   min(level(c0 + j, r0 + i) for j in range(w)) for i in range(n)]
         i = 0
         while i < n:
@@ -1560,7 +1574,7 @@ def _lamp_lights(r, v, flashes, tm):
     near.sort(key=lambda e: e[0])
     lights = [e[1] for e in near[:max(0, 64 - len(flashes))]]
     r.set_pools(pools)
-    r.set_lights(flashes[:64] + lights, cap=64)
+    r.set_lights(flashes[:64] + look.lamps(_look(), lights), cap=64)
 
 
 _POOL_K = {"st": 0.6, "toll": 0.68, "win": 0.42, "term": 0.4, "hut": 0.4, "tnk": 0.55, "shl": 0.6,

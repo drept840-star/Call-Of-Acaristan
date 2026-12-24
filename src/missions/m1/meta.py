@@ -94,3 +94,36 @@ dropoff_shots = [
      "min_ms": 2500, "scene_time_offset_ms": 6600, "lighting": (5, 7, 10)},
 ]
 dropoff_shots = _timelines.shots("m1.dropoff", dropoff_shots)  # WP4c: timeline data
+
+# m1.breach: George (missions.m1.breach3d). First approach to the side door: he clocks
+# in, Biribel kicks the door in and shoots him. One 8 s
+# clock; update._side_door_breach has settled the world before it plays, so SPACE
+# (``skip_film``) can end it at any beat. 3D only (``needs_3d``).
+_BREACH = {"quiet_ui": True, "self_graded": True, "auto_advance": True, "hard_cut": True,
+           "skip_film": True, "needs_3d": True, "lighting": (5, 7, 10)}
+breach_shots = [
+    {"scene": "m1_breach_card", "speaker": None, "text": None, "hide_caption": True,
+     "min_ms": 2800, "scene_time_offset_ms": 0, "hard_cut_in": True,
+     "cues": ((20, "elec_hum", 0.30), (640, "m6_paper", 0.45), (950, "m6_switch_click", 0.8),
+              (960, "m8_safety_click", 0.6), (1100, "terminal_beep", 0.22), (1180, "m6_paper", 0.3),
+              (1800, "drip_echo", 0.35), (2350, "m8_cloth_1", 0.3)), **_BREACH},
+    # Wet steps outside the shut door, closer each time.
+    {"scene": "m1_breach_quiet", "speaker": None, "text": None, "hide_caption": True,
+     "min_ms": 1800, "scene_time_offset_ms": 2800,
+     "cues": ((180, "m8_cloth_2", 0.3), (420, "drip_echo", 0.3), (700, "footstep_wet_1", 0.16),
+              (1080, "footstep_wet_2", 0.25), (1430, "footstep_wet_3", 0.36)), **_BREACH},
+    {"scene": "m1_breach_kick", "speaker": None, "text": None, "hide_caption": True,
+     "min_ms": 950, "scene_time_offset_ms": 4600,
+     "cues": ((60, "melee_swing", 0.45), (170, "m8_door_kick", 0.95), (180, "breach", 0.45),
+              (210, "rig_metal_collapse", 0.8), (420, "m7_tin_clatter", 0.28),
+              (650, "footstep_debris_1", 0.6)), **_BREACH},
+    {"scene": "m1_breach_shot", "speaker": None, "text": None, "hide_caption": True,
+     "min_ms": 1250, "scene_time_offset_ms": 5550,
+     "cues": ((60, "m8_cloth_1", 0.4), (260, "rifle_handle", 0.5), (480, "gunshot", 0.8),
+              (495, "bullet_impact_enemy", 0.5), (860, "m6_tink", 0.45), (1000, "m6_body_thud", 0.85),
+              (1045, "concrete_impact", 0.3), (1060, "footstep_water_1", 0.35)), **_BREACH},
+    {"scene": "m1_breach_floor", "speaker": None, "text": None, "hide_caption": True,
+     "min_ms": 1200, "scene_time_offset_ms": 6800,
+     "cues": ((60, "m6_tink", 0.25), (150, "door_creak", 0.35), (850, "drip_echo", 0.4)), **_BREACH},
+]
+breach_shots = _timelines.shots("m1.breach", breach_shots)

@@ -884,9 +884,15 @@ class Enemy:
             self.rect.centerx, self.rect.centery, gx, gy, walls
         )
         damage = 8 if self.is_ambush_enemy else ENEMY_DAMAGE
+        sx, sy = bx, by
+        # Same rule as weapons.handle_shoot: a target closer than the first
+        # tested bullet step is shot from the chest, not from past it.
+        if math.hypot(px - self.rect.centerx, py - self.rect.centery) < 64:
+            sx = self.rect.centerx - math.cos(self.angle) * 6
+            sy = self.rect.centery - math.sin(self.angle) * 6
         bullets.append({
-            "x": bx, "y": by,
-            "prev_x": bx, "prev_y": by,
+            "x": sx, "y": sy,
+            "prev_x": sx, "prev_y": sy,
             "dx": math.cos(self.angle + spread) * 18,
             "dy": math.sin(self.angle + spread) * 18,
             "life": 60,

@@ -25,7 +25,7 @@ SKIP_DIRS = {
     "build", "dist", ".pytest_cache", ".mypy_cache", "PDFs", "TXTs",
     "archive", "assets", "shots", "_shots", "previews", "outputs",
     "trailers", "handoff", "crash_reports", "graphify-out",
-    ".qoder", ".opencode", ".workbuddy-ai", "SKILLS", ".wolf",
+    ".qoder", ".opencode", ".workbuddy-ai", "SKILLS",
 }
 SKIP_FILES = {"build_code_pdf.py", "build_code_txt.py", "save_data.json"}
 # Generated data, not hand-written source: replay/golden baselines, gate output,

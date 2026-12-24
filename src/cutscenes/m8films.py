@@ -20,6 +20,7 @@ from cutscenes import fire3d as _f3d
 from cutscenes import m6fx3d as _fx
 from cutscenes import m6world3d as _w
 from engine.anim import locomotion_pose, mask_pose
+from engine3d import look as _look
 from engine3d import Mesh, POSES, blend, box
 from engine3d.core import Light, m_apply, m_mul, rot_y, v_add, v_sub
 from engine3d.hold import hold_cached as _hold_cached
@@ -1355,6 +1356,7 @@ def epi_boxcar(surface, t):
     _w.night(r, buf, time, top=(5, 8, 15), bot=(20, 27, 42), stars=30,
              sodium=(52, 36, 24), seed=6203)
     r.begin()
+    _look.scene(r, "film")
     _w.boxcar_interior(r, time, glow=0.7)
     actors, notebook = m6films.boxcar_stage("m6_boxcar_volkov", time)
     joints = [_w.actor(r, a["key"], a["pose"], a["pos"], a["yaw"], time,

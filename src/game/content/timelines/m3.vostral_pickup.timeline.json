@@ -7,6 +7,7 @@
    "speaker": null,
    "text": null,
    "hide_caption": true,
+   "auto_advance": true,
    "min_ms": 1300,
    "lighting": [
     6,

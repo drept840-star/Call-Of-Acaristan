@@ -28,6 +28,7 @@ from core.config import SCENE_H, WIDTH
 from cutscenes import m6fx3d as _fx
 from cutscenes.cast3d import humanoid3d
 from engine.anim import locomotion_pose, mask_pose
+from engine3d import look as _look
 from engine3d import Light, Mesh, POSES, Renderer, box, tex
 from engine3d.core import m_apply, quad_xz, rot_y
 from engine3d.hold import hold_cached
@@ -599,6 +600,7 @@ def draw_inspect(surface, t):
 
     (r.surface if use_gl else buf).fill(r.fog)
     r.begin()
+    _look.scene(r, "m0_film")
     if use_gl:
         r.wetness = 0.52
         r.volumetrics = 0.24
@@ -831,6 +833,7 @@ def draw_yard3d(surface, t):
 
     (r.surface if use_gl else buf).fill(r.fog)
     r.begin()
+    _look.scene(r, "m0_film")
     if use_gl:
         r.char_pop = 0.22
         r.wetness = 0.76
@@ -1114,6 +1117,7 @@ def draw_depot3d(surface, t):
 
     (r.surface if use_gl else buf).fill(r.fog)
     r.begin()
+    _look.scene(r, "m0_film")
     if use_gl:
         r.wetness = 0.58
         r.volumetrics = 0.28

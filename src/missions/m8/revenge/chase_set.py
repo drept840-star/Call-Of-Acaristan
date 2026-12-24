@@ -17,6 +17,7 @@ import math
 import os
 import random
 
+from engine3d import look as _look
 from engine3d import Mesh, box, quad_xz
 from engine3d.core import Light, rot_y
 from engine3d.textures import tex
@@ -2514,6 +2515,7 @@ def frame(eye, tgt, fov, t=0, size=None, look="dawn", lights=()):
     else:
         W7.sky(r, r.surface, t, look)
     r.begin()
+    _look.scene(r, "m8_dawn" if look == "dawn" else "m8_night")
     ld = r.light.dir
     r.set_sun_shadow((-ld[0], -ld[1], -ld[2]), (tgt[0], 0.0, tgt[2]), 34.0,
                      k=0.58 if look == "dawn" else 0.52,
@@ -2565,20 +2567,6 @@ def put(r, key, build, pos, yaw=0.0, pitch=0.0, roll=0.0):
             vis = getattr(r, "visible_sphere", None)
             if vis is not None and not vis(pos, rad):
                 return
-        # Reuse transformed vertex arrays for stationary/repeated placements
-        # (parked trucks, crashed helis, roadside wrecks) without copying/matmul.
-        xf_cache = _cache.get("put_xf")
-        if xf_cache is None:
-            xf_cache = _cache["put_xf"] = {}
-        qkey = (
-            key,
-            round(float(pos[0]), 2), round(float(pos[1]), 2), round(float(pos[2]), 2),
-            round(float(yaw), 1), round(float(pitch), 1), round(float(roll), 1),
-        )
-        out = xf_cache.get(qkey)
-        if out is not None:
-            r.add_packed(out)
-            return
         import numpy as np
         cy, sy = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
         cp, sp = math.cos(math.radians(pitch)), math.sin(math.radians(pitch))
@@ -2588,14 +2576,7 @@ def put(r, key, build, pos, yaw=0.0, pitch=0.0, roll=0.0):
         if roll:
             cr, sr = math.cos(math.radians(roll)), math.sin(math.radians(roll))
             rt = np.array(((cr, sr, 0.0), (-sr, cr, 0.0), (0.0, 0.0, 1.0)), dtype=rows.dtype) @ rt
-        out = rows.copy()
-        out[:, 0:3] = rows[:, 0:3] @ rt
-        out[:, 0:3] += np.asarray(pos, dtype=rows.dtype)
-        out[:, 6:9] = rows[:, 6:9] @ rt
-        if len(xf_cache) >= 256:
-            xf_cache.clear()
-        xf_cache[qkey] = out
-        r.add_packed(out)
+        r.add_rigid(rows, rt, pos)
         return
     from cutscenes import m6world3d as _w
     s = Mesh()

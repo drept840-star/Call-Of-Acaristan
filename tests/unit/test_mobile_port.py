@@ -1042,6 +1042,9 @@ class TestMobilePortFixesBatch(unittest.TestCase):
             def add_packed(self, arr):
                 self.packed += 1
 
+            def add_rigid(self, rows, rot, pos):
+                self.packed += 1
+
         fr = _FakeMobR()
         CS.put_wheeled(fr, "gun_truck", (0.0, 0.0, 90.0))
         self.assertEqual(fr.packed, 1)  # body only, wheels skipped at 90 m

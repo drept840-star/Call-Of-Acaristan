@@ -3221,9 +3221,9 @@ def grant_k9_smg():
     STATE.k9_shot_cooldown = 0
     STATE.is_reloading = False
     STATE.reload_timer = 0
-    STATE.floating_texts.append([
-        _K9_STAND_COL * TILE_SIZE + TILE_SIZE // 2,
-        _K9_STAND_ROW * TILE_SIZE + TILE_SIZE // 2 - 24,
+    STATE.floating_texts.append([             # over him: the vent route grants it in Comms
+        STATE.player.rect.centerx,
+        STATE.player.rect.centery - 24,
         "K-9 SUPPRESSED SMG ACQUIRED",
         (140, 230, 190),
         120,

@@ -68,7 +68,8 @@ PROPS = {
                  _cr("pedestal", 42.0, 9.0, 70, 70), _cr("card_island", 28.0, 9.0, 120, 40),
                  ("bench", 20.1, 44.55, 2.8, 0.4), ("bench", 26.1, 44.55, 2.8, 0.4),
                  ("vault_case", 37.05, 5.1, 0.45, 8.8), ("vault_case", 45.5, 5.1, 0.45, 8.8),
-                 ("filing", 7.05, 9.1, 0.45, 2.4)),
+                 ("filing", 7.05, 9.1, 0.45, 2.4),
+                 ("lift", 19.02, 40.6, 0.16, 1.5)),     # where cutscenes.m3archives3d lets them out
     "killorder": (("stairs", 3.05, 2.05, 2.2, 1.6), ("crane", 7.5, 33.2, 4.0, 3.0),
                   ("crates", 35.1, 33.1, 1.8, 1.8), ("racks", 3.1, 29.05, 8.8, 0.45),
                   ("racks", 15.1, 29.05, 9.8, 0.45), ("racks", 28.1, 29.05, 8.8, 0.45)),
@@ -300,6 +301,15 @@ def _piece(r, kind, tx, ty, tw, th):
                         cols={"top": (66, 78, 72)}))
             for vy in (1.6, 1.68, 1.76):
                 _add(r, box(0.02, 0.02, d / n - 0.2, (24, 30, 30), center=(x + w / 2.0 + 0.01, vy, cz)))
+    elif kind == "lift":                                 # closed doors on the west wall
+        fx, brass = x + w / 2.0, (158, 128, 70)
+        for s in (-1.0, 1.0):
+            _add(r, box(w, 2.1, d / 2.0 - 0.14, tex("steel", like=(112, 120, 118), tint=True),
+                        center=(x, 1.05, z + s * (d / 4.0 - 0.06))))
+            _add(r, box(w + 0.1, 2.2, 0.12, brass, center=(x, 1.1, z + s * (d / 2.0 - 0.06))))
+        _add(r, box(w + 0.1, 0.12, d, brass, center=(x, 2.2, z)))
+        _add(r, box(0.02, 0.07, 0.1, (255, 190, 86), center=(fx + 0.06, 2.2, z + 0.34), emissive=True))
+        _add(r, box(0.9, 0.02, d - 0.3, (58, 54, 48), center=(fx + 0.5, 0.012, z)))
     elif kind == "cable_tray":
         _add(r, box(w, 0.06, d, (60, 62, 64), center=(x, 2.4, z)))
         for i in range(3):

@@ -11,6 +11,8 @@ import os
 import numpy as np
 import pygame
 
+from . import look
+
 __all__ = ["PostPipeline"]
 
 _FULL_VERT = """#version 330
@@ -48,6 +50,16 @@ _DEPTH_CLEAR_FRAG = """#version 330
 void main() {
     gl_FragDepth = 1.0;
 }
+"""
+
+_COVER_VERT = """#version 330
+in vec2 in_pos;
+void main() { gl_Position = vec4(in_pos, 1.0, 1.0); }
+"""
+
+_COVER_FRAG = """#version 330
+out vec4 f_color;
+void main() { f_color = vec4(0.5, 0.5, 1.0, 0.25); }
 """
 
 _BG_UPLOAD_FRAG = """#version 330
@@ -114,7 +126,7 @@ void main() {
 _LM_QUAD_VERT = """#version 330
 in vec2 in_corner;      // -1..1
 in vec4 in_rect;        // cx, cy, rx, ry in 0..1 UV space
-in vec4 in_col;         // rgb (0..2+), kind (0=pool, 1=glow, 2=reflect, 3=cone)
+in vec4 in_col;         // rgb (0..2+), kind (0=pool, 1=glow, 2=reflect, 3=cone, 4=cap)
 in vec4 in_cone;        // cos_a, sin_a, reach_uv, body_uv
 out vec2 v_q;
 flat out vec4 v_col;
@@ -135,6 +147,10 @@ flat in vec4 v_cone;
 out vec4 f_color;
 void main() {
     int kind = int(v_col.a + 0.5);
+    if (kind == 4) {
+        f_color = vec4(v_col.rgb, 1.0);
+        return;
+    }
     if (kind == 3) {
         // Directional flashlight cone
         vec2 p = v_q * v_cone.z;
@@ -675,6 +691,8 @@ uniform vec4 u_cam_fx;        // lens_rain, lens_frost, time_s, dof_strength
 uniform float u_dof_focus;    // focal distance in m (0 = auto-focus center)
 uniform vec4 u_heat[4];       // screen (u, v, rad_uv, z_m); z_m <= 0 = off
 uniform float u_heat_str[4];
+uniform float u_look;          // lamp-light look (look.py): 0 = the old clamped light map
+uniform float u_edge;          // silhouette light on figures
 out vec4 f_color;
 
 const float BAYER[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
@@ -913,15 +931,52 @@ void main() {
     col = clamp(col, 0.0, 1.0);
 
     if (u_lm_on) {
-        vec3 lm = clamp(texture(u_lm, uv).rgb, 0.0, 1.0);
+        vec3 lm = clamp(texture(u_lm, uv).rgb, 0.0, u_look > 0.5 ? 8.0 : 1.0);
         vec3 gb = texture(u_gbloom, uv).rgb;
         if (u_char_lift > 0.01) {
             float mat = texture(u_aux, suv).a;
             if (mat > 0.65 && mat < 0.85) {
-                lm = min(vec3(1.0), lm * (1.0 + u_char_lift));
+                float lit = max(lm.r, max(lm.g, lm.b));
+                // The look lifts figures in the dark only and eases them down under a lamp, so faces keep detail.
+                lm = u_look > 0.5 ? lm * mix(1.0 + u_char_lift, min(1.0, 1.05 / max(lit, 0.01)), smoothstep(0.55, 1.15, lit))
+                                  : min(vec3(1.0), lm * (1.0 + u_char_lift));
             }
         }
-        col = clamp(col * lm + gb + u_lift, 0.0, 1.0);
+        if (u_look > 0.5) {               // lamps may brighten; highlights roll off instead of clipping
+            // What is already bright (flames, sparks, bulbs) keeps its colour: lamps lift only what is dim.
+            lm = mix(lm, min(lm, vec3(1.0)), smoothstep(0.60, 0.95, max(col.r, max(col.g, col.b))));
+            float over = smoothstep(1.0, 1.3, max(lm.r, max(lm.g, lm.b)));
+            col = col * lm + gb + u_lift;
+            vec3 ov = max(col - 0.72, vec3(0.0));
+            col = mix(clamp(col, 0.0, 1.0), clamp(min(col, vec3(0.72)) + ov / (1.0 + ov * 2.6), 0.0, 1.0), over);
+        } else {
+            col = clamp(col * lm + gb + u_lift, 0.0, 1.0);
+        }
+    }
+
+    if (u_edge > 0.001) {
+        float emat = texture(u_aux, suv).a;
+        if (emat > 0.65 && emat < 0.85) {
+            // Light from above and the left only, fading over 3 px: a rim on all sides reads as ink.
+            vec2 px = u_uv_scale / max(u_src_size, vec2(1.0));
+            float d0 = texture(u_pdepth, suv).r;
+            float gap = 0.22 + d0 * 0.012, e = 0.0;
+            for (int i = 1; i <= 3; i++) {
+                float f = 1.0 - float(i - 1) * 0.36;
+                e = max(e, 0.80 * f * step(gap, texture(u_pdepth, clamp(suv + vec2(0.0, px.y * float(i)), vec2(0.0), uv_max)).r - d0));
+                e = max(e, 0.62 * f * step(gap, texture(u_pdepth, clamp(suv + vec2(-px.x * float(i), px.y), vec2(0.0), uv_max)).r - d0)
+                             * step(gap, texture(u_pdepth, clamp(suv + vec2(-px.x * float(i), 0.0), vec2(0.0), uv_max)).r - d0));
+            }
+            if (e > 0.0) {
+                e *= min(0.90, 0.45 + 1.4 * dot(base.rgb, vec3(0.333)));     // follows the surface under it
+                vec3 ec = vec3(0.30, 0.39, 0.54);
+                if (u_lm_on) {
+                    vec3 l = texture(u_lm, uv).rgb;
+                    ec = mix(ec, vec3(0.72, 0.50, 0.27), clamp((max(l.r, l.g) - l.b) * 1.6, 0.0, 1.0));
+                }
+                col = clamp(col + ec * e * u_edge, 0.0, 1.0);
+            }
+        }
     }
 
     if (abs(u_gamma - 1.0) > 0.001) {
@@ -1183,6 +1238,7 @@ class PostPipeline:
         self._atmos_tex = self._atmos_fbo = None
         self._aux_tex = None
         self._pdepth_tex = None
+        self._cover_prog = self._cover_vao = self._cover_fbo = self._cover_key = None
         self._pdepth8_prog = None
         self._pdepth8_vao = None
         self._depth_pack_prog = None
@@ -1197,6 +1253,31 @@ class PostPipeline:
         self._clear_prog["u_color"].value = tuple(float(x) for x in col4)
         self._clear_vao.render(moderngl.TRIANGLE_STRIP)
         self.clear_depth(mrt_fbo)
+
+    def cover_aux(self, aux_tex, depth_tex, size):
+        """Mark every pixel the first-person overlay covers as plain surface, so
+        figure effects (edge light, lift) do not shine through the held gun."""
+        import moderngl
+        ctx = self.ctx
+        if self._cover_prog is None:
+            from .gles import compile_program as _compile_program
+            self._cover_prog = _compile_program(ctx, vertex_shader=_COVER_VERT, fragment_shader=_COVER_FRAG)
+            self._cover_vao = ctx.vertex_array(self._cover_prog, [(self._quad_vbo, "2f", "in_pos")])
+        if self._cover_key is not aux_tex:
+            if self._cover_fbo is not None:
+                self._cover_fbo.release()
+            self._cover_fbo = ctx.framebuffer(color_attachments=[aux_tex], depth_attachment=depth_tex)
+            self._cover_key = aux_tex
+        self._cover_fbo.use()
+        ctx.viewport = (0, 0) + tuple(size)
+        ctx.color_mask = (True, True, True, True)
+        ctx.depth_mask = False
+        ctx.enable(moderngl.DEPTH_TEST)
+        ctx.disable(moderngl.BLEND | moderngl.CULL_FACE)
+        ctx.depth_func = ">"          # quad at the far plane: passes only where the overlay wrote depth
+        self._cover_vao.render(moderngl.TRIANGLE_STRIP)
+        ctx.depth_func = "<"
+        ctx.depth_mask = True
 
     def clear_depth(self, fbo):
         import moderngl
@@ -1525,7 +1606,8 @@ class PostPipeline:
     def _ensure_lm(self, w, h):
         div = 3 if self._mobile_fast else 2
         hw, hh = max(16, w // div), max(16, h // div)
-        if self._lm_size == (hw, hh) and self._lm_fbo is not None:
+        dtype = "f2" if look.enabled() and not self._mobile_fast else "f1"    # f2: lamps pass 1.0
+        if self._lm_size == (hw, hh) and self._lm_fbo is not None and self._lm_tex.dtype == dtype:
             return
         import moderngl
         for o in (self._lm_fbo, self._lm_tex, self._gb_fbo, self._gb_tex):
@@ -1534,7 +1616,7 @@ class PostPipeline:
                     o.release()
                 except Exception:
                     pass
-        self._lm_tex = self.ctx.texture((hw, hh), 4)
+        self._lm_tex = self.ctx.texture((hw, hh), 4, dtype=dtype)
         self._gb_tex = self.ctx.texture((hw, hh), 4, dtype=self._color_dtype)
         for t in (self._lm_tex, self._gb_tex):
             t.filter = (moderngl.LINEAR, moderngl.LINEAR)
@@ -1643,6 +1725,7 @@ class PostPipeline:
         vh = float(max(1, vh))
         self._ensure_lm(dw, dh)
         lm_rows, gb_rows = [], []
+        cap = None                  # row that limits the lights before it to 1.0 (look.py)
 
         def add_quad(rows, cx, cy, qw, qh, col, k, kind, cone=(0.0, 0.0, 0.0, 0.0)):
             if qw < 4.0 or qh < 4.0:
@@ -1662,6 +1745,11 @@ class PostPipeline:
 
         for item in lights:
             kind = item[0]
+            if kind == "cap":
+                if lm_rows:
+                    cap = len(lm_rows)
+                    lm_rows.append((0.5, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0, 4.0, 0.0, 0.0, 0.0, 0.0))
+                continue
             if kind == "cone":
                 _, pos, ang, col, reach_m, k = item
                 x, _y, z = pos
@@ -1725,7 +1813,7 @@ class PostPipeline:
                     add_quad(gb_rows, g[0], g[1] + r_px * 1.4,
                              min(r_px * 0.78, dw * 2.0), min(r_px * 3.4, dh * 2.0), col, k, 2)
 
-        def draw_batch(fbo, clear_rgb, rows):
+        def draw_batch(fbo, clear_rgb, rows, cap=None):
             fbo.use()
             lm_w, lm_h = self._lm_size
             ctx.viewport = (0, 0, lm_w, lm_h)
@@ -1748,9 +1836,17 @@ class PostPipeline:
             ctx.disable(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
             ctx.enable(moderngl.BLEND)
             ctx.blend_func = (moderngl.ONE, moderngl.ONE)
-            self._lm_vao.render(moderngl.TRIANGLES, vertices=n * 6)
+            if cap is None:
+                self._lm_vao.render(moderngl.TRIANGLES, vertices=n * 6)
+                return
+            self._lm_vao.render(moderngl.TRIANGLES, vertices=cap * 6)
+            ctx.blend_equation = moderngl.MIN
+            self._lm_vao.render(moderngl.TRIANGLES, vertices=6, first=cap * 6)
+            ctx.blend_equation = moderngl.FUNC_ADD
+            if n > cap + 1:
+                self._lm_vao.render(moderngl.TRIANGLES, vertices=(n - cap - 1) * 6, first=(cap + 1) * 6)
 
-        draw_batch(self._lm_fbo, (ambient[0] / 255.0, ambient[1] / 255.0, ambient[2] / 255.0), lm_rows)
+        draw_batch(self._lm_fbo, (ambient[0] / 255.0, ambient[1] / 255.0, ambient[2] / 255.0), lm_rows, cap)
         draw_batch(self._gb_fbo, (0.0, 0.0, 0.0), gb_rows)
         ctx.disable(moderngl.BLEND)
         lift = lift_of(ambient)
@@ -1912,6 +2008,11 @@ class PostPipeline:
         fp["u_uv_scale"].value = (float(uv_scale[0]), float(uv_scale[1]))
         fp["u_bloom"].value = bloom_str if bloom_lvls > 0 else 0.0
         fp["u_bloom_levels"].value = bloom_lvls
+        look_on = look.enabled()
+        fp["u_look"].value = 1.0 if look_on else 0.0
+        fp["u_edge"].value = (float(post.get("edge", look.EDGE)) if look_on and not alpha
+                              and getattr(self, "_pdepth_tex", None) is not None
+                              and getattr(self, "_aux_tex", None) is not None else 0.0)
         roll_on = bool(self._hdr or post.get("hdr_rolloff") or bloom_str > 0.005)
         fp["u_rolloff"].value = (2.0 if upgrade_on else 1.0) if roll_on else 0.0
         fp["u_distortion"].value = float(post.get("distortion", 0.0)) if q >= 2 else 0.0
@@ -2118,6 +2219,8 @@ class PostPipeline:
         b_cap = 0 if is_mob else int(getattr(r, "bloom_cap", 3))
         aa_on = (not is_mob) and bool(getattr(r, "aa_enabled", True)) and int(getattr(r, "aa_cap", 1)) > 0
         cam_fx = None if (alpha or is_mob) else self._pack_cam_fx(r, post)
+        if "grade3d" not in post and "edge" not in post:      # no light map = a free camera, not the top-down view
+            post = dict(post, edge=look.SCENE_EDGE)
 
         # On mobile/GLES fast mode, resolve and read back at the smaller internal
         # (r.w, r.h) buffer (286-645 KB instead of 2.8 MB 1000x700), optionally
@@ -2218,7 +2321,8 @@ class PostPipeline:
                   self._vol_vao, self._vol_blur_vao, self._atmos_vao,
                   self._clear_vao, self._dclear_vao, self._bg_vao, self._bright_vao,
                   self._blur_vao, self._final_vao, self._lm_vao, self._pdepth8_vao,
-                  self._depth_pack_vao, self._quad_vbo, self._lm_vbo):
+                  self._depth_pack_vao, self._quad_vbo, self._lm_vbo,
+                  self._cover_vao, self._cover_fbo):
             if o is not None:
                 try:
                     o.release()

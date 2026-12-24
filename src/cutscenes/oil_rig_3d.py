@@ -4,6 +4,7 @@ OilRigCutscene.update(dt_ms) + .render(surface); call vo_started/vo_finished fro
 import math
 import pygame
 from cutscenes import fire3d as _fire3d
+from engine3d import look as _look
 from engine3d import Renderer
 from engine3d.core import (Light, Mesh, box, disc_xz, quad_xz,
                            lerp, smooth, v_lerp)
@@ -116,6 +117,7 @@ class OilRigCutscene:
         if not is_gl:
             surface.fill((60, 38, 34))
         r.begin()
+        _look.scene(r, "film")
         # ocean: displaced grid (precomputed cell bounds, reduced density on mobile)
         sea = Mesh()
         t_x = ms * 0.0012

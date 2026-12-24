@@ -52,3 +52,15 @@ def add(short, take="../02_Enemy/12", seconds=3.2):
     short.line(take, "outro", .35, "Anyways,/I made a game./It's down here.", "În fine,/am făcut un joc./E aici, jos.", who="sebi")
     short.sfx("outro", .05, "melee_swing", .25, .2)
     short.sfx("outro", .45, "melee_swing", .2, .2)
+
+
+def tune(m, at):
+    """The bouncy closing tune, for an episode's score. at: its SHORT.when."""
+    for k in range(18):
+        t = at("outro", .15 * k)
+        m.note(t, (72, 76, 79, 76, 74, 77, 81, 77, 76, 79, 84, 79, 77, 81, 79, 77, 74, 71)[k], .16, .15)
+        if k % 2 == 0:
+            m.note(t, (48, 55, 50, 55, 48, 55, 50, 43, 43)[k // 2], .22, .24)
+            (m.kick if k % 4 == 0 else m.snare)(t, .3 if k % 4 == 0 else .16)
+    m.chord(at("outro", 2.7), (48, 60, 64, 67, 72), .45, .13)
+    m.kick(at("outro", 2.7), .4)

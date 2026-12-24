@@ -1,8 +1,10 @@
----
-description: learned preferences, project conventions, and Do-Not-Repeat rules
-budget_tokens: 2000
----
-# Cerebrum
+# Lessons
+
+Preferences, gotchas and past mistakes. Grep it for the area you are working on; do not read it whole.
+
+- Judge character animation in motion, not from single stills. The creator rejected a run cycle slowed down to a walk and a frozen tiptoe pose. Use `cast.walk` in the Shorts kit (planted feet, heel strike, toe push-off, start and stop) and round joints instead of overlapping boxes.
+
+- Shorts kit staging: seen from +z, +x is screen LEFT, and lettering built the other way comes out mirrored. Indoors keep the cast sun shadow near .2, because the roof shades the whole room and dulls faces (Short 07 used .5). Measure peaks on stereo decodes: ffmpeg's mono fold-down reads 3 dB too loud.
 
 - The creator prefers a grounded location for the loading crew. Extend streets beyond the camera move and keep rooftops or ground visible under airborne action. Check the full camera sweep for foreground occlusion and keep captions clear of the action.
 
@@ -24,8 +26,6 @@ budget_tokens: 2000
 
 - M8 finale stays additive. Preserve the existing plot, spoken lines and chase mechanics. Profile full update + draw before lowering resolution. The parked tractor needs resident rows and the moving portrait needs cached local-space rows, or CPU mesh packing dominates frame time.
 
-> OpenWolf's learning memory. Updated automatically as the AI learns from interactions.
-> Do not edit manually unless correcting an error.
 > Last updated: 2026-11-29
 
 ## User Preferences

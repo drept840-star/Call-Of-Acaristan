@@ -14,6 +14,7 @@ or if 3D raises. Pure functions of t; zero mission imports.
 import math
 import os
 
+from engine3d import look as _look
 import pygame
 
 from core.config import (
@@ -173,6 +174,7 @@ def _draw_cell_ceiling_3d(surface, t):
     _m5.set_cam(r, t, eye, tgt, 58, hh=0.02, roll=math.sin(sec * 0.5) * 4.0, seed=13)
     buf.fill((7, 9, 11))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
     r.add_sprite((0.0, 2.90, 1.45),
                  _fx.glow((196, 224, 236), 1.45, t, core=(244, 250, 255),
@@ -271,6 +273,7 @@ def _draw_cell_restraints_3d(surface, t):
     _m5.set_cam(r, t, eye, tgt, 48, hh=0.010, seed=29)
     buf.fill((7, 9, 11))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
 
     _add_restrained_biribel(r, t, head_y=-4.0, head_p=20.0, strain=strain)
@@ -312,6 +315,7 @@ def _draw_interrogation_room_3d(surface, t):
     _m5.set_cam(r, t, eye, tgt, 48, hh=0.010, seed=43)
     buf.fill((7, 9, 12))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
 
     # Restrained Biribel seated in bolted chair with sealed steel wrist cuffs
@@ -391,6 +395,7 @@ def _draw_monitor_broadcast_3d(surface, t):
     _m5.set_cam(r, t, eye, tgt, 40, hh=0.008, seed=67)
     buf.fill((20, 12, 16))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
 
     bal = _rig("balaceanu")

@@ -44,6 +44,7 @@ class Pacer(object):
         self._precise = (clock is _REAL_CLOCK and sleep is _REAL_SLEEP and not _android)
         self._base_n = 1
         self.n = 1
+        self._period = STEP
         self._t = self._wake = clock()
         self._up = 0.0
         self._down = 0
@@ -64,6 +65,13 @@ class Pacer(object):
 
     def target_fps(self) -> int:
         return 30 if self._base_n >= 2 else 60
+
+    def set_screen_hz(self, hz):
+        """Present ``hz`` frames a second between the 60 Hz game steps (0 = one per step).
+
+        Only for scenes that blend their picture (``core.smoothing``): frames
+        then no longer span whole steps. Slower frames run free, as at 60."""
+        self._period = 1.0 / hz if hz else STEP
 
     def _adapt(self, work):
         if work > STALL_WORK:
@@ -96,7 +104,7 @@ class Pacer(object):
         return its dt in seconds."""
         now = self._clock()
         self._adapt(now - self._wake)
-        due = self._t + self.n * STEP
+        due = self._t + self.n * self._period
         if now < due:
             rem = due - now
             if self._precise:
@@ -120,6 +128,6 @@ class Pacer(object):
             due = now
             dt = due - self._t
         else:
-            dt = self.n * STEP
+            dt = self.n * self._period
         self._t, self._wake = due, now
         return dt

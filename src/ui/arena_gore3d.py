@@ -48,6 +48,7 @@ _WPN_KIND = {
     P.WPN_SNIPER: "rifle",
     P.WPN_LMG: "rifle",
     P.WPN_TACTICAL_LMG: "rifle",
+    P.WPN_MELEE: "melee",
 }
 
 

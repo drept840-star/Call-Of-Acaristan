@@ -2,7 +2,9 @@
 
 The clock (STATE.m4_siege_t, frames) starts at -M4_JAMMER_COUNTDOWN when the
 jammer goes in and runs to M4_SIEGE_FRAMES. Waves spawn loyalists from the
-ring's insertion points; every loyalist runs a local brain on a Dijkstra
+ring's insertion points. Waves 1-4 can be cleared early: that pays supply and
+a molotov and opens the break (in_break), where fortify builds again; wave 5
+is refilled until the stand-down. Every loyalist runs a local brain on a Dijkstra
 flow field to the transmitter rack, where barricades are passable at a cost
 (so the field bends toward the weakest site, and a unit that reaches a
 standing barricade has to break it).
@@ -34,11 +36,13 @@ from missions.m4 import maps as _m4_maps
 from missions.m4.meta import (
     TRANSMITTER_TILE, M4_SIEGE_FRAMES, M4_WAVE_GRACE, M4_RACK_RADIUS, M4_RACK_HOLD_FAIL,
     M4_BREACH_CHARGE, M4_RUNNER_SUPPLY, M4_JAMMER_COUNTDOWN, M4_ROLE_TUNING,
+    M4_CLEAR_SUPPLY, M4_BOTTLE_CAP, M4_IDLE_FRAMES,
     C_SYSTEM, C_VASILE, C_MARU, BIRIBEL_SPEAKER,
 )
 from missions.m4.world import (
     _m4g, _m4l, _radio, _sfx, _tile_world, _spawn_m4_guard, _add_sniper_laser,
-    _decay_lasers, _shot_walls, _solid_walls, _damage_m4_ally, _ally_at, barricade_blocks_shots,
+    _decay_lasers, _shot_walls, _solid_walls, _damage_m4_ally, _ally_at, _ally_los,
+    barricade_blocks_shots,
     M4_MARKSMAN_DAMAGE, fail_mission,
 )
 from missions.m4 import fortify
@@ -50,20 +54,20 @@ C_RUNNER = (150, 200, 140)
 # start/end in siege frames; units = budget by kind; doors = insertion keys.
 WAVES = (
     {"n": 1, "start": 0, "end": 4800, "cap": 6, "gap": 120,
-     "units": (("loyalist", 14),), "doors": ("S", "SW", "SE")},
+     "units": (("loyalist", 24),), "doors": ("S", "SW", "SE")},
     {"n": 2, "start": 6000, "end": 10800, "cap": 7, "gap": 110,
-     "units": (("loyalist", 14), ("marksman", 3)), "doors": ("S", "W", "E", "SW")},
-    {"n": 3, "start": 12000, "end": 16800, "cap": 8, "gap": 100,
-     "units": (("loyalist", 14), ("marksman", 3), ("breacher", 4)), "doors": ("W", "E", "N", "NW")},
-    {"n": 4, "start": 18000, "end": 22800, "cap": 9, "gap": 95,
-     "units": (("loyalist", 15), ("marksman", 4), ("breacher", 4)), "doors": ("E", "NE", "SE", "N"),
+     "units": (("loyalist", 24), ("marksman", 5)), "doors": ("S", "W", "E", "SW")},
+    {"n": 3, "start": 12000, "end": 16800, "cap": 8, "gap": 92,
+     "units": (("loyalist", 22), ("marksman", 5), ("breacher", 6)), "doors": ("W", "E", "N", "NW")},
+    {"n": 4, "start": 18000, "end": 22800, "cap": 9, "gap": 86,
+     "units": (("loyalist", 23), ("marksman", 6), ("breacher", 7)), "doors": ("E", "NE", "SE", "N"),
      "breach": 900},
-    {"n": 5, "start": 24000, "end": 28800, "cap": 10, "gap": 90,
+    {"n": 5, "start": 24000, "end": 28800, "cap": 10, "gap": 85,
      "units": (("loyalist", 16), ("marksman", 4), ("breacher", 6)), "doors": ("S", "SW", "SE", "W", "E"),
      "apc": 300},
 )
-# Once a wave's budget is spent, reinforcements keep coming in small squads
-# until this many frames before the wave window closes.
+# Once the last wave's budget is spent, reinforcements keep coming in small
+# squads until this many frames before its window closes.
 REFILL_STOP = 900
 REFILL_SQUAD = 4
 WAVE_LINES = {
@@ -76,7 +80,8 @@ WAVE_LINES = {
 RUNNER_AT = {2: 5400, 3: 11400, 4: 17400, 5: 23400}
 
 SNAPS = {}                  # wave n (or "station") -> snapshot dict
-_RT = {"flow": None, "flow_key": None, "pool": [], "spawn_t": 0, "wave": 0}
+_RT = {"flow": None, "flow_key": None, "pool": [], "spawn_t": 0, "wave": 0, "cleared": 0,
+       "idle": 0, "acts": None}
 
 
 def wave_of(t):
@@ -90,8 +95,28 @@ def current_wave():
     return getattr(STATE, "m4_wave", 0)
 
 
+def in_break():
+    """Before a wave opens, or once it is cleared: barricades can go up again."""
+    t = getattr(STATE, "m4_siege_t", 0)
+    w = wave_of(t)
+    return t < w["start"] or _RT["cleared"] == w["n"]
+
+
+def _track_idle():
+    acts = (STATE.shots_fired, STATE.player_bottles, STATE.m4_supply)
+    if acts != _RT["acts"]:
+        _RT["acts"], _RT["idle"] = acts, 0
+    elif alive():
+        _RT["idle"] += 1
+
+
+def player_idle():
+    return _RT["idle"] > M4_IDLE_FRAMES
+
+
 def reset_runtime():
-    _RT.update(flow=None, flow_key=None, pool=[], spawn_t=0, wave=0)
+    _RT.update(flow=None, flow_key=None, pool=[], spawn_t=0, wave=0, cleared=0,
+               idle=0, acts=None)
     STATE.m4_rack_hold = 0
     STATE.m4_wave = 0
 
@@ -206,9 +231,31 @@ def alive():
     return [e for e in STATE.enemies if e.hp > 0 and _m4g(e).loyalist]
 
 
+def add_bottle(x, y):
+    if STATE.player_bottles >= M4_BOTTLE_CAP:
+        return
+    STATE.player_bottles += 1
+    STATE.floating_texts.append([x, y - 52, "+1 MOLOTOV", (255, 170, 80), 80])
+
+
+def _wave_clear(w):
+    _RT["cleared"] = w["n"]
+    x, y = STATE.player.rect.center if STATE.player else rack_pos()
+    add_supply(M4_CLEAR_SUPPLY, x, y)
+    add_bottle(x, y)
+    _radio("VASILE: That's all of them for now. Get the doors back up before the next lot.",
+           color=C_VASILE, duration=320, mark="clear_%d" % w["n"])
+    _sfx("pickup", 0.4)
+
+
 def _run_spawns(t):
     w = wave_of(t)
-    if not (w["start"] <= t < w["end"]):
+    # Stragglers finished off in the break still count as a clear.
+    if t < w["start"] and _RT["wave"] == w["n"] - 1 > _RT["cleared"]:
+        if not _RT["pool"] and not alive():
+            _wave_clear(WAVES[_RT["wave"] - 1])
+        return
+    if not (w["start"] <= t < w["end"]) or _RT["cleared"] == w["n"]:
         return
     if _RT["wave"] != w["n"]:
         _RT["wave"] = w["n"]
@@ -218,6 +265,10 @@ def _run_spawns(t):
         line, color = WAVE_LINES[w["n"]]
         _radio(line, color=color, duration=380, mark="wave_%d" % w["n"])
         _sfx("alarm", 0.25)
+    if not _RT["pool"] and w is not WAVES[-1]:
+        if not alive():
+            _wave_clear(w)
+        return
     if not _RT["pool"]:
         # Budget spent and the floor clear: the next squad is already inbound.
         if t < w["end"] - REFILL_STOP and len(alive()) <= w["cap"] // 3:
@@ -274,7 +325,10 @@ def _pick_target(e, sight, reach):
         d = math.hypot(x - ex, y - ey)
         # Biribel draws the fire: an ally has to be clearly closer to be picked.
         score = d if name == "player" else d * 1.35
-        if d < reach and score < best_d and e._can_see(x, y, sight):
+        # _can_see forgives a grazed corner; without a clear centre line the unit
+        # would stop there and shoot the wall for good instead of pushing on.
+        if (d < reach and score < best_d and e._can_see(x, y, sight)
+                and _ally_los(ex, ey, x, y, sight)):
             best, best_d = name, score
     g.focus = best or ""
     return _target_pos(best) if best else None
@@ -470,7 +524,7 @@ def _brain(e, walls, sight):
                 _sfx("rifle_handle", 0.3)
                 e.fire_cooldown = _rng_legacy.randint(150, 200)
             return
-        if math.hypot(rack_pos()[0] - ex, rack_pos()[1] - ey) > 6 * T:
+        if flow()[int(ey) // T][int(ex) // T] > 6:      # path tiles: a wall away is not close
             _advance(e, walls, speed)
         e.state = "CHASE"
         return
@@ -530,6 +584,7 @@ def _update_rack():
 def _runner(n):
     rx, ry = rack_pos()
     add_supply(M4_RUNNER_SUPPLY, rx, ry)
+    add_bottle(rx, ry)
     _radio("MAG RUNNER: Timber through the back - %d loads. Patch what they broke." % M4_RUNNER_SUPPLY,
            color=C_RUNNER, duration=320, mark="runner_%d" % n)
     _sfx("pickup", 0.4)
@@ -557,7 +612,7 @@ def blow_wall():
 # Snapshots (wave restarts)
 # ─────────────────────────────────────────────
 _PLAYER_AMMO = ("ammo_in_mag", "spare_mags", "k9_ammo_in_mag", "k9_spare_mags",
-                "os12_ammo_in_mag", "os12_spare_mags", "current_weapon")
+                "os12_ammo_in_mag", "os12_spare_mags", "current_weapon", "player_bottles")
 
 
 def snapshot(n, t):
@@ -606,13 +661,15 @@ def restore(s):
         if v is not None:
             setattr(STATE, k, v)
     STATE.pickups = [list(p) for p in s["pickups"]]
-    _RT.update(flow=None, flow_key=None, pool=[], spawn_t=0, wave=0)
+    _RT.update(flow=None, flow_key=None, pool=[], spawn_t=0, wave=0, cleared=0,
+               idle=0, acts=None)
     STATE.m4_wave = s["wave"]
     STATE.m4_rack_hold = 0
     # Lines and beats already aired before the snapshot stay aired.
     for w in WAVES:
         if w["n"] < s["wave"]:
             _m4_maps._radio_marks.add("wave_%d" % w["n"])
+            _m4_maps._radio_marks.add("clear_%d" % w["n"])
     for n, at in RUNNER_AT.items():
         if at < s["t"]:
             _m4_maps._radio_marks.add("runner_%d" % n)
@@ -645,6 +702,7 @@ def update():
                duration=300, mark="countdown")
     if t >= 0:
         _run_spawns(t)
+        _track_idle()
     w = wave_of(t)
     if w.get("breach") and t == w["start"] + w["breach"]:
         blow_wall()
@@ -670,6 +728,8 @@ def hud_state():
     t = getattr(STATE, "m4_siege_t", 0)
     w = wave_of(max(0, t))
     left = len(_RT["pool"]) + len(alive())
+    if _RT["cleared"] == w["n"]:
+        w = WAVES[w["n"]]           # n is 1-based: this is the next wave
     if t < w["start"]:
         return w["n"], (w["start"] - t) / 60.0, left
     return w["n"], None, left

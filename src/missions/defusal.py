@@ -59,6 +59,7 @@ KILL_REWARDS = {
     P.WPN_SNIPER: 200,
     P.WPN_LMG: 300,
     P.WPN_TACTICAL_LMG: 300,
+    P.WPN_MELEE: 1500,
 }
 
 
@@ -421,6 +422,7 @@ class DefusalRules(object):
             st["reload"] = 0
             st["cooldown"] = 0
             st["muzzle"] = 0
+            st["melee"] = 0
             st["spread"] = AR.SPREAD_MIN
             st["dry_latch"] = False
             st["fire_latch"] = False

@@ -163,14 +163,29 @@ def push_out(vols, p, margin=0.03):
 def _arm_points(places, joints, root, side):
     ua, fa = (4, 6) if side == "l" else (10, 12)
     org = {s: o for s, _k, _M, o, _g, _f in places}
-    sh, el = _add(root, org[ua]), _add(root, org[fa])
-    hd = joints[side + "hand"]
+    return _limb_points(_add(root, org[ua]), _add(root, org[fa]), joints[side + "hand"])
+
+
+def _limb_points(sh, el, hd):
     return ([_lerp(sh, el, t) for t in (0.4, 0.7)] + [el]
             + [_lerp(el, hd, t) for t in (0.25, 0.5, 0.75, 1.0)])
 
 
 def _clash(vols, pts, margin):
-    return max(_depth(vols[n], q, margin) for n in _TORSO for q in pts)
+    """Deepest ``_depth`` of ``pts`` over the torso volumes (inlined: it runs
+    for every elbow swivel ``solve_arm_safe`` tries)."""
+    worst = 0.0
+    for n in _TORSO:
+        (a, b, c, d, e, f, g, h, i), (ox, oy, oz), (cx, cy, cz), (hx, hy, hz), sc2 = vols[n]
+        hx, hy, hz = hx + margin, hy + margin, hz + margin
+        for px, py, pz in pts:
+            px, py, pz = px - ox, py - oy, pz - oz
+            k = min(hx - abs((a * px + d * py + g * pz) / sc2 - cx),
+                    hy - abs((b * px + e * py + h * pz) / sc2 - cy),
+                    hz - abs((c * px + f * py + i * pz) / sc2 - cz))
+            if k > worst:
+                worst = k
+    return worst
 
 
 def arm_clash(hum, pose, pos, yaw, side, margin=0.0):
@@ -196,13 +211,19 @@ def solve_arm_safe(hum, pose, pos, yaw, side, target, poles=None, margin=0.02):
     # solve_arm only touches shoulder/elbow angles, so torso volumes (vols) stay
     # fixed across all pole trials - reuse them instead of rebuilding per trial.
     all_poles = tuple(poles or POLES) + POLES_WIDE
+    fixed = ik._fixed_root(hum, base, pos, yaw, side)
+    S = tuple(v * hum._scale for v in ik._torso(base, ik._body(base, yaw)))
     for pm in (0.03, 0.06, 0.10):
         goal = push_out(vols, target, pm)
         for i, pl in enumerate(all_poles):
-            q = ik.solve_arm(hum, pose, pos, yaw, side, goal, (pl[0] * sx, pl[1], pl[2]))
+            q = ik.solve_arm(hum, pose, pos, yaw, side, goal, (pl[0] * sx, pl[1], pl[2]), fixed)
             qf = _full(q)
-            places, joints, root = hum.pose_world(qf, pos, yaw, rifle_on=False)
-            c = _clash(vols, _arm_points(places, joints, root, side), margin)
+            if fixed:
+                pts = _limb_points(*ik._arm_joints(hum, qf, S, fixed, side))
+            else:
+                places, joints, root = hum.pose_world(qf, pos, yaw, rifle_on=False)
+                pts = _arm_points(places, joints, root, side)
+            c = _clash(vols, pts, margin)
             if c <= 0.0:
                 return q
             dist = sum(abs(_wrap(qf[side + k] - base[side + k])) for k in _ARM_KEYS)

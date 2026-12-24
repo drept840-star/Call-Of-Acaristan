@@ -46,6 +46,7 @@ from engine.render3d import VehicleDestructionManager
 from engine3d.rig import os12_mag_mesh as _os12_mag_mesh
 from engine3d.ik import solve_leg as _solve_leg
 from game import fpv3d as _fpv
+from game import melee3d as _melee3d
 from game.vehicle_fx import default_vehicle_fx
 from missions.m7 import raid3d as R
 from missions.m7 import raid_world as RW
@@ -400,7 +401,7 @@ def _crashed_truck_mesh(src):
     return m
 
 
-class TrapScene:
+class TrapScene(_melee3d.StoryMelee):
     MAG = MAG
     RELOAD_S = RELOAD_S
 
@@ -553,6 +554,7 @@ class TrapScene:
         """(Re)build the fight at checkpoint ``cp``; the clock keeps running."""
         self.cp = cp
         REV.reset(self)
+        self._melee_reset()
         p = STATE.player
         self.world = W.World()
         st = self.cp_state if cp and self.cp_state else None
@@ -717,7 +719,7 @@ class TrapScene:
 
     def _switch_weapon(self, target=None, instant=False):
         want = target or ("rifle" if self.weapon == "shotgun" else "shotgun")
-        if want == self.weapon or want not in self.wpns:
+        if want == self.weapon or want not in self.wpns or self._melee_u() is not None:
             return
         vis_weapon = self.weapon
         if self.swapping > 0.0:
@@ -759,7 +761,7 @@ class TrapScene:
         self.toast = (self.t, WPN_SPECS[want]["label"])
 
     def _begin_reload(self):
-        if self.reloading or self.swapping > 0.0 or self.mag >= self.MAG or self.reserve <= 0:
+        if self.reloading or self.swapping > 0.0 or self._melee_u() is not None or self.mag >= self.MAG or self.reserve <= 0:
             return
         self._shell_i = 0
         self._pump_done = False
@@ -1196,7 +1198,8 @@ class TrapScene:
         if self.t >= self._swap_snd_at:
             self._swap_snd_at = 1e9
             self._snd("rifle_handle")
-        self.ads += ((1.0 if self.aiming and not self.reloading and self.swapping <= 0.0 else 0.0) - self.ads) \
+        self.ads += ((1.0 if self.aiming and not self.reloading and self.swapping <= 0.0
+                      and self._melee_u() is None else 0.0) - self.ads) \
             * min(1.0, dt * 12.0)
         up = self.ads > 0.3 or self.firing or self.t - self.last_fire < 0.6
         up = 0.0 if (self.sprint or self.reloading or self.swapping > 0.0 or not up or self.climb_t is not None) else 1.0
@@ -1293,7 +1296,9 @@ class TrapScene:
         if self.t >= self.pump_snd_at:
             self.pump_snd_at = 1e9
             self._snd("pump")
-        if self.firing and not self.reloading and self.swapping <= 0.0 and self.phase not in ("climb",) and not REV.is_locking(self):
+        self._melee_tick(dt)
+        if (self.firing and not self.reloading and self.swapping <= 0.0 and self._melee_u() is None
+                and self.phase not in ("climb",) and not REV.is_locking(self)):
             self._fire()
         self._loot()
         self.recoil = max(0.0, self.recoil - dt * 6.0)
@@ -1938,6 +1943,9 @@ class TrapScene:
                 return "Take medical kit & shells", "E", None
             if action == "radio":
                 return "Check Darius's radio", "E", None
+        strike = self._melee_prompt()
+        if strike is not None:
+            return strike
         if self.toast and self.t - self.toast[0] < 1.6:
             return self.toast[1], None, None
         if self.mag <= 0 and self.reserve <= 0:
@@ -2502,6 +2510,9 @@ class TrapScene:
                 pose = R._held(hum, pose, "os12", mode, ("m8_biri_os12", mode))
                 pose = R.apply_wall_down(hum, pose, "os12", self.wall_k, ("m8_biri_os12", "wall"))
             draw_yaw = self.body_yaw
+        strike = self._melee_u()
+        if strike is not None:
+            pose = _melee3d.butt_pose(hum, pose, strike, "shotgun" if use_sg else "os12")
         rev_active = False
         if not swapping:
             pose, draw_yaw, rev_active = REV.apply_player_revive(self, hum, pose, at, draw_yaw, use_sg)

@@ -29,6 +29,7 @@ draws it:
 Settings (``PREFS``): radio text size (small / medium / large) and a
 speaker-name toggle, persisted through ``core.settings_store``.
 """
+import functools
 import math
 import os
 import random
@@ -187,6 +188,11 @@ def _split_channel(label):
 
 
 def _wrap(text, font, width):
+    return list(_wrap_rows(text, font, width))
+
+
+@functools.lru_cache(maxsize=128)
+def _wrap_rows(text, font, width):
     rows = []
     for para in (text or "").replace(" / ", "\n").split("\n"):
         words, cur = para.split(" "), ""

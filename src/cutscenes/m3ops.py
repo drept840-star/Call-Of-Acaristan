@@ -1196,6 +1196,14 @@ from core.cutscene_registry import register_scene_renderers as _register_takes  
 from engine.text import T as _T  # RPE6 Phase 4 text table
 
 
+def _staged_vent_take(scene, fallback):
+    def draw(surface, t):
+        from cutscenes import m3vent3d  # lazy: optional 3D stack, no facade cycle
+        if not m3vent3d.draw(scene, surface, t):
+            fallback(surface, t)
+    return draw
+
+
 def _staged_service_take(scene, fallback):
     def draw(surface, t):
         from cutscenes import m3staging  # lazy: optional 3D stack, no facade cycle
@@ -1219,6 +1227,6 @@ _register_takes({
     "m3_archives_hostile_reveal": _draw_m3_archives_hostile_reveal,
     "m3_archives_door_unlock": _draw_m3_archives_door_unlock,
     "m3_archives_atrium_reveal": _draw_m3_archives_atrium_reveal,
-    "vent_shaft": _draw_vent_shaft,
-    "vent_exit": _draw_vent_exit,
+    "vent_shaft": _staged_vent_take("vent_shaft", _draw_vent_shaft),
+    "vent_exit": _staged_vent_take("vent_exit", _draw_vent_exit),
 })

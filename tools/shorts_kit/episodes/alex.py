@@ -31,11 +31,7 @@ WORD, LAUGH, PALE = (255, 178, 20), (255, 92, 36), (250, 240, 214)
 
 def word(f, text, at, height, eye, c=WORD, roll=0.0):
     """A spoken word as a solid thing in the room, turned toward the camera."""
-    a = Mesh()
-    gfx.letters(a, text, 0, 0, 0, height * 1.03, INK)
-    a.verts = [(x * 1.02 + .02 * height, y - .07 * height, z - .035 * height) for x, y, z in a.verts]
-    gfx.letters(a, text, 0, 0, 0, height, tuple(round(v * .8) for v in c), emit=True)
-    sets.turned(f.m, a, *at, math.degrees(math.atan2(eye[0] - at[0], eye[2] - at[2])), 0, roll)
+    sets.word(f.m, text, at, height, eye, c, roll)
 
 
 def countdown(f):
@@ -357,14 +353,7 @@ def band():
     m.kick(at("better", 2.48), .6)
     m.cymbal(at("better", 2.66), .5, .9)
     # outro: the first tune comes back
-    for k in range(18):
-        t = at("outro", .15 * k)
-        m.note(t, (72, 76, 79, 76, 74, 77, 81, 77, 76, 79, 84, 79, 77, 81, 79, 77, 74, 71)[k], .16, .15)
-        if k % 2 == 0:
-            m.note(t, (48, 55, 50, 55, 48, 55, 50, 43, 43)[k // 2], .22, .24)
-            (m.kick if k % 4 == 0 else m.snare)(t, .3 if k % 4 == 0 else .16)
-    m.chord(at("outro", 2.7), (48, 60, 64, 67, 72), .45, .13)
-    m.kick(at("outro", 2.7), .4)
+    outro.tune(m, at)
     return m.a
 
 

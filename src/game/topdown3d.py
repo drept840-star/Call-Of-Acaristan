@@ -53,6 +53,7 @@ CAMS = {
 # Optional per-mission gate: the mission is 2.5D only while its gate returns
 # True (Mission 3 draws only the cell block in 3D; the other wings stay 2D).
 GATES = {}
+FRAME = {"drawn": False}         # a View took a frame; app._smooth_play reads and clears it
 
 
 RETRY_MS = 3000                  # 2D cover after a renderer error before 3D retries
@@ -234,6 +235,7 @@ class View(object):
 
     def apply(self, r):
         """Point renderer ``r`` through this view."""
+        FRAME["drawn"] = True
         r.set_camera(self.eye, self.tgt, self.cam.fov)
 
     def screen(self, p):

@@ -2276,8 +2276,8 @@ def helicopter(r, t, pos, yaw=-18.0, rotor_speed=1.0, lit=True, scale=1.0,
     rotor.add(box(2 * HELI_ROTOR_R, 0.045, 0.30, (20, 22, 20)),
               m=rot_y(spin), t=(0, HELI_HUB_Y, 0.15))
     for sx in (-1, 1):
-        rotor.add(box(0.30, 0.05, 0.31, (150, 132, 52)), m=rot_y(spin),
-                  t=(sx * (HELI_ROTOR_R - 0.15), HELI_HUB_Y, 0.15))
+        rotor.add(box(0.30, 0.05, 0.31, (150, 132, 52), center=(sx * (HELI_ROTOR_R - 0.15), 0, 0)),
+                  m=rot_y(spin), t=(0, HELI_HUB_Y, 0.15))
     rotor.add(box(0.36, 0.12, 0.36, dark), t=(0, HELI_HUB_Y, 0.15))
     place(rotor)
     tr_spin = (t * 0.001 * 620.0 * rotor_speed) % 360.0
@@ -2766,14 +2766,15 @@ def rail_platform(r, t, train=True, snow=1.0, train_offset=0.0):
 def window_snow3d(r, t, center, hw, hh, seed=0, n=46):
     """Snow beyond a window plane facing -z.
 
-    On GL: uses hardware-depth-tested ``add_lines3d`` (zero CPU sprites, so
-    GPU HDR bloom stays enabled and foreground actors still occlude the glass).
+    On GL: tiny emissive boxes in the set, so walls, mullions and actors hide
+    them (``add_lines3d`` only tests against higher layers: it drew on faces).
     On Software: falls back to the depth-masked sprite callback.
     """
     rng = random.Random(seed + 31)
     dots = [(rng.random(), rng.random()) for _ in range(n)]
-    if getattr(r, "backend", "") == "gl" and hasattr(r, "add_lines3d"):
-        segs = []
+    if getattr(r, "backend", "") == "gl":
+        from engine3d.core import Mesh, box
+        flakes = Mesh()
         cx, cy, cz = center
         for i, (u, v) in enumerate(dots):
             w = 1.0 - ((v + t * 0.00006 * (0.5 + u)) % 1.0)
@@ -2783,9 +2784,9 @@ def window_snow3d(r, t, center, hw, hh, seed=0, n=46):
             a = 120 + int(95 * u)
             col = (min(255, 198 * a // 255), min(255, 210 * a // 255),
                    min(255, 232 * a // 255))
-            ln = 0.035 + 0.03 * (i % 3) * 0.5
-            segs.append(((px, py, pz), (px - ln * 0.5, py - ln, pz), col, 1))
-        r.add_lines3d(segs, layer=4, depth_test=True)
+            s = 0.012 + 0.004 * (i % 3)
+            flakes.add(box(s, s, 0.004, col, center=(px, py, pz), emissive=True))
+        add(r, flakes)
         return
     corners = []
     for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):

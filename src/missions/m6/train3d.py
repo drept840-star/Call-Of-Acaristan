@@ -18,6 +18,7 @@ Design rules
       down in the open and the run fails.
     * Headless: with no input the failure branch runs on its own.
 """
+from engine3d import look as _look
 from engine3d.hold import _HOLD_KEYS, hold_cached as _hold_cached
 import math
 import os
@@ -4054,6 +4055,7 @@ class TrainScene:
         self._draw_camera(r, t)
         _sky(r, t * 1000.0)
         r.begin()
+        _look.scene(r, "m6_train")
         use_gl = getattr(r, "backend", "") == "gl"
         if use_gl and t < CUT_AT and _perf.detail() >= 0.70:
             r.set_sun_shadow((0.40, -0.72, 0.38), (3.5, 0.6, 3.5), 26.0,

@@ -39,6 +39,7 @@ _DEFAULTS = {
     # ── Display ──
     "display_mode": 0,            # 0=Windowed, 1=Fullscreen
     "resolution_idx": 0,          # index into SETTINGS_RESOLUTIONS
+    "frame_rate_screen": False,   # False=60 fps, True=the screen's own rate (core.smoothing)
     "mobile_fill_mode": 0,        # 0=WIDE (16:9), 1=FULL (edge-to-edge), 2=FIT (10:7)
     "mobile_perf_hud": False,     # compact on-screen FPS / phase ms strip on mobile
     "mobile_quality": 0,          # 0=AUTO, 1=LOW, 2=MEDIUM, 3=HIGH (mobile only)

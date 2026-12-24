@@ -206,6 +206,7 @@ class BotDirector(object):
             buttons = 0
             want_wpn = None
             want_throw = 0
+            want_melee = False
 
             owned = AR.owned_weapons(st)
             if len(owned) > 1 and st["weapon"] == P.WPN_PISTOL:
@@ -273,6 +274,8 @@ class BotDirector(object):
                 vy = math.sin(perp) * 0.8 + math.sin(rad_m) * push
                 mx = -1 if vx < -0.25 else (1 if vx > 0.25 else 0)
                 my = -1 if vy < -0.25 else (1 if vy > 0.25 else 0)
+                want_melee = (best_d < AR.MELEE_REACH * 0.85 and abs(diff) < 30.0
+                              and st.get("melee_cd", 0) <= 0 and self.rng.random() < 0.10)
                 if abs(diff) < 16.0:
                     wstats = AR.weapon_stats(st["weapon"])
                     if wstats.get("semi"):
@@ -329,5 +332,7 @@ class BotDirector(object):
                 inp["w"] = want_wpn
             if want_throw:
                 inp["th"] = want_throw
+            if want_melee:
+                inp["me"] = 1
             mem["seq"] = (mem["seq"] + 1) & 0xFFFFFFFF
             sim.session._accept_input(inp, peer_id=pid)

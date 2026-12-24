@@ -10,6 +10,8 @@ from fx.effects import shake
 from engine.core import now_ms as _now_ms  # RPE6 B-001 timebase
 import game.dialogues as _dialogues  # RPE6 P7: radio line text from m1.radio
 class Door:
+    broken = False      # kicked in (M1 side door): stays open, no E prompt
+
     def __init__(self, x, y, is_bay=False):
         self.rect = pygame.Rect(x, y, TILE_SIZE, TILE_SIZE)
         self.is_bay = is_bay
@@ -25,11 +27,17 @@ class Door:
     def is_open(self):
         return self.anim_progress >= 1.0
     def toggle(self):
-        if self.locked:
+        if self.locked or self.broken:
             return
         self.target_open = not self.target_open
         self.manual_timer = DOOR_MANUAL_OVERRIDE
+    def break_open(self):
+        self.broken = self.target_open = True
+        self.anim_progress = 1.0
+        self.collision_rect = None
     def update(self, player_rect, enemies=None):
+        if self.broken:
+            return
         if self.manual_timer > 0:
             self.manual_timer -= 1
         elif not self.is_bay and not self.locked:
@@ -74,6 +82,8 @@ def interact_door():
         return
     closest, closest_dist = None, float("inf")
     for d in STATE.doors:
+        if d.broken:
+            continue
         dist = math.hypot(
             STATE.player.rect.centerx - d.rect.centerx,
             STATE.player.rect.centery - d.rect.centery,

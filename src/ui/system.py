@@ -289,11 +289,13 @@ ROW_RES_Y = CONTENT_Y + SECTION_H
 
 ROW_DISPLAY_Y = ROW_RES_Y + ROW_H
 
+ROW_FRAME_RATE_Y = ROW_DISPLAY_Y + ROW_H + 8
 ROW_MOBILE_FILL_Y = ROW_DISPLAY_Y + ROW_H + 16
 ROW_MOBILE_PERF_Y = ROW_MOBILE_FILL_Y + ROW_H
 
 MOBILE_FILL_LABELS = ("WIDE (16:9)", "FULL (STRETCH)", "FIT (10:7)")
 MOBILE_QUALITY_LABELS = ("AUTO", "LOW", "MEDIUM", "HIGH")
+FRAME_RATE_LABELS = ("60 FPS", "SCREEN")
 MOBILE_FPS_LABELS = {60: "60 FPS", 30: "30 FPS (BATTERY)"}
 
 settings_res_left_rect     = pygame.Rect(CONTROL_X, ROW_RES_Y - 4, 28, 28)
@@ -304,6 +306,8 @@ settings_display_left_rect = pygame.Rect(CONTROL_X, ROW_DISPLAY_Y - 4, 28, 28)
 
 settings_display_right_rect= pygame.Rect(CONTROL_X + 250, ROW_DISPLAY_Y - 4, 28, 28)
 
+settings_frame_rate_left   = pygame.Rect(CONTROL_X, ROW_FRAME_RATE_Y - 4, 28, 28)
+settings_frame_rate_right  = pygame.Rect(CONTROL_X + 250, ROW_FRAME_RATE_Y - 4, 28, 28)
 settings_mobile_fill_left  = pygame.Rect(CONTROL_X, ROW_MOBILE_FILL_Y - 4, 28, 28)
 settings_mobile_fill_right = pygame.Rect(CONTROL_X + 250, ROW_MOBILE_FILL_Y - 4, 28, 28)
 settings_mobile_quality_left  = pygame.Rect(CONTROL_X, ROW_MOBILE_FILL_Y - 4, 28, 28)
@@ -714,7 +718,7 @@ def draw_settings(active_tab, display_mode, res_idx,
                   bindings=None, binding_capture=None,
                   jump_group=0, save_locked=False,
                   unlocked_missions=None,
-                  subtitle_lang="en"):
+                  subtitle_lang="en", frame_rate_screen=False):
 
     """Render the local tactical configuration console without changing other menus."""
     global screen
@@ -884,9 +888,12 @@ def draw_settings(active_tab, display_mode, res_idx,
             _draw_stepper("Display Mode", settings_display_left_rect, settings_display_right_rect,
                           DISPLAY_MODES[max(0, min(display_mode, len(DISPLAY_MODES) - 1))], ROW_DISPLAY_Y)
             _draw_hint("Fullscreen uses your desktop. Windowed mode is freely resizable.", ROW_DISPLAY_Y + 36)
-            _draw_section_header("DISPLAY PROCEDURE", ROW_DISPLAY_Y + 94)
-            _draw_hint("F11 switches modes. Image effects are in 04 IMAGE.", ROW_DISPLAY_Y + 126)
-            _draw_hint("Changes preview immediately; APPLY writes the local profile.", ROW_DISPLAY_Y + 150)
+            _draw_stepper("Frame Rate", settings_frame_rate_left, settings_frame_rate_right,
+                          FRAME_RATE_LABELS[bool(frame_rate_screen)], ROW_FRAME_RATE_Y)
+            _draw_hint("SCREEN is smoother in top-down missions on displays above 60 Hz.", ROW_FRAME_RATE_Y + 36)
+            _draw_section_header("DISPLAY PROCEDURE", ROW_FRAME_RATE_Y + 94)
+            _draw_hint("F11 switches modes. Image effects are in 04 IMAGE.", ROW_FRAME_RATE_Y + 126)
+            _draw_hint("Changes preview immediately; APPLY writes the local profile.", ROW_FRAME_RATE_Y + 150)
 
 
 

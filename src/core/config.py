@@ -224,12 +224,29 @@ _MONO_PIXEL = os.path.join(_FONT_DIR, "DepartureMono-Regular.otf")
 
 class _CrispFont:
     """Force hard-edged (antialias=False) pixel rasterization for bundled fonts."""
-    __slots__ = ("_f",)
+    __slots__ = ("_f", "_seen")
 
     def __init__(self, f):
         self._f = f
+        self._seen = {}
 
     def render(self, text, antialias, color, background=None):
+        # The HUD asks for the same few strings every frame. Callers get a copy: some set_alpha() it.
+        try:
+            key = (text, tuple(color), background and tuple(background))
+            hit = self._seen.get(key)
+        except TypeError:
+            return self._raster(text, color, background)
+        if hit is None:
+            hit = self._raster(text, color, background)
+            if pygame.display.get_surface() is None:
+                return hit
+            if len(self._seen) >= 256:
+                self._seen.clear()
+            self._seen[key] = hit
+        return hit.copy()
+
+    def _raster(self, text, color, background):
         if background is None:
             image = self._f.render(text, False, color)
         else:

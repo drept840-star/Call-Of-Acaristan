@@ -18,6 +18,7 @@ import math
 import os
 import random
 
+from engine3d import look as _look
 import pygame
 
 from core.config import (
@@ -210,6 +211,7 @@ def _draw_checkpoint_3d(surface, t, aftermath=False):
     _m5.night_sky(r, buf, t, top, bot, stars=0, clouds=2,
                   sodium=(56, 28, 18) if aftermath else (30, 24, 20), mist=bot)
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
 
     # Vehicles & actors
@@ -347,6 +349,7 @@ def _draw_broadcast_3d(surface, t):
     _m5.set_cam(r, t, eye, tgt, 42, hh=0.008, seed=71)
     buf.fill((16, 14, 22))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
 
     pres = _rig("president")
@@ -465,6 +468,7 @@ def _draw_door_kickin_3d(surface, t):
 
     buf.fill((4, 6, 12))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
 
     # Hinged wooden door leaf slamming open inward around x = -0.66, z = 3.2
@@ -629,6 +633,7 @@ def _draw_seby_pickup_3d(surface, t, beat):
     _m5.night_sky(r, buf, t, (6, 8, 14), (20, 22, 30), stars=18, clouds=1,
                   sodium=(32, 24, 18), mist=(16, 18, 24))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
 
     # Fallen Seby (KRAP operator in dead_back pose)

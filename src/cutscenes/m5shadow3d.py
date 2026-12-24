@@ -8,6 +8,7 @@ from functools import lru_cache
 import math
 
 import pygame
+from engine3d import look as _look
 from engine3d import (Renderer, SoftwareRenderer, Mesh, Light, box, prism,
                       quad_xz, rot_y, rot_x, m_apply, m_mul, v_add, v_sub,
                       v_lerp, v_norm, v_cross, v_dot, M_IDENT)
@@ -1173,7 +1174,7 @@ def draw(s,t,force_software=False):
     fl=_bolt(t)*_flash_scale()
     base_fog=r.fog
     if fl>0:r.fog=tuple(round(mix(c,hot,fl)) for c,hot in zip(base_fog,(126,144,158)))
-    _sky(buf,r,t);r.begin();r.add_static();r.light=_frame_light(t);_water(r,t);dot,muzzle,power=_actors(r,st)
+    _sky(buf,r,t);r.begin();_look.scene(r,"film");r.add_static();r.light=_frame_light(t);_water(r,t);dot,muzzle,power=_actors(r,st)
     r.flush(buf);r.fog=base_fog
     clip=s.get_clip();s.set_clip(clip.clip(pygame.Rect(0,SCENE_TOP,WIDTH,SCENE_BOT-SCENE_TOP)))
     try:

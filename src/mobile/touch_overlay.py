@@ -583,12 +583,18 @@ class TouchOverlay:
                         "yard_melee", "MEL", rx - fire_r * 2.78, ry - fire_r * 1.18,
                         sub_r * 0.92, key=pygame.K_f, tap_only=True,
                     ))
-                elif sm == "m7_raid":
+                else:
+                    btns.append(_TouchButton(
+                        "gun_butt", "MEL", rx - fire_r * 2.30, ry - fire_r * 2.35,
+                        sub_r * 0.88, tap_only=True,
+                        key=pygame.K_c if sm in ("mp", "mp_defusal") else pygame.K_f,
+                    ))
+                if sm == "m7_raid":
                     btns.append(_TouchButton(
                         "crouch", "CRCH", rx - fire_r * 2.78, ry - fire_r * 1.18,
                         sub_r * 0.90, key=pygame.K_c, toggle_key=True, accent="ads",
                     ))
-                else:
+                elif sm != "m6_yard":
                     btns.append(_TouchButton(
                         "wep", "WEP", rx - fire_r * 2.78, ry - fire_r * 1.18,
                         sub_r * 0.86, key=pygame.K_q, tap_only=True,

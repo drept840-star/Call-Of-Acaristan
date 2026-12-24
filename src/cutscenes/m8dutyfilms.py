@@ -21,6 +21,7 @@ from cutscenes import m6fx3d as _fx
 from cutscenes import m6world3d as _w
 from cutscenes import m7world3d as W7
 from engine.anim import locomotion_pose, mask_pose
+from engine3d import look as _look
 from engine3d import Mesh, POSES, blend, box
 from engine3d.core import Light, m_apply, m_mul, rot_x, rot_y, rot_z, v_add
 from engine3d.hold import GRIPS, POLES, hold_cached, hold_weapon, solve_arm_safe
@@ -1347,6 +1348,7 @@ def warm_crash():
         CS.helicopter_parts()
         # Pre-populate the charred hull & tail-off pack caches on the crash renderer
         r.begin()
+        _look.scene(r, "film")
         CS.put_maru_gunship(r, _HULL_CRASH_AT, 126.0, -10.0, -24.0, 0.0, 0.0,
                             tail_on=False, main_on=False, burned=True)
         CS.put_maru_gunship(r, (0.0, 12.0, 8.0), 0.0, -16.0, 0.0, 0.0, 0.0,

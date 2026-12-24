@@ -29,6 +29,7 @@ _RW, _RH = _m3d._RW, _m3d._RH
 _add, _k, _hum, _yaw_to = _m3d._add, _m3d._k, _m3d._hum, _m3d._yaw_to
 from core.outfits import OUTFIT_GUARD, KRAP_MARK, biribel_2d, scene_outfit
 _BIRI_GUARD = _m3d._BIRI_GUARD
+from engine3d import look as _look
 from engine3d.core import lerp
 from engine.text import T as _T  # RPE6 Phase 4 text table
 _BRICK = (74, 44, 36)
@@ -597,6 +598,7 @@ def _shot(surface, t, cam, target, fov, build, sky=((16, 18, 28), (8, 9, 12)), r
     else:
         buf.blit(_m3d._sky(_RW, _RH, sky[0], sky[1]), (0, 0))
     r.begin()
+    _look.scene(r, "film")
     build(r)
     if rain:
         _fx.rain3d(r, t, 77, lights=_STREET_LIGHTS)
@@ -865,6 +867,7 @@ def _occl_mask(build_actors):
     r, _buf = _m3d._rend()
     m = pygame.Surface((_RW, _RH), pygame.SRCALPHA)
     r.begin()
+    _look.scene(r, "film")
     build_actors(r)
     r.flush(m)
     keep = pygame.Surface((_RW, _RH), pygame.SRCALPHA)
@@ -1796,6 +1799,7 @@ def _breach(surface, t):
         _m3d._cam(r, t, cam, tgt, fov, hh=0.016, seed=5, shk=shk)
         buf.blit(_m3d._sky(_RW, _RH, (16, 14, 12), (10, 9, 8)), (0, 0))
         r.begin()
+        _look.scene(r, "film")
         build(r)
         r.flush(buf)
     render()

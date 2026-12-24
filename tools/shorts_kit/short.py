@@ -31,7 +31,7 @@ from . import captions, cast, checks, gfx, sets, sound
 FPS = 30
 ROOT = gfx.ROOT
 Shot = namedtuple("Shot", "name start seconds draw still allow sky bloom")
-Line = namedtuple("Line", "take shot at text ro who")
+Line = namedtuple("Line", "take shot at text ro who turns")
 STEPS = ("stills", "rough")
 
 
@@ -56,9 +56,11 @@ class Short:
             return fn
         return keep
 
-    def line(self, take, shot, at, text, ro, who="narrator"):
-        """One recorded take. '/' starts a new caption, '|' a new row, '!!' a shout."""
-        self.lines.append(Line(take, shot, at, text, ro, who))
+    def line(self, take, shot, at, text, ro, who="narrator", turns=None):
+        """One recorded take: "01" finds 01.wav or 1.wav. '/' starts a new caption, '|' a new row, '!!' a shout.
+
+        turns: seconds into the take where the caption changes, when the automatic guess is off."""
+        self.lines.append(Line(take, shot, at, text, ro, who, turns))
 
     def sfx(self, shot, at, name, gain, length=99.0, pan=0.0, start=0.0, fade=.005):
         self.effects.append((shot, at, name, gain, length, pan, start, fade))
@@ -90,7 +92,7 @@ class Short:
         """(line, start, seconds, samples or None) in time order."""
         out = []
         for n in self.lines:
-            file = next(iter(sorted(self.takes.glob(n.take + ".*"))), None)
+            file = next((x for name in (n.take, n.take.lstrip("0")) for x in sorted(self.takes.glob(name + ".*"))), None)
             x = sound.level(sound.speech(sound.read(file))) if file else None
             out.append((n, self.when(n.shot, n.at), len(x) / sound.RATE if file else sound.guess(captions.plain(n.text)), x))
         return sorted(out, key=lambda v: v[1])
@@ -100,7 +102,7 @@ class Short:
         for j, (n, a, d, x) in enumerate(self.voice):
             cues = captions.split(getattr(n, field), a, a + d)
             if x is not None:
-                turns = [a, *(a + sound.pause_near(x, c.end - a) for c in cues[:-1]), a + d]
+                turns = [a, *(a + q for q in n.turns or [sound.pause_near(x, c.end - a) for c in cues[:-1]]), a + d]
                 if all(q - p > .3 for p, q in zip(turns, turns[1:])):
                     cues = [c._replace(start=p, end=q) for c, p, q in zip(cues, turns, turns[1:])]
             shot = self.shot_at(a)      # the last words stay up a little longer, but not into the next line or shot
@@ -179,7 +181,7 @@ class Frame:
         self.log = dict(t=round(t, 3), shot=shot.name, eye=None, look=None, actors=[], props={}, solids=[], signs=[], caption=None)
 
     def camera(self, eye, look, lens=38, roll=0, mood="day", lum=1.0, lamps=(), shade=.2, **fog):
-        """Call first. mood: day, night or alarm. shade: .2 indoors, about .5 under open sky."""
+        """Call first. mood: day, night, alarm or hand (only your own lamps). shade: .2 indoors, about .5 under open sky."""
         gfx.camera(eye, look, lens, roll, **({"fog": (20, 30, 52)} if mood != "day" else {}) | fog)
         gfx.light(look, mood, lum, lamps, shade)
         self.log.update(eye=tuple(eye), look=tuple(look))
@@ -189,11 +191,12 @@ class Frame:
         return None if q is None else (q[0] * 1080 / gfx.R.w, q[1] * 1080 / gfx.R.w)
 
     def actor(self, who, pos=(0, 0, 0), yaw=0, pose="relax", face="neutral", gaze=0, look=None, reach=None, id=None, jaw=None,
-              rifle=None, outfit=None, head=None, touch=(), still=False, tint=None):
+              rifle=None, outfit=None, head=None, touch=(), still=False, tint=None, hold=1.0):
         """Place a character. -> joints (head, lhand, rhand, chest, pelvis).
 
         pose: a name, a dict, (name, changes), or beats [(second, pose[, seconds to move])].
         look: world point to face. reach: {"r": point, "l": point} puts hands there.
+        hold: 0 to 1, how far the hands have got from the pose to those points.
         head: world point for the head, moving the body to suit. touch: ids it may overlap.
         """
         id = id or who
@@ -211,7 +214,7 @@ class Frame:
             p = cast.look_at(h, p, pos, yaw, look)
         miss = 0.0
         if reach:
-            p, miss = cast.reach(h, p, pos, yaw, **reach)
+            p, miss = cast.reach(h, p, pos, yaw, hold, **reach)
         joints = gfx.R.add_humanoid(h, p, pos, yaw, rifle_on=bool(rifle), tint=tint)
         parts, _, off = h.pose_world(p, pos, yaw, False)
         if who == "sebi":
@@ -251,8 +254,8 @@ class Frame:
         tall = min(abs(px[0][1] - px[1][1]), abs(px[2][1] - px[3][1])) if None not in px else 0
         self.log["signs"].append((name, [(x + a * w * .8, y, z) for a in (-1, -.5, 0, .5, 1)], tall, inside))
 
-    def depot(self, night=False):
-        sets.depot(night)
+    def depot(self, night=False, cones=True):
+        sets.depot(night, cones)
         self.log["solids"] += [checks.slab(*s) for s in sets.DEPOT_SOLIDS]
 
 

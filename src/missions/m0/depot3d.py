@@ -36,6 +36,7 @@ from cutscenes import m6world3d as _w
 from cutscenes.cast3d import humanoid3d
 from engine.anim import LayeredAnimState, gait_cycle_m, locomotion_pose, mask_pose
 from engine.core import now_ms as _now_ms
+from engine3d import look as _look
 from engine3d import Light, Mesh, NEUTRAL, POSES, Renderer, blend, box, clamp
 from engine3d.core import disc_xz, m_apply, rot_y
 from engine3d.hold import _HOLD_KEYS, hold_cached
@@ -2044,6 +2045,16 @@ class DepotScene:
         if self.t - self.last_fire < 0.04:
             _w.add(r, _flash_star_mesh(self._muzzle, B[2], self.shots))
 
+    def _add_still(self, r, mesh):
+        """A prop that never moves: packed once, then only drawn."""
+        if not hasattr(r, "add_resident"):
+            r.add_dynamic(mesh.verts, _dyn_faces(mesh))
+            return
+        ent = self._still_rows.get(id(mesh))
+        if ent is None:
+            ent = self._still_rows[id(mesh)] = (mesh, r.pack(mesh.verts, _dyn_faces(mesh)))
+        r.add_resident(ent[1])
+
     def _draw_actors(self, r, tm):
         bw = self.world.box_world
         for g in self.guards:
@@ -2444,6 +2455,7 @@ class DepotScene:
         target_buf = r.surface if use_gl else buf
         target_buf.fill(r.fog)
         r.begin()
+        _look.scene(r, "m0_twist" if self.twist else "m0_depot")
 
         if use_gl:
             r.char_pop = 0.10
@@ -2468,19 +2480,20 @@ class DepotScene:
                 sid: _supply_mesh(kind, spos, detailed=use_gl)
                 for sid, kind, spos, _lbl in W.SUPPLIES
             }
+            self._still_rows = {}
             self._baked_key = bkey
         r.add_static()
 
         r.add_dynamic(bulbs.verts, _dyn_faces(bulbs))
         crate_m = self._crate_open if self.twist else self._crate_closed
         if crate_m is not None:
-            r.add_dynamic(crate_m.verts, _dyn_faces(crate_m))
+            self._add_still(r, crate_m)
         for sid, kind, spos, _lbl in W.SUPPLIES:
             if sid in self.supplies_taken:
                 continue
             sm = self._supply_meshes.get(sid)
             if sm is not None:
-                r.add_dynamic(sm.verts, _dyn_faces(sm))
+                self._add_still(r, sm)
             col = (212, 58, 54) if kind == "medkit" else (214, 172, 74)
             r.add_sprite((spos[0], 0.42, spos[2]),
                          _fx.glow(col, 0.36, tm, seed=600 + hash(sid) % 97, intensity=0.28),

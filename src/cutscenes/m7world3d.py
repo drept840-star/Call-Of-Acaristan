@@ -22,6 +22,7 @@ from functools import lru_cache
 import pygame
 from engine.assets import load_image as _load_image  # RPE6 D5: raw loads via engine.assets
 
+from engine3d import look as _look
 from engine3d.core import Light, Mesh, box, prism, quad_xz, rot_x, rot_y, rot_z, v_cross, v_dot, v_sub
 from engine3d.rig import POSES
 from engine3d.textures import Tex, tex
@@ -2662,6 +2663,7 @@ def stage(look, t, eye, tgt, fov, lights=(), hh=0.006, seed=0, size=None, park=N
     sky(r, r.surface if getattr(r, "backend", "") == "gl" else buf, t, look, seed)
     fresh = _w.static_scene(r, "m7:%s:%s:%d" % (look, park, well_roof))
     r.begin()
+    _look.scene(r, "m7_" + look)
     ld = r.light.dir
     r.set_sun_shadow((-ld[0], -ld[1], -ld[2]), (tgt[0], 0.0, tgt[2]), 28.0,
                      k=0.58, col=(0.12, 0.16, 0.26), depth_span=55.0)

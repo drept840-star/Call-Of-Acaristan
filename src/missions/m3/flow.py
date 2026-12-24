@@ -1362,6 +1362,13 @@ def _start_comms_phase():
     _stop_m3_alarm()
 
     _build_comms_world()
+    if not getattr(STATE, "k9_unlocked", False):
+        # The vent bypasses the armory: he takes the kitchen guard's K-9 in the
+        # film (cutscenes.m3vent3d) and may leave before Volkov's run is over.
+        from missions.m3.systems import grant_k9_smg  # lazy: systems imports flow
+        grant_k9_smg()
+        STATE.m3_volkov_run_active = False
+        STATE.m3_volkov_run_done = True
     STATE.mission3_stage = STAGE_COMMS
     STATE.mission_phase = "m3_comms"
     STATE.mission3_cell_block_cleared = True

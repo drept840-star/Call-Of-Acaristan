@@ -348,10 +348,10 @@ class MatchSession(object):
         return 0 < delta < 0x80000000
 
     def _queue_switch_locked(self, peer_id, seq, parsed):
-        """Record one weapon switch/drop/pickup at most once per input sequence."""
+        """Record one weapon switch/drop/pickup/throw/melee at most once per input sequence."""
         if ("w" not in parsed and not parsed.get("wcycle")
                 and not parsed.get("wdrop") and not parsed.get("wpickup")
-                and not parsed.get("wthrow")):
+                and not parsed.get("wthrow") and not parsed.get("wmelee")):
             return
         seen = self._switch_seen.setdefault(peer_id, deque(maxlen=64))
         if seq in seen:
@@ -364,6 +364,7 @@ class MatchSession(object):
             bool(parsed.get("wdrop")),
             bool(parsed.get("wpickup")),
             int(parsed.get("wthrow") or 0),
+            bool(parsed.get("wmelee")),
         ))
         if len(pending) > INPUT_HISTORY_TICKS:
             del pending[:-INPUT_HISTORY_TICKS]
@@ -492,6 +493,7 @@ class MatchSession(object):
             inp.pop("wdrop", None)
             inp.pop("wpickup", None)
             inp.pop("wthrow", None)
+            inp.pop("wmelee", None)
             if pending:
                 item = pending.pop(0)
                 weapon = item[0]
@@ -509,6 +511,8 @@ class MatchSession(object):
                     inp["wpickup"] = 1
                 if wthrow:
                     inp["wthrow"] = wthrow
+                if len(item) > 5 and item[5]:
+                    inp["wmelee"] = 1
             return inp
 
     def forget_peer(self, peer_id):

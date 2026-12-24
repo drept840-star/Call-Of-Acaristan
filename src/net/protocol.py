@@ -157,6 +157,8 @@ WPN_AKM = 7
 WPN_SNIPER = 8
 WPN_LMG = 9
 WPN_TACTICAL_LMG = 10
+# Never held or owned: only the weapon field of a gun-butt EV_WOUND / EV_KILL.
+WPN_MELEE = 11
 WPN_BY_NAME = {
     "pistol": WPN_PISTOL, "os12": WPN_OS12, "k9": WPN_K9,
     "shotgun": WPN_SHOTGUN, "suppressed_pistol": WPN_SUPP_PISTOL,
@@ -168,6 +170,7 @@ WPN_NAMES = {
     WPN_SHOTGUN: "shotgun", WPN_SUPP_PISTOL: "supp 9mm",
     WPN_KG74U: "kg-74u", WPN_AKM: "guard ak", WPN_SNIPER: "sniper",
     WPN_LMG: "field lmg", WPN_TACTICAL_LMG: "tact lmg",
+    WPN_MELEE: "gun butt",
 }
 
 
@@ -1225,8 +1228,8 @@ def parse_udp_welcome(msg, expected_nonce=None):
 
 
 def make_action(seq, weapon=None, cycle=False, drop=False, pickup=False,
-                throw=0):
-    """Reliable one-shot weapon switch / drop / pickup / utility throw request."""
+                throw=0, melee=False):
+    """Reliable one-shot weapon switch / drop / pickup / utility throw / melee request."""
     msg = {"t": T_ACTION, "q": int(seq) & 0xFFFFFFFF}
     if weapon is not None:
         msg["w"] = int(weapon) & 0xFF
@@ -1238,7 +1241,9 @@ def make_action(seq, weapon=None, cycle=False, drop=False, pickup=False,
         msg["pu"] = 1
     if throw:
         msg["th"] = int(throw) & 0xFF
-    return msg if (weapon is not None or cycle or drop or pickup or throw) else None
+    if melee:
+        msg["me"] = 1
+    return msg if (weapon is not None or cycle or drop or pickup or throw or melee) else None
 
 
 def parse_action(msg):
@@ -1266,6 +1271,8 @@ def parse_action(msg):
         out["wdrop"] = 1
     if msg.get("pu"):
         out["wpickup"] = 1
+    if msg.get("me"):
+        out["wmelee"] = 1
     if "th" in msg:
         try:
             th = int(msg["th"])
@@ -1275,7 +1282,7 @@ def parse_action(msg):
             pass
     return (out if ("w" in out or out.get("wcycle")
                     or out.get("wdrop") or out.get("wpickup")
-                    or out.get("wthrow")) else None)
+                    or out.get("wthrow") or out.get("wmelee")) else None)
 
 
 def assign_resumed(msg):
@@ -1931,7 +1938,7 @@ def assign_mode(msg):
 
 def make_input(seq, move_x, move_y, aim, buttons=0, weapon=None, cycle=False,
                render_tick=None, pitch=None, drop=False, pickup=False,
-               throw=0):
+               throw=0, melee=False):
     """Client -> host intent for one tick.
 
     ``move_x``/``move_y`` are -1/0/1 axes rather than pixels: the host
@@ -1965,6 +1972,8 @@ def make_input(seq, move_x, move_y, aim, buttons=0, weapon=None, cycle=False,
         msg["pu"] = 1
     if throw:
         msg["th"] = int(throw) & 0xFF
+    if melee:
+        msg["me"] = 1
     # Optional client display time used only for bounded host-side hit
     # rewind. Keep old packets byte-for-byte small when it is not supplied.
     if (isinstance(render_tick, int) and not isinstance(render_tick, bool)
@@ -2031,6 +2040,8 @@ def parse_input(msg):
         out["wdrop"] = 1
     if msg.get("pu"):
         out["wpickup"] = 1
+    if msg.get("me"):
+        out["wmelee"] = 1
     if "th" in msg:
         try:
             th = int(msg["th"])

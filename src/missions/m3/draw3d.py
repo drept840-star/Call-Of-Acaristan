@@ -3,8 +3,8 @@
 ``draw.game_draw`` hands the frame here while ``game.topdown3d`` is on for
 Mission 3, and ``draw._m3_td3d_gate`` keeps that to each stage on its own
 map: the cell-block breakout, comms, archives, the kill order and the
-broadcast. The interrogation (monitor POV and breach film) and the vent
-film stay 2D. The sim, the doors, the detainees and every collision rect
+broadcast. The interrogation (monitor POV and breach film) stays 2D; the
+vent film is ``cutscenes.m3vent3d``. The sim, the doors, the detainees and every collision rect
 stay where they were; this module only changes what the world looks like.
 The 2D screen passes (alarm wash, waypoint, vignette, HUD, prompts,
 crafting, wing overlays, death tilt) run on top through
@@ -28,6 +28,7 @@ import math
 from core.config import HEIGHT, TILE_SIZE, WIDTH, font_terminal_small, screen
 from core.state import STATE
 from engine.core import now_ms as _now_ms, now_s as _now_s
+from engine3d import look
 from game import topdown3d as td
 from game.topdown3d import K, to3
 from missions.m1 import draw3d as _m1
@@ -212,8 +213,8 @@ def render_world(surface, v):
             wing = [] if _key() == "cell" else _wings.dyn_lights(_key(), tm)
             r.flush_to(surface, bg=VOID, post={
                 "bloom": 0.22, "bloom_knee": 1.0,
-                "grade3d": (v, _night_lights() + dyn + wing + _presence(),
-                            _wings.AMBIENT.get(_key(), AMBIENT)),
+                "grade3d": look.grade("m3", v, _night_lights(), dyn + wing + _presence(),
+                                      _wings.AMBIENT.get(_key(), AMBIENT)),
                 "char_lift": 0.85,
             })
             return True
@@ -813,7 +814,8 @@ def _draw_walls(r):
     for c0, r0, w, h, kind in _wall_boxes():
         along_x = w >= h
         n = w if along_x else h
-        levels = [min(_cut(zone, snap, c0 + i, r0 + j) for j in range(h)) if along_x else
+        levels = [1.0] * n if _m1._box_up(zone, c0, r0, w, h, ("m3",)) else [
+                  min(_cut(zone, snap, c0 + i, r0 + j) for j in range(h)) if along_x else
                   min(_cut(zone, snap, c0 + j, r0 + i) for j in range(w)) for i in range(n)]
         i = 0
         while i < n:
@@ -1051,9 +1053,10 @@ def _draw_player(r, flashes):
         _m1._body(r, _melee_hum(weapon), x, y, p.angle, "pistol", "ready", "player", melee=melee)
         return
     rig = p.rig_weapon_name()
+    melee = _m1._melee_progress()
     mode = "ready" if STATE.is_reloading else "aim"
     _m1._body(r, td.armed("biribel", rig, **PRISONER), x, y, p.angle, rig, mode, "player", flashes,
-              STATE.muzzle_flash_timer > 0)
+              STATE.muzzle_flash_timer > 0 and melee is None, melee=melee)
 
 
 def _shield_mesh():
@@ -1304,7 +1307,7 @@ def _lamp_lights(r, v, flashes, tm):
     near.sort(key=lambda e: e[0])
     lights = [e[1] for e in near[:max(0, 64 - len(flashes))]]
     r.set_pools(pools)
-    r.set_lights(flashes[:64] + lights, cap=64)
+    r.set_lights(flashes[:64] + look.lamps("m3", lights), cap=64)
 
 
 _POOL_K = {"cell": 0.5, "cor": 0.5, "exit": 0.45, "kit": 0.45, "hall": 0.5, "arm": 0.5, "low": 0.5,

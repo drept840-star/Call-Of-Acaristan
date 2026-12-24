@@ -35,6 +35,7 @@ from core import outfits as _outfits
 from core.config import HEIGHT, TILE_SIZE, WIDTH, font_terminal_small
 from core.state import STATE
 from engine.core import now_ms as _now_ms, now_s as _now_s
+from engine3d import look
 from game import topdown3d as td
 from game.topdown3d import K, to3
 from missions.m1 import draw3d as _m1
@@ -234,8 +235,8 @@ def _gl_fx(r, stage, tm):
 
 
 def _gl_grade_lights(stage, tm):
-    """Build GPU grade3d light tuples for M6 from stage lamps, searchlights & fires."""
-    out = []
+    """-> (stage lamps, live fires and torch) as GPU grade3d light tuples."""
+    fixed, out = [], []
     for i, (tx, ty, radius, colour, kind) in enumerate(_decor._STAGE_LAMPS.get(stage, ())):
         if kind.startswith("tower") and _decor._light_dead(int(kind[5:])):
             continue
@@ -244,7 +245,7 @@ def _gl_grade_lights(stage, tm):
             continue
         wx, wy = tx * T, ty * T
         wp = to3(wx, wy, 0.0)
-        out.append(("pool", wp, colour, radius * K * 0.9, 0.65 * k))
+        fixed.append(("pool", wp, colour, radius * K * 0.9, 0.65 * k))
     for fz in getattr(STATE, "fire_zones", []):
         heat = min(1.0, fz.life / float(max(1, fz.max_life)) * 4.0)
         x, _, z = to3(fz.x, fz.y)
@@ -252,12 +253,12 @@ def _gl_grade_lights(stage, tm):
     p = STATE.player
     if p is not None and not STATE.player_dead:
         out.append(("cone", to3(p.rect.centerx, p.rect.centery), p.angle, (218, 236, 248), 5.8, 0.68))
-    return out
+    return fixed, out
 
 
 def _gl_local_lights(stage, flashes, tm):
     """Collect stage lamps & floodlights as real 3D local lights (up to 64)."""
-    out = list(flashes)
+    out = []
     for i, (tx, ty, radius, colour, kind) in enumerate(_decor._STAGE_LAMPS.get(stage, ())):
         tower = kind.startswith("tower")
         if tower and _decor._light_dead(int(kind[5:])):
@@ -270,7 +271,8 @@ def _gl_local_lights(stage, flashes, tm):
             "pos": to3(tx * T, ty * T, hh), "color": colour,
             "intensity": 0.45 * k, "range": max(3.5, radius * K * 1.15),
         })
-    return out[:64]
+    return (list(flashes) + look.lamps("m6", out))[:64]
+
 
 def render_world(surface, fcx, fcy):
     """Draw the live M6 stage through the follow camera onto ``surface``."""
@@ -332,7 +334,7 @@ def render_world(surface, fcx, fcy):
             lp = _decor._light_pass(stage, 0, 0, (64, 64))
             r.flush_to(surface, bg=VOID, post={
                 "bloom": 0.24, "bloom_knee": 0.98,
-                "grade3d": (v, _gl_grade_lights(stage, tm), lp.ambient),
+                "grade3d": look.grade("m6", v, *_gl_grade_lights(stage, tm), lp.ambient),
                 "char_lift": 0.85,
             })
             _emissives(surface, v, stage)
@@ -1086,7 +1088,8 @@ def _draw_walls(r, stage, gl_dims=None):
 
         def lv(c, rw):
             return _cut(zone, snap, ("m6", c, rw), c * T, rw * T, (c + 1) * T, (rw + 1) * T)
-        levels = [min(lv(c0 + i, r0 + j) for j in range(h)) if along_x else
+        levels = [1.0] * n if _m1._box_up(zone, c0, r0, w, h, ("m6",)) else [
+                  min(lv(c0 + i, r0 + j) for j in range(h)) if along_x else
                   min(lv(c0 + j, r0 + i) for j in range(w)) for i in range(n)]
         full = WALL_H[kind]
         i = 0

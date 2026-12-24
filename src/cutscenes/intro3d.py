@@ -28,6 +28,7 @@ import pygame
 
 from core.config import SCENE_H, SCENE_TOP, WIDTH
 from engine.text import T as _T
+from engine3d import look as _look
 from engine3d.core import (Mesh, _orient_outward, box, m_apply, prism, quad_xz,
                            rot_x, rot_y, rot_z, v_cross, v_dot, v_len, v_norm, v_sub)
 from engine3d.textures import tex
@@ -181,6 +182,7 @@ def _stage(key, look, t, eye, tgt, fov, build, lights=(), hh=0.0, seed=0, roll=0
         _sun_disc(r, buf, sun)
     fresh = _w.static_scene(r, "intro:" + key)
     r.begin()
+    _look.scene(r, "film")
     ok = False
     try:
         if fresh:

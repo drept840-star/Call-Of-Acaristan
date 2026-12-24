@@ -414,6 +414,12 @@ def handle_shoot():
     bx, by = clamp_bullet_spawn(
         p.rect.centerx, p.rect.centery, bx, by, _bullet_spawn_walls()
     )
+    # Missions test hits after the bullet's first step (~64 px out), which skips
+    # a body closer than the muzzle: fire those rounds from the chest instead.
+    if any(e.hp > 0 and math.hypot(e.rect.centerx - p.rect.centerx,
+                                   e.rect.centery - p.rect.centery) < 64 for e in STATE.enemies):
+        bx = p.rect.centerx - math.cos(p.angle) * 6   # so the first step also covers a body on top of him
+        by = p.rect.centery - math.sin(p.angle) * 6
 
     # OS 12: slightly slower bullet, longer range.
     # Damage history:

@@ -363,7 +363,7 @@ def _draw_title(surface):
     s = _anim.title_surf
     if a >= 0.999:
         if not _anim.title_full:
-            s.set_alpha(None)
+            s.set_alpha(255)   # None would also switch off per-pixel alpha
             _anim.title_full = True
     else:
         _anim.title_full = False

@@ -36,6 +36,7 @@ from engine.anim import gait_cycle_m, locomotion_pose, mask_pose
 from engine.render3d import VehicleDestructionManager
 from engine3d.hold import POLES, hold_cached as _hold_cached, solve_arm_safe as _solve_arm_safe
 from game import fpv3d as _fpv
+from game import melee3d as _melee3d
 from game.vehicle_fx import default_vehicle_fx
 from missions.m7 import raid3d as R
 from missions.m7 import raid_world as RW
@@ -299,7 +300,7 @@ class _OneEnemy:
         return getattr(self._b, name)
 
 
-class MansionScene:
+class MansionScene(_melee3d.StoryMelee):
     MAG = WPN_SPECS["rifle"]["mag"]
     RELOAD_S = WPN_SPECS["rifle"]["reload_s"]
     HELI_SPIN = HELI_SPIN
@@ -431,6 +432,7 @@ class MansionScene:
         cp = max(0, min(LAST_CP, cp))
         self.cp = cp
         REV.reset(self)
+        self._melee_reset()
         STATE.m8_mansion_cp = cp
         self.world = W.World()
         self.px, self.pz, self.yaw, y = CP_STATE[cp]
@@ -575,7 +577,7 @@ class MansionScene:
             want = WPN_ORDER[(WPN_ORDER.index(self.weapon) + 1) % len(WPN_ORDER)]
         else:
             want = target
-        if want == self.weapon or want not in self.wpns:
+        if want == self.weapon or want not in self.wpns or self._melee_u() is not None:
             return
         vis_weapon = self.weapon
         if self.swapping > 0.0:
@@ -605,7 +607,7 @@ class MansionScene:
         self.toast = (self.t, WPN_SPECS[want]["label"])
 
     def _begin_reload(self):
-        if self.reloading or self.swapping > 0.0 or self.mag >= self.MAG or self.reserve <= 0:
+        if self.reloading or self.swapping > 0.0 or self._melee_u() is not None or self.mag >= self.MAG or self.reserve <= 0:
             return
         self._shell_i = 0
         self._pump_done = False
@@ -909,12 +911,14 @@ class MansionScene:
             ct0, _cidx, cx, _cy, cz, _cyaw = self.crate_act
             if (self.t - ct0 >= 0.85 or math.hypot(cx - self.px, cz - self.pz) > 2.6
                     or self.firing or self.aiming
-                    or self.sprint or self.reloading > 0.0 or self.swapping > 0.0):
+                    or self.sprint or self.reloading > 0.0 or self.swapping > 0.0
+                    or self._melee_u() is not None):
                 self.crate_act = None
         if self.t >= self._swap_snd_at:
             self._swap_snd_at = 1e9
             self._snd("pump" if self.weapon == "shotgun" else "rifle_handle")
-        self.ads += ((1.0 if self.aiming and not self.reloading and self.swapping <= 0.0 and not kick_lock else 0.0) - self.ads) \
+        self.ads += ((1.0 if self.aiming and not self.reloading and self.swapping <= 0.0 and not kick_lock
+                      and self._melee_u() is None else 0.0) - self.ads) \
             * min(1.0, dt * 12.0)
         up = self.ads > 0.3 or self.firing or self.t - self.last_fire < 0.6
         up = 0.0 if (self.sprint or self.reloading or self.swapping > 0.0 or kick_lock or not up) else 1.0
@@ -997,7 +1001,9 @@ class MansionScene:
         if self.t >= self.pump_snd_at:
             self.pump_snd_at = 1e9
             self._snd("pump")
-        if self.firing and not self.reloading and self.swapping <= 0.0 and not REV.is_locking(self) and not kick_lock:
+        self._melee_tick(dt)
+        if (self.firing and not self.reloading and self.swapping <= 0.0 and self._melee_u() is None
+                and not REV.is_locking(self) and not kick_lock):
             self._fire()
         self._loot()
         self.recoil = max(0.0, self.recoil - dt * 6.0)
@@ -1635,6 +1641,20 @@ class MansionScene:
         else:
             self._snd("impact", False, farthest)
 
+    def _melee_other(self, fx, fz):
+        """Andrei, whenever a bullet could take him: the stock goes in his face."""
+        an = self.brain.andrei
+        dx, dz = an["x"] - self.px, an["z"] - self.pz
+        d = math.hypot(dx, dz)
+        if (not (an["state"] == "intro"
+                 or (an["state"] == "idle" and B.in_security_room(self.px, self.py, self.pz)))
+                or d > _melee3d.REACH or abs(an["y"] - self.py) > 1.0
+                or dx * fx + dz * fz < _melee3d.CONE * d):
+            return False
+        return self.brain.trigger_andrei_death(
+            cause="player", hit_zone="head", hit_pos=(an["x"], an["y"] + 1.60, an["z"]),
+            hit_ray=(fx, 0.0, fz))
+
     # --- objectives -----------------------------------------------------------------------
 
     def _stragglers(self):
@@ -1724,6 +1744,9 @@ class MansionScene:
             return "Kick the study door", "E", None
         if isinstance(act, tuple) and act[0] == "crate":
             return "Take ammo & medical supplies", "E", None
+        strike = self._melee_prompt()
+        if strike is not None:
+            return strike
         if self.toast and self.t - self.toast[0] < 1.6:
             return self.toast[1], None, None
         return None
@@ -2237,6 +2260,9 @@ class MansionScene:
                     hum, pose, "shotgun" if use_sg else "os12", self.wall_k,
                     ("m7player_sg" if use_sg else "m8_biri_os12", "wall"),
                 )
+        strike = self._melee_u()
+        if strike is not None and not rev_active and not kick_active:
+            pose = _melee3d.butt_pose(hum, pose, strike, "shotgun" if use_sg else "os12")
         if rev_active:
             pump = 0.0
             sg_shell = False

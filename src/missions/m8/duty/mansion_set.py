@@ -24,6 +24,7 @@ from functools import lru_cache
 
 from cutscenes import m6fx3d as _fx
 from cutscenes import m7world3d as W7
+from engine3d import look as _look
 from engine3d import Mesh, box, disc_xz, quad_xz
 from engine3d.core import Light, m_apply, m_mul, rot_x, rot_y, rot_z, v_add
 from engine3d.textures import tex
@@ -1340,6 +1341,7 @@ def frame(eye, tgt, fov, lights=(), t=0, size=None, chandeliers_up=(True, True),
     W7.sky(r, r.surface, t, "night")
     r.begin()
     indoor = _indoors(eye)
+    _look.scene(r, "m8_house" if indoor else "m8_night")
     if not indoor:
         ld = r.light.dir
         r.set_sun_shadow((-ld[0], -ld[1], -ld[2]), (tgt[0], 0.0, tgt[2]), 30.0,

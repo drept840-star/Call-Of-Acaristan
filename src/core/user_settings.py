@@ -17,6 +17,7 @@ class _Settings:
     def __init__(self):
         # ── Display ──
         self.fullscreen = False
+        self.frame_rate_screen = False # draw at the screen's rate in top-down play
         self.mobile_fill_mode = 0      # 0=WIDE, 1=FULL, 2=FIT (mobile only)
         self.mobile_perf_hud = False   # compact FPS/phase timing strip on mobile
         self.mobile_quality = 0        # 0=AUTO, 1=LOW, 2=MEDIUM, 3=HIGH (mobile only)
@@ -70,6 +71,8 @@ class _Settings:
         """
         if "display_mode" in raw:
             self.fullscreen = bool(raw["display_mode"])
+        if "frame_rate_screen" in raw:
+            self.frame_rate_screen = bool(raw["frame_rate_screen"])
         if "mobile_fill_mode" in raw:
             self.mobile_fill_mode = max(0, min(2, int(raw["mobile_fill_mode"])))
         if "mobile_perf_hud" in raw:

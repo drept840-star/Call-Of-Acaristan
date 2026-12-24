@@ -26,6 +26,7 @@ from engine.anim import gait_cycle_m, locomotion_pose, mask_pose
 from engine.collision import BoxWorld
 from game import k9_reload as _k9r
 from game import fpv3d as _fpv
+from game import melee3d as _melee3d
 from game import topdown3d as td
 from game.topdown3d import K, to3, yaw_of
 from missions import arena as AR
@@ -575,13 +576,19 @@ class ArenaView3D(ArenaView):
             return self.look_sim_angle()
         return super().aim_angle(mouse, origin)
 
+    def on_melee_swing(self, pid, ent, world):
+        super().on_melee_swing(pid, ent, world)
+        if pid == self._local_id and self.fp_mode:
+            self._fpv.on_melee(_melee3d.SWING_S, style="butt")
+
     def tick_3d(self, dt, still=False):
         """Advance smooth 3D camera, ADS, wall-tuck, and recoil springs."""
         dt = _clamp(float(dt), 0.0, 0.05)
         self._t_s += dt
         if not still and self._hint_t > 0.0:
             self._hint_t = max(0.0, self._hint_t - dt)
-        want_ads = 1.0 if (self._aiming and not still and not self._local_reloading) else 0.0
+        want_ads = 1.0 if (self._aiming and not still and not self._local_reloading
+                            and self.melee_u(self._local_id) is None) else 0.0
         rate = 12.0 if want_ads > self.ads else 8.0
         self.ads = _clamp(self.ads + (want_ads - self.ads) * min(1.0, dt * rate),
                           0.0, 1.0)
@@ -720,7 +727,11 @@ class ArenaView3D(ArenaView):
         seed = (pid * 2654435761 + int(self._t_s * 1000.0) + len(self._wounds.get(pid, ()))) & 0x7FFFFFFF
         w_in = w_out = None
         world_in, world_out, slot = hit3, hit3, (2 if zone == "head" else 1)
-        if h is not None and places is not None:
+        melee = weapon == P.WPN_MELEE       # a stock bruises: no bullet holes
+        if melee:
+            _audio.play_3d("melee_hit", hit_pos_px, self._local_pos,
+                           max_dist=700, base_volume=0.68)
+        if not melee and h is not None and places is not None:
             w_in, w_out, world_in, world_out, slot = trace_body_wound(
                 h, places, root, (hx3, float(hit_y_m), hz3), ray, hit3,
                 zone=zone, weapon=weapon, seed=seed,
@@ -1233,6 +1244,7 @@ class ArenaView3D(ArenaView):
         from cutscenes import m6fx3d as _fx
         from cutscenes import m6world3d as _w
         from engine3d import Light
+        from engine3d import look as _look
 
         self._local_id = local_id
         self._last_world = world or {}
@@ -1432,6 +1444,7 @@ class ArenaView3D(ArenaView):
 
             flashes = []
             r.begin()
+            _look.scene(r, "mp_" + self.map_name)
             if use_gl:
                 r.char_pop = 0.30
                 r.wetness = th["wetness"]
@@ -1783,7 +1796,8 @@ class ArenaView3D(ArenaView):
                     seed = ctx.get("seed", (pid * 2654435761 + int(self._t_s * 1000.0)) & 0x7FFFFFFF)
                     # If no EV_WOUND landed (e.g. legacy host or standalone test),
                     # synthesize an exact bone hit from killer_pos -> victim.
-                    if "hit_pos3" not in ctx:
+                    melee_kill = kwpn == P.WPN_MELEE
+                    if "hit_pos3" not in ctx and not melee_kill:
                         places0, _j0, root0 = h_dead.pose_world(was, to3(px, py), dyaw0, rifle_on=False)
                         vx3, _, vz3 = to3(px, py)
                         hy0 = 1.60 if is_hs else 1.18
@@ -1829,7 +1843,8 @@ class ArenaView3D(ArenaView):
                     )
                     self._corpses[pid] = body
                     self._corpse_age[pid] = 0
-                    self._gore.spawn_kill_gore(body)
+                    if not melee_kill:
+                        self._gore.spawn_kill_gore(body)
                 h = body.fall.hum
                 h.set_expression(body.fall.expression)
                 pose, root, dyaw = body.fall.at(body.age_s, 0.0)
@@ -1947,6 +1962,9 @@ class ArenaView3D(ArenaView):
             h = mp3d.hum(look, draw_rig)
             hold_mode = "ready" if (reloading or swap_k > 0.0 or sprinting) else "aim"
             pose = mp3d.held(h, base, draw_rig, hold_mode)
+            swing = self.melee_u(pid) if swap_k == 0.0 else None
+            if swing is not None:
+                pose = _melee3d.butt_pose(h, pose, swing, draw_rig)
 
             # Upper-body twist back onto aim yaw + vertical pitch tracking
             tw = _clamp(_wrap(aim_yaw - m3.body_yaw), -36.0, 36.0)
@@ -1958,7 +1976,7 @@ class ArenaView3D(ArenaView):
                 pose["spine"] = pose.get("spine", 0.0) - 0.30 * p_ang
                 pose["head_p"] = pose.get("head_p", 0.0) - 0.50 * p_ang
                 pose["rifle_p"] = pose.get("rifle_p", 0.0) - 0.65 * p_ang
-                if self.wall_k > 0.02 and swap_k == 0.0:
+                if self.wall_k > 0.02 and swap_k == 0.0 and swing is None:
                     wk = self.wall_k
                     pose["rifle_p"] = pose.get("rifle_p", 0.0) + 50.0 * wk
                     pose["rifle_y"] = pose.get("rifle_y", 0.0) - 24.0 * wk
@@ -2425,7 +2443,7 @@ class ArenaView3D(ArenaView):
                 if hints is None:
                     hints = cache["hints"] = (
                         font_terminal_small.render(
-                            "RMB ADS  ·  V VIEW  ·  R RELOAD  ·  G DROP  ·  E USE  ·  TAB BOARD",
+                            "RMB ADS  ·  C GUN BUTT  ·  V VIEW  ·  R RELOAD  ·  G DROP  ·  E USE  ·  TAB BOARD",
                             True, (164, 174, 186)),
                     )
                 alpha = int(255 * _clamp(self._hint_t / 1.5, 0.0, 1.0))

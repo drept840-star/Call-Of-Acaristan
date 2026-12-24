@@ -15,6 +15,7 @@ unavailable (or ACA_ART=legacy|off); the caller then keeps the painted 2D van.
 import math
 import os
 
+from engine3d import look as _look
 import pygame
 
 PX_PER_M = 23.4          # 168 px nose to tail = the 7.18 m model
@@ -106,6 +107,7 @@ def _build():
         surf.fill(KEY)
         lf = [(idx, _lamp_color(g, lit), 2, False, None, lit) for idx, g in lamps]
         r.begin()
+        _look.scene(r, "film")
         r.add_static()
         r.add_dynamic(vv, lf)
         r.flush(surf)

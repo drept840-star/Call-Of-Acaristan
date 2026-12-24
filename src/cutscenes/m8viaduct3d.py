@@ -12,6 +12,7 @@ import random
 from cutscenes import m5fx3d as _sky5
 from cutscenes import m7world3d as W7
 from cutscenes import m8duty_sets as DS
+from engine3d import look as _look
 from engine3d import Mesh, box, quad_xz
 from engine3d.core import Light, rot_y, rot_z
 from engine3d.textures import tex
@@ -487,6 +488,7 @@ def frame(eye, tgt, fov, t=0, size=(800, 360), lights=(), pools=(), roll=0.0):
         pass
     _dawn_sky(r, t)
     r.begin()
+    _look.scene(r, "m8_dawn")
     ld = r.light.dir
     r.set_sun_shadow((-ld[0], -ld[1], -ld[2]), (22.0, 0.0, 4.0), 76.0,
                      k=0.52, col=(0.14, 0.16, 0.28), depth_span=155.0)

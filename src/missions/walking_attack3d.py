@@ -6,6 +6,7 @@ import sys
 
 import pygame
 
+from engine3d import look as _look
 from engine3d import (Mesh, Renderer, box, disc_xz, clamp, lerp, mix_col,
                       m_apply, m_mul, rot_x, rot_y, rot_z, smooth)
 
@@ -821,6 +822,7 @@ class OilRigAttack3D:
         self._paint_sky(t, cam)
         r = self.r
         r.begin()
+        _look.scene(r, "film")
         for i, obj in enumerate(self.rigs):
             obj.visible = state.rig_status[i] != "DESTROYED"
         r.add_static()

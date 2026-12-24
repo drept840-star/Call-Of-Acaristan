@@ -12,6 +12,7 @@ import math
 import os
 import random
 
+from engine3d import look as _look
 import pygame
 
 from core.config import SCENE_H, SCENE_TOP, WIDTH, font_location_sub
@@ -396,6 +397,7 @@ def _draw(surface, t):
     _m5.night_sky(r, buf, t, top, bot, stars=0, clouds=2, sodium=(34, 20, 15),
                   mist=(20, 22, 30))
     r.begin()
+    _look.scene(r, "film")
     m["ground"].put(r)
     m["road"].put(r)
     m["dash"].put(r, dx=-(dist % 6.0))
@@ -713,6 +715,7 @@ def _render_cabin(surface, t, mode="interior", item=None):
 
     buf.fill((9, 12, 18))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
 
     # Layered scrolling wet night skyline & glowing windows outside the rear glass

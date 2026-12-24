@@ -9,7 +9,7 @@ Top-down action game (Python >=3.13, `pygame-ce`, `numpy`, `moderngl`) on the in
 
 - Run: `python acaristan.py`
 - Gates: `python tools/smoke_test.py` (`SMOKE TEST: OK`), `python -m compileall -q src`, `python tools/ae_ci.py` (`AE CI: OK`)
-- Rules: `AGENTS.md`. Engine plan of record: `docs/engine/STATUS.md`. Session handoff: `.wolf/STATUS.md`.
+- Rules: `AGENTS.md`. Engine plan of record: `docs/engine/STATUS.md`. Session handoff: `docs/STATUS.md`.
 
 Size map (lines): missions/m3 26.5k, cutscenes 21.7k, ui 18.5k, missions/m2 15.0k, missions/m6 13.3k, missions/m5 7.5k, core 6.9k, entities 5.0k, app.py 4.4k, audio 4.3k, engine3d 3.5k, net 3.4k. The whole `engine/` package is about 9k.
 
@@ -462,7 +462,7 @@ graph TD
 - `docs/` - lore, mission plots and plans, audits (`AUDIT_T1..T8`), `worklog.md`, and `engine/` (architecture, ADRs, bugs, status).
 - `shots/`, `_shots/`, `previews/`, `outputs/`, `trailers/`, `validation/` - generated evidence and renders. They are not code.
 - `archive/`, `handoff/`, `SKILLS/`, `apollo-agent/` - old material and agent tooling.
-- `.wolf/` - OpenWolf: `STATUS.md` handoff, `anatomy.md` file index, `buglog.json`, `cerebrum.md`.
+- `docs/STATUS.md` handoff, `docs/LESSONS.md` gotchas and preferences, `docs/history/buglog.json` old bug log.
 
 ## Critical files
 

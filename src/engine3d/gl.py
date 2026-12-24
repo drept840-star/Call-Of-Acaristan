@@ -43,6 +43,7 @@ import numpy as np
 import pygame
 
 from . import textures as _tex
+from . import look
 from .core import SoftwareRenderer, v_cross, v_norm
 from .rig import PART_FB, SLOTS
 from .textures import Tex
@@ -68,6 +69,10 @@ _MAT_LUT_UNIT = 14         # (64, 2) RGBA32F material params (glit, refl, bump, 
 _MAT_TEX_UNIT = 15         # paired (Height, Roughness, AO) texture array (textures.mat_stack)
 MAX_LIGHTS = 64
 MAX_MAT_LAYERS = 64
+# what the shadow passes override in the shared uniform table
+_PASS_KEYS = ("u_cam", "u_right", "u_up", "u_fwd", "u_focal", "u_hw", "u_hh", "u_near", "u_far",
+              "u_ortho", "u_ohw", "u_ohh", "u_snap", "u_sh_pass", "u_sh_on", "u_split_mode", "u_split")
+MAX_RESIDENT = 512          # GPU buffers kept by add_resident / add_rigid
 SPOT_MAP = 512
 SPOT_MAP_HI = 768
 SPRITE_REACH_M = 3.5       # how far (metres) a sprite callback may paint from its anchor
@@ -256,8 +261,10 @@ uniform sampler2D u_mat_lut;
 uniform int u_mat_n;
 uniform float u_time, u_wind_k;
 uniform vec2 u_wind_dir;
+uniform mat3 u_mrot;       // rigid placement (add_rigid); identity for everything else
+uniform vec3 u_mpos;
 void main() {
-    vec3 p = in_pos;
+    vec3 p = u_mrot * in_pos + u_mpos;
     if (in_tex >= 0.0 && u_wind_k > 0.001 && u_mat_n > 0) {
         int idx = clamp(int(in_tex + 0.5), 0, u_mat_n - 1);
         float wgt = texelFetch(u_mat_lut, ivec2(idx, 1), 0).x;
@@ -269,7 +276,7 @@ void main() {
             p.z += u_wind_dir.y * sway;
         }
     }
-    v_col = in_col; v_nrm = in_nrm; v_lpos = vec3(0.0); v_flags = in_flags; v_dbias = in_dbias; v_tint = in_tint;
+    v_col = in_col; v_nrm = u_mrot * in_nrm; v_lpos = vec3(0.0); v_flags = in_flags; v_dbias = in_dbias; v_tint = in_tint;
     v_uv = (in_tex < -1.5) ? in_uv : (in_uv * u_uvs); v_tex = in_tex; v_rslot = -1.0; v_ao = 1.0;
     gl_Position = project(p);
 }
@@ -312,6 +319,7 @@ uniform sampler2D u_pl_tex;     // (64, 4) RGBA32F local lights
 uniform vec3 u_cam;
 uniform vec3 u_right, u_up, u_fwd;
 uniform vec3 u_ldir, u_ltint;
+uniform vec3 u_moon;       // look.scene: world light (baked and per-frame) times this; lamps are not in it
 uniform float u_amb, u_dif, u_sky;
 uniform float u_char;      // 1 = rigged character: wrapped key, camera fill, rim (core.Light.char_k)
 uniform float u_cpop;      // top-down readability: top light + stronger rim on rigs (char_pop)
@@ -335,6 +343,7 @@ uniform vec4 u_pool_pos[32];  // lamp pools (set_pools): lamp head xyz + radius
 uniform vec4 u_pool_col[32];  // rim rgb (0-255) + intensity
 uniform vec3 u_pool_hot[32];  // rgb (0-255) at the pool's centre
 uniform int u_pool_n;
+uniform bool u_pool_all;
 uniform sampler2D u_mat_lut;   // (64, 2) RGBA32F: row 0 (glit, refl, bump, spec), row 1 (wind)
 uniform int u_mat_n;
 uniform float u_glit_k;        // the scene's glitter, 0 = none
@@ -361,6 +370,10 @@ layout(location = 2) out float f_pdepth;
 
 const float BAYER[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
 const float TEX_SIZE = 64.0;  // textures.SIZE
+
+vec3 moonlit(vec3 c) {        // lifts what is dim; snow and pale walls keep their level
+    return c * mix(u_moon, vec3(1.0), smoothstep(70.0, 235.0, max(c.r, max(c.g, c.b))));
+}
 
 vec4 mat_params(float layer) {
     int idx = clamp(int(layer + 0.5), 0, max(0, u_mat_n - 1));
@@ -618,6 +631,7 @@ void main() {
             extra_rgb += (env_c * 0.24 + u_ltint * 115.0 * glint_k) * spec_fres * spec_str;
         }
         vec3 lit_c = col * (k + rim) * u_ltint + extra_rgb;
+        lit_c = moonlit(lit_c);
         col = is_hdr ? min(vec3(hdr_cap), lit_c) : min(vec3(255.0), floor(lit_c));
     } else if (v_flags.y > 0.5) {
         // Baked static faces: subtle delta-diffuse relief from micro-bump (mean-preserving).
@@ -627,10 +641,14 @@ void main() {
             float bmod = 1.0 + (ndb - nd0) * (u_dif / max(0.35, u_amb + u_dif * nd0)) * 0.65;
             col = min(vec3(hdr_cap), col * clamp(bmod, 0.68, 1.38));
         }
-        if (u_pool_n > 0 || u_glit_k > 0.0) {
+        col = min(vec3(hdr_cap), moonlit(col));
+    }
+    // Pools light the baked set; with a scene look also the per-frame set and props, never figures.
+    if (v_flags.y > 0.5 && (v_flags.x < 0.5 || (u_pool_all && u_char < 0.5 && u_viewmodel < 0.5))) {
+        if (u_pool_n > 0 || (u_glit_k > 0.0 && v_flags.x < 0.5)) {
             float lum = dot(alb, vec3(0.299, 0.587, 0.114)) / 255.0;
             vec3 fac = vec3(0.0);
-            float g = v_tex >= 0.0 ? mpar.x * u_glit_k : 0.0;
+            float g = (v_tex >= 0.0 && v_flags.x < 0.5) ? mpar.x * u_glit_k : 0.0;
             if (g > 0.0 && n2.y > 0.5) {
                 vec2 cell = floor(tc);
                 if (hash12(cell) < 0.10 * g) {
@@ -654,6 +672,7 @@ void main() {
                 add += pc * (lum * k * nd);
                 add += pc * (min(1.0, 2.0 * k) * smoothstep(0.975, 0.995, dot(fac, normalize(L + Vcam))));
             }
+            if (u_pool_all) add *= 1.0 - 0.65 * smoothstep(110.0, 225.0, max(col.r, max(col.g, col.b)));  // no burnt snow
             col = min(vec3(hdr_cap), col + add);
         }
     }
@@ -708,6 +727,7 @@ void main() {
                 }
             }
         }
+        if (u_pool_all) ladd *= 1.0 - 0.60 * smoothstep(80.0, 215.0, max(col.r, max(col.g, col.b)));  // lit faces keep their detail
         col = min(vec3(hdr_cap), col + ladd);
     }
     if (v_flags.y > 0.5) {                      // not emissive
@@ -1048,6 +1068,7 @@ class _Programs:
         if self._world is None:
             from .gles import compile_program as _compile_program
             self._world = _compile_program(self.ctx, vertex_shader=VERT_WORLD, fragment_shader=FRAG)
+            self._world["u_mrot"].write(_IDENT3)
         return self._world
 
     @property
@@ -1183,6 +1204,10 @@ class _Programs:
 
 
 # ── geometry packing ────────────────────────────────────────────────────
+_IDENT3 = np.eye(3, dtype=np.float32).tobytes()
+_ZERO3 = np.zeros(3, dtype=np.float32).tobytes()
+
+
 def _cross3(a, b):
     """Row-wise cross product of (n, 3) arrays.  ``np.cross`` costs ~30 us of
     axis bookkeeping per call, and the packers call it per mesh, every frame."""
@@ -1494,15 +1519,19 @@ def _rig_vert_ao(key, v, fn):
     return max(0.68, min(1.06, ao))
 
 
-def _rig_template(hum):
-    """Bind-pose vertex buffer for one Humanoid: every slot's part mesh."""
+_FACE_KEYS = ("face", "face2")
+
+
+def _rig_template(hum, keys=None):
+    """Bind-pose vertex buffer for one Humanoid: every slot's part mesh,
+    or only the slots named in ``keys``."""
     rows = []
     use_smooth = _upgrade_enabled()
     use_ctex = _char_tex_enabled()
     mats = _char_tex_layers() if use_ctex else None
     cos_thr = math.cos(math.radians(44.0))
     for slot, key in enumerate(SLOTS):
-        if key is None:
+        if key is None or (keys is not None and key not in keys):
             continue
         if key == "rifle":
             if hum._rifle is None:
@@ -1679,6 +1708,7 @@ class GLRenderer(SoftwareRenderer):
         self._dyn_vao = self._vao(self._world_prog, self._dyn_vbo, rig=False)
         self._dyn_cat = None              # staging array for _draw_dyn
         self._dyn_bounds = []
+        self._rig_body = {}               # (spec key, char tex) -> rows without the face
         self._rigs = {}                   # spec key -> (hum, vbo, vao, n)
         self._light_vis = {}              # quantised anchor -> (eased v, ms)
         self._light_tmp_s = None          # reusable (W, H) additive buffer
@@ -1903,6 +1933,7 @@ class GLRenderer(SoftwareRenderer):
     def begin(self):
         self._sun = None          # set_sun_shadow: this frame only
         self.char_pop = 0.0       # rig readability boost, this frame only (top-down hosts)
+        self.scene_look = None    # look.scene(), this frame only
         self.tex_scale = 1.0      # texture tiling scale, this frame only (top-down: bigger texels)
         self.wetness = 0.0
         self.marble_refl = 0.0
@@ -1931,6 +1962,8 @@ class GLRenderer(SoftwareRenderer):
         self._decals = []
         self._spot_active = []
         self._want_static = False
+        self._vis_obj = None
+        self._u_frame = None      # shared uniform table (_set_uniforms)
         if not hasattr(self, "_sky_spec"):
             self._sky_spec = None
         self._overlay_deferred = False
@@ -2013,7 +2046,25 @@ class GLRenderer(SoftwareRenderer):
             self._dyn.append(arr)
             self._dyn_bounds.append(bounds)
 
-    def add_resident(self, arr, bounds=None):
+    def add_rigid(self, arr, rot, pos, bounds=None):
+        """Queue packed rows that only move rigidly: world = row @ ``rot`` + ``pos``.
+
+        The rows are uploaded once and placed by two uniforms, so a moving
+        vehicle costs a draw call instead of re-transforming and re-sending
+        every vertex. Pass the same ``arr`` object every frame."""
+        if arr is None or not len(arr):
+            return
+        rot = np.ascontiguousarray(rot, dtype=np.float32)
+        pos = np.ascontiguousarray(pos, dtype=np.float32)
+        if self._mobile_fast:
+            out = arr.copy()
+            out[:, 0:3] = arr[:, 0:3] @ rot + pos
+            out[:, 6:9] = arr[:, 6:9] @ rot
+            self.add_packed(out)
+            return
+        self.add_resident(arr, bounds, xf=(rot, pos))
+
+    def add_resident(self, arr, bounds=None, xf=None):
         """Queue packed rows that are identical every frame (the memoized live
         set).  They go to a buffer of their own once and are only drawn
         afterwards; ``add_packed`` would copy and re-send them each frame,
@@ -2037,22 +2088,31 @@ class GLRenderer(SoftwareRenderer):
             vbo = self.ctx.buffer(np.ascontiguousarray(arr, dtype=np.float32))
             ent = (arr, vbo, self._vao(self._world_prog, vbo, rig=False), len(arr), cc, rad)
             self._res[key] = ent
-            live = {id(e[0]) for e in self._res_draw} | {key}
-            if len(self._res) > 128:
+            live = {id(e[0]) for e, _xf in self._res_draw} | {key}
+            if len(self._res) > MAX_RESIDENT:
                 for rk in list(self._res):
-                    if len(self._res) <= 128:
+                    if len(self._res) <= MAX_RESIDENT:
                         break
                     if rk not in live:
                         _a, old_vbo, old_vao, _n, _c, _r = self._res.pop(rk)
                         old_vao.release()
                         old_vbo.release()
-        self._res_draw.append(ent)
+        self._res_draw.append((ent, xf))
 
     @staticmethod
     def pack(wverts, faces, bias=0.0, tint=None, smooth_deg=0.0):
         """``add_dynamic``'s packing step on its own -> float32 rows or None.
         Columns 0:3 are positions, 6:9 the (unit) vertex normals."""
         return _pack_faces(wverts, faces, prelit=False, bias=bias, tint=tint, smooth_deg=smooth_deg)
+
+    def _rig_rows(self, hum, spec_key, ctex):
+        """Template rows; the body (6-9 ms) is built once and shared by every
+        expression and mouth step, only the small face part is rebuilt."""
+        body = self._rig_body.get((spec_key, ctex))
+        if body is None:
+            body = self._rig_body[(spec_key, ctex)] = _rig_template(
+                hum, [k for k in SLOTS if k not in _FACE_KEYS])
+        return np.concatenate((body, _rig_template(hum, _FACE_KEYS)))
 
     def warm_rigs(self, hums, expressions=("neutral",)):
         """Eagerly build and upload GPU templates for actor rigs."""
@@ -2063,19 +2123,19 @@ class GLRenderer(SoftwareRenderer):
             spec_key = getattr(hum, "_gl_spec_key", None)
             if spec_key is None:
                 spec_key = hum._gl_spec_key = repr(sorted(hum.spec.items()))
-            keep = getattr(hum, "_expression", "neutral")
+            keep = (hum._expression, hum._mouth_open)
             try:
                 ctex = _char_tex_enabled()
                 for expr in expressions:
-                    key = (spec_key, expr, ctex)
+                    key = (spec_key, expr, 0.0, ctex)
                     if key in self._rigs:
                         continue
-                    hum._expression = expr
-                    data = _rig_template(hum)
+                    hum.set_expression(expr, 0.0)   # the template reads the face parts
+                    data = self._rig_rows(hum, spec_key, ctex)
                     vbo = self.ctx.buffer(data.tobytes())
                     self._rigs[key] = (hum, vbo, self._vao(self._rig_prog, vbo, rig=True), len(data))
             finally:
-                hum._expression = keep
+                hum.set_expression(*keep)
 
     def add_humanoid(self, hum, pose, pos, yaw, rifle_on=True, bias=0.0, tint=None,
                      shadow=None):
@@ -2085,13 +2145,13 @@ class GLRenderer(SoftwareRenderer):
         if spec_key is None:  # actors with the same spec share one GPU mesh
             spec_key = hum._gl_spec_key = repr(sorted(hum.spec.items()))
         # The face decal is baked into the rig template, so a mid-scene
-        # expression change needs its own template.  Mouth motion is left out
-        # of the key on purpose: talking would rebuild the VBO every frame.
-        key = (spec_key, getattr(hum, "_expression", "neutral"), _char_tex_enabled())
+        # expression or mouth change needs its own template.  set_expression
+        # snaps the mouth to quarters, so talking adds at most four.
+        key = (spec_key, hum._expression, hum._mouth_open, _char_tex_enabled())
         entry = self._rigs.get(key)
         if entry is None:
             self._acquire_ctx()
-            data = _rig_template(hum)
+            data = self._rig_rows(hum, spec_key, key[3])
             vbo = self.ctx.buffer(data.tobytes())
             entry = (hum, vbo, self._vao(self._rig_prog, vbo, rig=True), len(data))
             self._rigs[key] = entry
@@ -2281,11 +2341,13 @@ class GLRenderer(SoftwareRenderer):
         buf.fill(0.0)
         buf[2, :, 3] = -1.0
         buf[3, :, 0] = -1.0
+        sl = getattr(self, "scene_look", None)
+        gain = 1.0 if sl is None else sl["local"]
         for i, L in enumerate(ls):
             p = L["pos"]
             c = L["color"]
             buf[0, i] = (p[0], p[1], p[2], float(L.get("range", 6.0)))
-            buf[1, i] = (float(c[0]), float(c[1]), float(c[2]), float(L.get("intensity", 1.0)))
+            buf[1, i] = (float(c[0]), float(c[1]), float(c[2]), float(L.get("intensity", 1.0)) * gain)
             if L.get("kind") == "spot":
                 d = L["dir"]
                 buf[2, i] = (d[0], d[1], d[2], float(L.get("cone", 0.7)))
@@ -2400,8 +2462,18 @@ class GLRenderer(SoftwareRenderer):
             }
             self._put(prog, u)
             return
+        shared = self._u_frame
+        if shared:                       # a later pass of the same frame
+            shared["u_split_mode"], shared["u_split"] = split_mode, float(split)
+            if id(prog) in self._u_done:
+                self._put(prog, {k: shared[k] for k in _PASS_KEYS})
+            else:
+                self._put(prog, shared)
+                self._u_done.add(id(prog))
+            return
         n_pl = getattr(self, "_n_pl_cur", 0)
-        raw_pools = self.pools
+        sl = getattr(self, "scene_look", None)
+        raw_pools = self.pools if sl is None else look.scene_pools(sl, self.pools)
         if getattr(self, "frustum_cull", True) and raw_pools:
             pools = [P for P in raw_pools if self.visible_sphere(P["pos"], float(P.get("range", 6.0)))][:32]
         else:
@@ -2414,6 +2486,8 @@ class GLRenderer(SoftwareRenderer):
             "u_ldir": L.dir, "u_ltint": L.tint, "u_amb": L.ambient, "u_dif": L.diffuse,
             "u_sky": L.sky, "u_fog": self.fog, "u_fog_start": self.fog_start,
             "u_fog_end": self.fog_end, "u_split_mode": split_mode, "u_split": float(split),
+            "u_pool_all": sl is not None,
+            "u_moon": (1.0, 1.0, 1.0) if sl is None else look.moon(sl, L),
             "u_dither": bool(self.dither), "u_tex": _TEX_UNIT,
             "u_extra0": _EXTRA0_UNIT, "u_extra1": _EXTRA1_UNIT, "u_extra2": _EXTRA2_UNIT,
             "u_pl_tex": _PL_UNIT,
@@ -2472,7 +2546,11 @@ class GLRenderer(SoftwareRenderer):
             u.update(su)
         if self._sun is not None:
             u.update(self._sun)
+            if sl is not None:
+                u["u_sh_k"] = max(u["u_sh_k"], sl["shadow"])
         self._put(prog, u)
+        if shared is not None:
+            self._u_frame, self._u_done = u, {id(prog)}
 
     def _put(self, prog, u):
         cache = self.progs.uniforms(prog)
@@ -2568,13 +2646,32 @@ class GLRenderer(SoftwareRenderer):
     def _draw_resident(self, cull_fn=None, track=False):
         import moderngl
         ntri = 0
-        for _rows, _vbo, vao, n, c, rad in self._res_draw:
-            if cull_fn is not None and not cull_fn(c, rad):
-                if track:
-                    self._cull_stats["res"] += 1
-                continue
+        prog = self._world_prog
+        moved = False
+        for (_rows, _vbo, vao, n, c, rad), xf in self._res_draw:
+            if cull_fn is not None:
+                if xf is not None:
+                    m, p = xf
+                    c = (float(c[0] * m[0, 0] + c[1] * m[1, 0] + c[2] * m[2, 0] + p[0]),
+                         float(c[0] * m[0, 1] + c[1] * m[1, 1] + c[2] * m[2, 1] + p[1]),
+                         float(c[0] * m[0, 2] + c[1] * m[1, 2] + c[2] * m[2, 2] + p[2]))
+                if not cull_fn(c, rad):
+                    if track:
+                        self._cull_stats["res"] += 1
+                    continue
+            if xf is not None:
+                prog["u_mrot"].write(xf[0])      # rows of rot are the GLSL columns
+                prog["u_mpos"].write(xf[1])
+                moved = True
+            elif moved:
+                prog["u_mrot"].write(_IDENT3)
+                prog["u_mpos"].write(_ZERO3)
+                moved = False
             vao.render(moderngl.TRIANGLES, vertices=n)
             ntri += n // 3
+        if moved:
+            prog["u_mrot"].write(_IDENT3)
+            prog["u_mpos"].write(_ZERO3)
         return ntri
 
     def _draw_rigs(self, split_mode=0, split=0.0, over=None, cull_fn=None, track=False):
@@ -2605,7 +2702,9 @@ class GLRenderer(SoftwareRenderer):
         n_chunks = len(self._sc_starts)
         if not n_chunks:
             return ()
-        vis_obj = np.fromiter((o.visible for o in objs), dtype=bool, count=len(objs))
+        vis_obj = self._vis_obj          # one Python walk a frame, shared by the passes
+        if vis_obj is None or len(vis_obj) != len(objs):
+            vis_obj = self._vis_obj = np.fromiter((o.visible for o in objs), dtype=bool, count=len(objs))
         keep = vis_obj[self._sc_obj_idx] & (self._sc_counts > 0)
         if getattr(self, "frustum_cull", True):
             c = self._sc_centers
@@ -2788,6 +2887,7 @@ class GLRenderer(SoftwareRenderer):
             elif sh_cap == 1:
                 self._spot_active = []
         uploaded = False
+        self._u_frame = {}               # share one uniform table between the passes below
         if self._sun is not None:
             self._sun_pass()
             uploaded = True
@@ -2799,6 +2899,7 @@ class GLRenderer(SoftwareRenderer):
         world = self._world_prog
         self._set_uniforms(world, split_mode, split)
         ntri = self._draw_geometry(split_mode, split, upload=not uploaded)
+        self._u_frame = None
         if self._decals:
             self._decals_batch.render(self, self._color_fbo, self._pdepth, self._decals)
             self._fbo.use()
@@ -2998,7 +3099,11 @@ class GLRenderer(SoftwareRenderer):
                 self._pl_tex.use(location=_PL_UNIT)
             ctx.disable(moderngl.CULL_FACE | moderngl.BLEND)
             self._set_uniforms(self._world_prog, 0, 0.0)
-            ntri = self._draw_dyn() + self._draw_rigs()
+            ntri = self._draw_resident() + self._draw_dyn() + self._draw_rigs()
+            if self._aux is not None:
+                self._post.cover_aux(self._aux, self._depth, (w, h))
+                target_fbo.use()
+                ctx.viewport = (0, 0, w, h)
             gpu_items, cpu_items = self._sprites.partition(self._items)
             if gpu_items:
                 self._sprites.render(self, target_fbo, self._pdepth, gpu_items, overlay=True)
@@ -3020,7 +3125,7 @@ class GLRenderer(SoftwareRenderer):
             self.progs.mat_tex().use(location=_MAT_TEX_UNIT)
         ctx.disable(moderngl.CULL_FACE | moderngl.BLEND)
         self._set_uniforms(self._world_prog, 0, 0.0)
-        ntri = self._draw_dyn() + self._draw_rigs()
+        ntri = self._draw_resident() + self._draw_dyn() + self._draw_rigs()
         rect = self._clamp_rect(bounds, w, h)
         if rect is None:
             x, y, rw, rh = 0, 0, w, h
@@ -3463,6 +3568,7 @@ class GLRenderer(SoftwareRenderer):
         for _h, vbo, vao, _n in self._rigs.values():
             vao.release(); vbo.release()
         self._rigs.clear()
+        self._rig_body.clear()
         for _rows, vbo, vao, _n, _c, _r in self._res.values():
             vao.release(); vbo.release()
         self._res.clear()

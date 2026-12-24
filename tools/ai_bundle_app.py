@@ -66,7 +66,7 @@ SETTINGS = DATA / "settings.json"
 EXT = (".py", ".pyi", ".json", ".md", ".txt", ".toml", ".cfg", ".ini", ".yml", ".yaml",
        ".bat", ".ps1", ".glsl", ".vert", ".frag", ".css", ".html", ".js", ".ts", ".tsx",
        ".csv", ".rst", ".sh")
-# {0,255} keeps the scan linear on long dotted runs; \.? keeps .wolf/ style hidden dirs
+# {0,255} keeps the scan linear on long dotted runs; \.? keeps .claude/ style hidden dirs
 PATH_RE = re.compile(r"(?<![\w\-])(?<!://)((?:[A-Za-z]:)?\.?[A-Za-z0-9_][A-Za-z0-9_./\\-]{0,255}\.(?:%s))(?![\w])"
                      % "|".join(e[1:] for e in EXT), re.I)
 RANGE_RE = re.compile(r"^:(\d*)\s*-\s*(\d*)")

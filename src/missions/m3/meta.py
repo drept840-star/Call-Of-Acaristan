@@ -222,14 +222,24 @@ vent_escape_shots = [
         "text": None,
         "lighting": (2, 2, 3),
         "hide_caption": True,
-        "min_ms": 3000,
+        "auto_advance": True,
+        "quiet_ui": True,
+        "min_ms": 5200,
+        # A palm lands every half stride (cutscenes.m3vent3d: 0.52 m at 0.62 m/s).
+        "cues": [(419 * i, f"footstep_metal_{i % 3 + 1}", 0.16 if i % 2 else 0.12)
+                 for i in range(1, 13)] + [(2950, "m8_creak", 0.12)],
     },
     {
         "scene": "vent_exit",
         "speaker": "BIRIBEL",
         "text": "The kitchen... bypass the corridor guards. Time to move.",
         "lighting": (15, 12, 18),
-        "min_ms": 2000,
+        "caption_after_ms": 3000,
+        "min_ms": 5300,                        # the K-9 is in his hands
+        "cues": [(550, "door_rattle", 0.35), (760, "m8_creak", 0.22),
+                 (1300, "footstep_metal_1", 0.12), (1650, "footstep_metal_2", 0.12),
+                 (2050, "footstep_tile_1", 0.16), (2450, "footstep_tile_2", 0.16),
+                 (3350, "footstep_tile_3", 0.2), (4500, "rifle_handle", 0.4)],
     },
 ]
 vent_escape_shots = _timelines.shots("m3.vent_escape", vent_escape_shots)  # RPE6 P8: timeline data
@@ -273,20 +283,27 @@ volkov_mags_shots = _timelines.shots("m3.volkov_mags", volkov_mags_shots)  # RPE
 # Transition from Comms Wing into the Archives: relay goes live, the archive
 # access door unlocks, and Biribel steps into the atrium.
 archives_transition_shots = [
-    # These shots render the real Archives map and live entity sprites. The
-    # cutscene camera takes over briefly, but the visual language stays identical
-    # to gameplay - no separate first-person/vector-art sequence.
+    # Staged in cutscenes.m3archives3d: the lift ride, its doors, and the two of
+    # them in the atrium door windows. The live-map pan (draw.py) is the fallback.
     {"scene": "m3_archives_ingame_enter", "speaker": None, "text": None,
-     "hide_caption": True, "min_ms": 1400, "lighting": (5, 7, 8)},
+     "auto_advance": True, "quiet_ui": True, "hard_cut": True,
+     "hide_caption": True, "min_ms": 2600, "lighting": (5, 7, 8),
+     "cues": [(60, "m8_creak", 0.10), (1250, "m8_creak", 0.07)]},
     {"scene": "m3_archives_ingame_join", "speaker": "VOLKOV",
      "text": "Your captain's code opened that IPA relay on the first try. Ask him where he got it.",
-     "hard_cut": True, "min_ms": 4700, "lighting": (7, 9, 10)},
+     "quiet_ui": True, "hard_cut": True, "min_ms": 4700, "lighting": (7, 9, 10)},
     {"scene": "m3_archives_ingame_join", "speaker": "VOLKOV",
-     "text": "On your six. Move.",
-     "scene_time_offset_ms": 4700, "min_ms": 2000, "lighting": (7, 9, 10)},
+     "text": "On your six. Move.", "quiet_ui": True, "hard_cut": True,
+     "scene_time_offset_ms": 60000,              # m3archives3d.DOORS_AT
+     "min_ms": 4000, "lighting": (7, 9, 10),
+     "cues": [(60, "pa_chime", 0.30), (330, "door_open", 0.28), (1500, "footstep_tile_1", 0.16),
+              (1950, "footstep_tile_2", 0.16), (2400, "footstep_tile_3", 0.16), (2850, "footstep_tile_1", 0.14),
+              (3300, "footstep_tile_2", 0.12)]},
     {"scene": "m3_archives_ingame_reveal", "speaker": "VASILE", "radio": True,
      "text": "Contacts ahead. Maru's dead drop is northwest. Clear a path.",
-     "min_ms": 2200, "lighting": (8, 10, 12)},
+     "quiet_ui": True, "min_ms": 5000, "lighting": (8, 10, 12),
+     "cues": [(250, "footstep_tile_1", 0.10), (900, "footstep_tile_2", 0.12), (1550, "footstep_tile_3", 0.13),
+              (2200, "footstep_tile_1", 0.14), (2850, "footstep_tile_2", 0.14)]},
 ]
 archives_transition_shots = _timelines.shots("m3.archives_transition", archives_transition_shots)  # RPE6 P8: timeline data
 
@@ -340,7 +357,8 @@ broadcast_transition_shots = _timelines.shots("m3.broadcast_transition", broadca
 # physical dossier before Vasile confirms it over radio.
 vostral_pickup_shots = [
     {"scene": "m3_vostral_case_open", "speaker": None, "text": None,
-     "hide_caption": True, "min_ms": 1300, "lighting": (6, 8, 10)},
+     "hide_caption": True, "auto_advance": True, "min_ms": 1300,
+     "lighting": (6, 8, 10)},
     {"scene": "m3_vostral_take", "speaker": "BIRIBEL",
      "text": "The Vostral. The record they buried.",
      "min_ms": 1800, "lighting": (7, 9, 11)},

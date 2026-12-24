@@ -15,6 +15,7 @@ import math
 import os
 import random
 
+from engine3d import look as _look
 import pygame
 
 from core.config import (
@@ -153,6 +154,7 @@ def _draw_street_curfew_3d(surface, t):
     _m5.night_sky(r, buf, t, (6, 8, 16), (22, 18, 28), stars=16, clouds=2,
                   sodium=(42, 24, 20), mist=(14, 16, 24))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
 
     lay = _fx.FX_LAYER
@@ -235,6 +237,7 @@ def _draw_city_curfew_3d(surface, t):
     _m5.night_sky(r, buf, t, (8, 10, 20), (38, 24, 34), stars=18, clouds=3,
                   sodium=(64, 34, 24), mist=(24, 18, 26))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
 
     lay = _fx.FX_LAYER
@@ -326,6 +329,7 @@ def _draw_arrest_screen_3d(surface, t):
     _m5.set_cam(r, t, eye, tgt, fov, hh=0.008, seed=77)
     buf.fill((16, 18, 26))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
 
     # Retardovici smiling at podium on left
@@ -434,6 +438,7 @@ def _draw_maru_silhouette_3d(surface, t):
     _m5.set_cam(r, t, eye, tgt, 46, hh=0.010, seed=83)
     buf.fill((7, 12, 14))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
 
     # Backlit Maru standing in the transmitter aisle, facing the distant screen / turning slightly
@@ -504,6 +509,7 @@ def _draw_roof_dawn_3d(surface, t):
     _m5.night_sky(r, buf, t, (28, 28, 46), (176, 102, 74), stars=6, clouds=3,
                   sodium=(228, 148, 92), mist=(132, 84, 72))
     r.begin()
+    _look.scene(r, "film")
     r.add_static()
 
     # Biribel and Vasile standing side by side at the roof parapet watching the sunrise

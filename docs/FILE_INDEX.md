@@ -109,7 +109,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 
 **`src/`**
 
-- `app.py` 5708 - Public: `handle_settings_event`, `trigger_transition`, `CutscenePlayer`, `start_cutscene`, `apply_display_mode`, `draw_slot_select_screen`, `start_briefing`, `finish_briefing`
+- `app.py` 5775 - Public: `handle_settings_event`, `trigger_transition`, `CutscenePlayer`, `start_cutscene`, `apply_display_mode`, `draw_slot_select_screen`, `start_briefing`, `finish_briefing`
 
 **`src/art/`**
 
@@ -135,17 +135,17 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `appearance.py` 587 - Character appearance: the cosmetic catalog, the appearance value object, and the single validator that both the save...
 - `artpack.py` 31 - core.artpack - deprecated path (RPE6 Phase 2, A-006).
 - `camera.py` 379 - Shared camera and bullet helpers.
-- `config.py` 1244 - Public: `resource_path`, `windowed_size`, `make_grain`, `draw_sky_gradient`, `draw_building`, `draw_cityscape`, `draw_rain`, `rain_drawables`
+- `config.py` 1261 - Public: `resource_path`, `windowed_size`, `make_grain`, `draw_sky_gradient`, `draw_building`, `draw_cityscape`, `draw_rain`, `rain_drawables`
 - `console.py` 343 - Public: `Console`
 - `cutscene_registry.py` 60 - Cutscene scene renderers registered by scene id (RPE6 D1, boundary rule 4).
 - `dev_jumps.py` 191 - registry of dev jump targets.
 - `fixedstep.py` 432 - Fixed-timestep accumulator, for making the simulation host-independent.
 - `font_coverage.py` 60 - Font glyph coverage - the fontTools half of §6.13 (dev/audit only).
-- `frame_pacer.py` 125 - Frame pacing for the 60 Hz fixed-step loop: `Pacer.wait()` once per frame in `app._legacy_frame`; whole steps per frame, 60/30 fps lock (bug-333).
+- `frame_pacer.py` 133 - Frame pacing for the 60 Hz fixed-step loop: `Pacer.wait()` once per frame in `app._legacy_frame`; whole steps per frame, 60/30 fps lock (bug-333).
 - `fsm.py` 171 - Finite State Machine infrastructure for Acaristan.
 - `game_core.py` 590 - Proxy facade that delegates to split modules.
 - `hands.py` 299 - Canonical hand renderers - the reference-anatomy model (dorsal view).
-- `interactions.py` 693 - Player interactions with the world: doors, safe, NPCs, alarms.
+- `interactions.py` 703 - Player interactions with the world: doors, safe, NPCs, alarms.
 - `json_store.py` 41 - Shared atomic JSON persistence helpers for save_data.json / settings.json.
 - `level_editor.py` 224 - Public: `LevelEditor`
 - `lighting.py` 20 - core.lighting - deprecated path (RPE6 Phase 2, A-006).
@@ -159,51 +159,54 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `save_system.py` 525 - 3-slot JSON save system for campaign progress.
 - `scene_mirror.py` 70 - RPE6 ADAPTER A-005: mirror the legacy GameStateManager onto an engine SceneStack.
 - `score.py` 151 - the OST under quiet gameplay (mission-keyed CALM/TENSE).
-- `settings_store.py` 255 - Settings store - persistent JSON-backed user preferences.
+- `settings_store.py` 256 - Settings store - persistent JSON-backed user preferences.
+- `smoothing.py` 80 - Draw-time blending between 60 Hz game steps (setting "Frame Rate: SCREEN"). (auto)
 - `state.py` 493 - Central game state singleton.
 - `staticlayer.py` 114 - chunked bake of the static world (phase 0).
 - `subtitles_i18n.py` 360 - Display-layer Romanian localization for subtitles, dialogue, radio, and objectives. (auto)
 - `surfaces.py` 406 - floor-material zones for footstep timbre selection.
-- `user_settings.py` 151 - Live user settings - shared across all gameplay modules.
+- `user_settings.py` 154 - Live user settings - shared across all gameplay modules.
 
 **`src/cutscenes/`**
 
 - `__init__.py` 46 - Package cutscenes - re-export facade.
 - `cast.py` 112 - cutscene cast sprites.
-- `cast3d.py` 476 - 3D (engine3d.Humanoid) looks derived from the 2D cast sheet.
+- `cast3d.py` 483 - 3D (engine3d.Humanoid) looks derived from the 2D cast sheet.
 - `chair.py` 1303 - Split part. (no docstring)
 - `death3d.py` 747 - Gameplay death falls for 3D guards (Mission 7 raid, Mission 6 yard).
 - `engine.py` 707 - Split part. Public: `draw_cutscene_scene`, `draw_typewriter_title`, `reset_dialogue_slide`, `draw_dialogue_box`, `draw_cinematic_subtitle`, `draw_film_caption`, `draw_volkov_dossier_overlay`
 - `figure_kit.py` 11 - cutscenes.figure_kit - deprecated path (RPE6 Phase 2, A-006): the kit is ``engine.anim``.
 - `fire3d.py` 1045 - Shared procedural turbulent fire/smoke/ember system for 3D and 2.5D (24-frame cyclic flame atlas, pitch-aware `draw_depth`, `phys_occ`, `_gl_surf` ember beds).
-- `intro3d.py` 1466 - engine3d takes for the opening narration (``core.cutscene1``).
+- `intro3d.py` 1468 - engine3d takes for the opening narration (``core.cutscene1``).
 - `k9.py` 406 - K-9 armory pickup: one continuous, deterministic, software-safe take.
-- `m2route12_3d.py` 732 - route12_3d.py - engine3d takes for Mission 2's narrative cutscenes. (auto)
+- `m2route12_3d.py` 737 - route12_3d.py - engine3d takes for Mission 2's narrative cutscenes. (auto)
+- `m3archives3d.py` 488 - M3 Comms -> Archives: a lift ride, the lobby, and two faces in a door window. (auto)
 - `m3broadcast.py` 834 - Mission 3 - Kill Order -> Broadcast transition cinematic (Slice 5 -> 6).
-- `m3broadcast3d.py` 456 - Seekable 3D bridge from the loading dock to the state television studio.
+- `m3broadcast3d.py` 458 - Seekable 3D bridge from the loading dock to the state television studio.
 - `m3cell.py` 926 - Split part. (no docstring)
 - `m3cell_balaceanu_patch.py` 7 - (no docstring)
 - `m3ending.py` 382 - Mission 3 finale cutscene (the Vostral read live on air).
-- `m3ending3d.py` 408 - m3ending3d.py - 3D engine3d takes for Mission 3's broadcast finale and 22:00 fail cut. (auto)
-- `m3intro3d.py` 452 - m3intro3d.py - 3D engine3d takes for Mission 3's cold-open interrogation intro. (auto)
+- `m3ending3d.py` 411 - m3ending3d.py - 3D engine3d takes for Mission 3's broadcast finale and 22:00 fail cut. (auto)
+- `m3intro3d.py` 457 - m3intro3d.py - 3D engine3d takes for Mission 3's cold-open interrogation intro. (auto)
 - `m3ko.py` 674 - Mission 3 - Kill Order transition cinematic (Slice 5 cutscene rehaul, v2).
-- `m3ko3d.py` 425 - Kill Order intro: directed 3D breach, stairs, cover and empty-dock preview.
-- `m3ops.py` 1224 - Split part. (no docstring)
-- `m3staging.py` 386 - M3 service-exit bridge: one 3D set, four directed camera setups.
+- `m3ko3d.py` 429 - Kill Order intro: directed 3D breach, stairs, cover and empty-dock preview.
+- `m3ops.py` 1232 - Split part. (no docstring)
+- `m3staging.py` 398 - M3 service-exit bridge: one 3D set, four directed camera setups.
+- `m3vent3d.py` 581 - M3 vent escape: Biribel crawls the duct, shoves the grate and climbs out.
 - `m4aftermath.py` 750 - Mission 4 finale + intro cutscene art (The Aftermath).
-- `m4aftermath3d.py` 554 - m4aftermath3d.py - 3D engine3d takes for Mission 4's intro and ending cutscenes. (auto)
+- `m4aftermath3d.py` 560 - m4aftermath3d.py - 3D engine3d takes for Mission 4's intro and ending cutscenes. (auto)
 - `m5decal.py` 108 - Sprite -> wall decal mesh for the M5 3D cutscenes.
 - `m5ending3d.py` 719 - Authored M5 ending set and distance-driven actor blocking.
 - `m5fx3d.py` 737 - FX kit for the Mission 5 3D cutscenes (m5martial3d / m5mid3d; `_gl_spec`/`_gl_lines` + `night_sky(gpu=)`; clears stale sky via `set_sky(None)`).
 - `m5harbour_art.py` 1038 - Authored blocky harbour art for M5; canonical people and motion stay intact.
 - `m5martial.py` 693 - Mission 5 intro + ending cutscene art (Martial Law).
-- `m5martial3d.py` 1240 - W7: true-3D (engine3d) takes of every Mission 5 cutscene.
-- `m5mid3d.py` 2202 - Mission 5 mid-mission cutscenes (round 2).
-- `m5shadow3d.py` 1209 - The rebuilt M5 finale: one fresh 3D set, actor clock and camera language.
+- `m5martial3d.py` 1250 - W7: true-3D (engine3d) takes of every Mission 5 cutscene.
+- `m5mid3d.py` 2206 - Mission 5 mid-mission cutscenes (round 2).
+- `m5shadow3d.py` 1210 - The rebuilt M5 finale: one fresh 3D set, actor clock and camera language.
 - `m5studio.py` 149 - the state-TV studio shared by the M5 bulletin's 3D take (m5martial3d._bulletin) and its 2D fallback (m5martial._draw_...
-- `m6films.py` 3262 - engine3d takes and 2D fallbacks for every Mission 6 film.
+- `m6films.py` 2944 - engine3d takes and 2D fallbacks for every Mission 6 film.
 - `m6fx3d.py` 686 - the Mission 6 FX kit: late-PS2 night light, smoke and haze (+ `_gl_spec`, `cine_curve()`).
-- `m6world3d.py` 3031 - engine3d sets and actor kit for the Mission 6 films (HDR on GL, `night(gpu=)`).
+- `m6world3d.py` 3032 - engine3d sets and actor kit for the Mission 6 films (HDR on GL, `night(gpu=)`).
 - `m7films.py` 252 - Mission 7 films: the dawn drop-off (beat 1), the raid lead-in (beat 5) and the burning farm (beat 6).
 - `m7flashback.py` 1415 - Mission 7 ending-choice flashback convergence film (Duty & Revenge). (auto)
 - `m7goat.py` 1020 - Mission 7 bridge: the wire was never mended, and Bodi's goat gets out.
@@ -211,19 +214,19 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `m7palette3d.py` 91 - The 2D top-down M7 farm palette, for the 3D farm (raid and films).
 - `m7pig3d.py` 281 - Bodi's low-poly pig and distance-driven, cached walk poses.
 - `m7runner.py` 1355 - Mission 7 beat 3: Alex arrives with the mansion plan and a sketch of the farm.
-- `m7world3d.py` 3352 - Mission 7 farm: shared 3D builder for the drop-off, finale and raid (delegates fire to `fire3d`; `raid_curve()`, GPU `finish`).
+- `m7world3d.py` 3354 - Mission 7 farm: shared 3D builder for the drop-off, finale and raid (delegates fire to `fire3d`; `raid_curve()`, GPU `finish`).
 - `m8duty_crowd.py` 550 - m8duty_crowd.py - 42 unique Acaristan citizens for the M8 Duty epilogue. (auto)
-- `m8duty_sets.py` 909 - Mission 8 Duty 3D sets: Capital Square Courthouse and Forest Crash Clearings. (auto)
-- `m8dutyfilms.py` 2009 - Mission 8 Duty 3D films: Approach (aerial over the estate, the gate) and Liftoff (Biribel out on the terrace under Retardovici'...
-- `m8films.py` 1982 - Mission 8 Revenge films: the meet at Route 12, Old Friends on the catwalk, and the epilogue.
+- `m8duty_sets.py` 917 - Mission 8 Duty 3D sets: Capital Square Courthouse and Forest Crash Clearings. (auto)
+- `m8dutyfilms.py` 2011 - Mission 8 Duty 3D films: Approach (aerial over the estate, the gate) and Liftoff (Biribel out on the terrace under Retardovici'...
+- `m8films.py` 1984 - Mission 8 Revenge films: the meet at Route 12, Old Friends on the catwalk, and the epilogue.
 - `m8stage.py` 98 - Shared M8 film and live performance. (auto)
-- `m8viaduct3d.py` 512 - Mission 8 Revenge finale set: the Kim Kim 5-arch stone viaduct, river gorge, eastern mountain tunnel portal, and Carpathian hil... (auto)
-- `oil_rig_3d.py` 177 - True-3D Oil Rig Bombing cutscene (engine3d; rig fires via `fire3d.emit_fire`).
+- `m8viaduct3d.py` 514 - Mission 8 Revenge finale set: the Kim Kim 5-arch stone viaduct, river gorge, eastern mountain tunnel portal, and Carpathian hil... (auto)
+- `oil_rig_3d.py` 179 - True-3D Oil Rig Bombing cutscene (engine3d; rig fires via `fire3d.emit_fire`).
 - `post3d.py` 224 - Cinematic post stack for cutscene shots (RPE6 Phase 11 step 5).
 - `ps2mat.py` 100 - PS2 pixel textures for sets authored in flat colour.
 - `revive3d.py` 512 - Shared 3D ally-revive choreography (M7 raid, M8 trap, M8 mansion): four-stage hand-clasp pull-up, living downed pose, world-space IK clasp, ground rifles, revive framing camera.
 - `route12.py` 1874 - Split part. Public: `draw_factory`, `draw_oil_rig`, `draw_propaganda_poster`, `draw_mag_graffiti`, `draw_van_exterior`, `draw_van_interior`, `draw_van_handoff`, `draw_route12_black`
-- `van3d.py` 912 - engine3d take of the KRAP van establishing shot (scene ``van_exterior``).
+- `van3d.py` 915 - engine3d take of the KRAP van establishing shot (scene ``van_exterior``).
 - `weather3d.py` 177 - Data-driven weather & atmosphere for 3D sets (RPE6 Phase 11 step 6).
 
 **`src/engine/`**
@@ -397,14 +400,15 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 
 - `__init__.py` 19 - engine3d - tiny flat-shaded low-poly software renderer for pygame.
 - `core.py` 1483 - Core of the low-poly renderer: math, meshes, camera, painter renderer (backend-parity `set_sky` stub).
-- `gl.py` 3506 - engine3d.gl - GPU backend (ModernGL): RGBA16F MRT FBO + `gl_sprites`/`gl_post` integration; `flush_to`/`present_to` single-readback path (`add_blob_shadow` queues GPU `_gl_spec`).
-- `gl_post.py` 2232 - GPU HDR bloom, 2.5D lightmap, LUT grade, dither and crisp upscale (Phase 1).
-- `gl_sprites.py` 1350 - GPU sky pass and sprite/line batching for GLRenderer (Phase 1).
+- `gl.py` 3612 - engine3d.gl - GPU backend (ModernGL): RGBA16F MRT FBO + `gl_sprites`/`gl_post` integration; `flush_to`/`present_to` single-readback path (`add_blob_shadow` queues GPU `_gl_spec`).
+- `gl_post.py` 2336 - GPU HDR bloom, 2.5D lightmap, LUT grade, dither and crisp upscale (Phase 1).
+- `gl_sprites.py` 1376 - GPU sky pass and sprite/line batching for GLRenderer (Phase 1).
 - `gles.py` 348 - OpenGL ES 3.0 (#version 300 es) shader compatibility layer for engine3d. (auto)
-- `hold.py` 349 - Weapon holds and arm-vs-body safety for the box rig (engine3d.rig.Humanoid).
-- `ik.py` 294 - Analytic two-bone IK for the box rig (engine3d.rig.Humanoid).
+- `hold.py` 370 - Weapon holds and arm-vs-body safety for the box rig (engine3d.rig.Humanoid).
+- `ik.py` 326 - Analytic two-bone IK for the box rig (engine3d.rig.Humanoid).
+- `look.py` 158 - The lamp-light look: lamps add real light, shadows go cold, figures catch an edge. (auto)
 - `particles.py` 383 - Shared vectorized particle & ground-decal pools with GPU instancing support. (auto)
-- `rig.py` 1580 - Low-poly humanoid rig: boxes on a joint hierarchy, posed by angle dicts.
+- `rig.py` 1592 - Low-poly humanoid rig: boxes on a joint hierarchy, posed by angle dicts.
 - `textures.py` 285 - engine3d.textures - pixel textures on world faces.
 
 **`src/entities/`**
@@ -414,12 +418,12 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `art_cache.py` 424 - Centralized procedural surface cache for Call of Acaristan.
 - `corpse.py` 560 - Enemy death corpses - bodies that fall instead of vanishing.
 - `death_anim.py` 502 - Death animation - Option B (Standard).
-- `enemy_ai.py` 1086 - Public: `Enemy`, `enemy_hear_shot`
+- `enemy_ai.py` 1092 - Public: `Enemy`, `enemy_hear_shot`
 - `fallen.py` 356 - A fallen body for a player, drawn in the same visual language as enemies.
 - `player.py` 763 - Player character: movement, drawing, weapon rig.
 - `sprite_lib.py` 11 - entities.sprite_lib - deprecated path (RPE6 Phase 2, A-006): see ``engine.assets.sprites``.
 - `weapon_rig.py` 459 - The three weapon rigs, as drawable-on-call functions.
-- `weapons.py` 884 - Player weapons: pistol, melee, molotov cocktails, fire zones (cached FireZone surfaces).
+- `weapons.py` 890 - Player weapons: pistol, melee, molotov cocktails, fire zones (cached FireZone surfaces).
 
 **`src/fx/`**
 
@@ -431,12 +435,13 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `__init__.py` 3 - Game-owned content (RPE6 Phase 3): art packs under ``game.art`` and pack manifests under ``game/content/<pack>/``.
 - `devtools.py` 355 - RPE6 Phase 10 (§6.19): in-game debug tools.
 - `dialogues.py` 84 - game.dialogues - mission conversation access (RPE6 Phase 7).
-- `fpv3d.py` 1265 - Unified tactical First-Person View (FPV) controller & overlay renderer. (auto)
+- `fpv3d.py` 1279 - Unified tactical First-Person View (FPV) controller & overlay renderer. (auto)
 - `fpv_meshes.py` 1078 - Multi-part articulated first-person weapon meshes, hands, sights and casings. (auto)
 - `grade3d_luts.py` 65 - Procedural 16x16x16 3D color-grading LUT presets for PostPipeline (Phase 5). (auto)
 - `input_adapter.py` 175 - RPE6 Phase 9: game-side input adapter (rebinding + gamepad).
 - `k9_reload.py` 185 - Shared K-9 two-magazine reload kinematics (FP, OTS, and 2.5D rigs). (auto)
 - `levels.py` 48 - game.levels - level-data access for the missions (RPE6 §6.16, Phase 7).
+- `melee3d.py` 220 - Gun-butt melee: the third-person strike pose for any gun and the `[F]` mixin of the M7/M8 fights.
 - `perf_governor.py` 467 - Shared hitch-free frame-time governor for 2.5D & 3D scenes. (auto)
 - `rain3d.py` 586 - World-space 2.5D rain for top-down 3D views (Walk, M1, M4, M5). (auto)
 - `render3d_bridge.py` 679 - game.render3d_bridge - apply ae.set3d/1 data to a live 3D renderer (RPE6 Phase 8).
@@ -444,7 +449,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `scenery3d.py` 92 - Cached office and medical scenery, baked offline from the source GLBs.
 - `tanker3d.py` 749 - tanker3d.py - shared procedural 3D fuel tanker and blast-ruptured wreck kit. (auto)
 - `timelines.py` 74 - game.timelines - cutscene shot-list access (RPE6 Phase 8).
-- `topdown3d.py` 764 - Shared 2.5D host for the top-down game: camera, sim<->world mapping, aim (GPU blob/ring/blood `_gl_spec`/`_gl_surf`).
+- `topdown3d.py` 766 - Shared 2.5D host for the top-down game: camera, sim<->world mapping, aim (GPU blob/ring/blood `_gl_spec`/`_gl_surf`).
 - `vehicle_fx.py` 38 - Game-side FX adapter for ``engine.render3d.VehicleDestructionManager``. (auto)
 
 **`src/game/art/`**
@@ -540,52 +545,53 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 **`src/missions/`**
 
 - `__init__.py` 1 - missions package.
-- `arena.py` 2520 - Multiplayer arena maps and the deathmatch rules.
-- `arena_bots.py` 333 - Headless AI Bot Fill director for Call of Acaristan Multiplayer. (auto)
+- `arena.py` 2615 - Multiplayer arena maps and the deathmatch rules.
+- `arena_bots.py` 338 - Headless AI Bot Fill director for Call of Acaristan Multiplayer. (auto)
 - `arena_maps.py` 591 - Handcrafted Acaristan multiplayer arena layouts and prop colliders. (auto)
 - `arena_utility.py` 308 - Headless, host-authoritative tactical utility for Multiplayer arenas. (auto)
-- `defusal.py` 857 - CS2-style Bomb Defusal rules, Buy Menu economy, and round state machine. (auto)
+- `defusal.py` 859 - CS2-style Bomb Defusal rules, Buy Menu economy, and round state machine. (auto)
 - `defusal_maps.py` 285 - Two unique, exclusive Bomb Defusal maps (named in English). (auto)
-- `walk3d.py` 610 - Walking sim in 2.5D: the harbour alley drawn in 3D over the 2D rules (HDR scoped off/restored).
+- `walk3d.py` 611 - Walking sim in 2.5D: the harbour alley drawn in 3D over the 2D rules (HDR scoped off/restored).
 - `walk_fp.py` 1164 - First-person reward cinematics for the walking sim.
-- `walk_van3d.py` 152 - Walking sim: the KRAP extraction van as a real 3D model.
-- `walking_attack3d.py` 1015 - True 3D oil-rig strike cinematic, rendered by the game's engine3d (flames/smoke via `fire3d`).
+- `walk_van3d.py` 154 - Walking sim: the KRAP extraction van as a real 3D model.
+- `walking_attack3d.py` 1017 - True 3D oil-rig strike cinematic, rendered by the game's engine3d (flames/smoke via `fire3d`).
 - `walking_sim.py` 3598 - Walking sim section: slum exploration, NPCs, firefight overlook panorama.
 
 **`src/missions/m0/`**
 
 - `__init__.py` 287 - Mission 0 - FILE 00 // DEPOT 114 thin host: 3D briefing -> DepotScene -> outro (2026-12-19 rebuild).
-- `depot3d.py` 2789 - Ground-level OTS/[V] FP 3D stealth-horror DepotScene (K-9 SMG, Fallow 12, blackout/Witness).
+- `depot3d.py` 2802 - Ground-level OTS/[V] FP 3D stealth-horror DepotScene (K-9 SMG, Fallow 12, blackout/Witness).
 - `depot_ai.py` 1158 - Stealth awareness + Guard patrol/search/combat AI and silent Witness stalker for Depot 114.
 - `depot_audio.py` 1172 - Mission 0 (Depot 114) procedural survival-horror soundscape and foley engine. (auto)
 - `depot_world.py` 1220 - 4-zone 42x28 m Depot 114 architectural set, BoxWorld collision, BFS nav, real mesh props, Y-6 Biribel rig.
-- `outro3d.py` 1156 - 3-shot 800x358 GL HDR outro (inspect / yard escape / dawn depot).
+- `outro3d.py` 1160 - 3-shot 800x358 GL HDR outro (inspect / yard escape / dawn depot).
 
 **`src/missions/m1/`**
 
 - `__init__.py` 42 - Package missions/m1 - re-export facade.
-- `draw.py` 2491 - Split part. Public: `game_draw`, `submit_frame`
-- `draw3d.py` 1949 - Mission 1 in 2.5D: the warehouse frame drawn in 3D over the 2D rules (shared `fire3d` flames/ember beds, `"fire"` grade lights, GL `flush_to`, HDR scoped).
+- `breach3d.py` 564 - Mission 1 side door: the George film (timeline m1.breach) and what it leaves. (auto)
+- `draw.py` 2569 - Split part. Public: `game_draw`, `submit_frame`
+- `draw3d.py` 1980 - Mission 1 in 2.5D: the warehouse frame drawn in 3D over the 2D rules (shared `fire3d` flames/ember beds, `"fire"` grade lights, GL `flush_to`, HDR scoped).
 - `escape3d.py` 320 - Mission 1 escape cut (timeline m1.escape) in 3D.
 - `grade3d.py` 234 - Mission 1–5 / Walk / Arena night grade for 2.5D frames (LRU caches, `"fire"` light kind with warm spill + post-grade bloom).
 - `hotwire.py` 156 - Split part. Public: `handle_hotwire_press`, `handle_hotwire_click`
 - `m1_audio.py` 100 - Mission 1 music hook: two looped stems (infiltrate / combat), crossfaded over 1.5 s when the alarm flips STATE.firefi...
-- `main.py` 363 - Split part. Public: `start_mission`
+- `main.py` 387 - Split part. Public: `start_mission`
 - `map.py` 175 - Mission 1 map - authored with core.MapBuilder, baked to list[str].
-- `meta.py` 96 - Mission 1 cutscene data (RPE6 Phase 8 + WP2: the cut as ae.timeline/1).
+- `meta.py` 129 - Mission 1 cutscene data (RPE6 Phase 8 + WP2: the cut as ae.timeline/1).
 - `roles.py` 233 - Mission 1 breach roles (WP7): rusher / cover / flanker per wave enemy, and CIOCAN's shoulder charge.
 - `stealth.py` 431 - Mission 1 stealth (rework WP5, plan section d).
-- `update.py` 1222 - Split part. Public: `debug_jump_to_exfil`, `standoff_commander`, `game_update`
+- `update.py` 1243 - Split part. Public: `debug_jump_to_exfil`, `standoff_commander`, `game_update`
 
 **`src/missions/m2/`**
 
 - `__init__.py` 54 - Package missions/m2 - re-export facade.
 - `components.py` 19 - Mission 2 entity components (RPE6 Phase 5, D4).
-- `draw.py` 8100 - Split part. Public: `draw_route12_seby_pickup`, `clamp_alpha`, `game_draw`, `get_mission2_overview`, `get_opening_cinematic`, `get_squadmate_death_cutscene`, `get_mission_phases`, `get_mission2_zones`
-- `draw3d.py` 1609 - Mission 2 in 2.5D: Route 12 drawn in 3D over the 2D rules (HDR scoped off/restored).
+- `draw.py` 8101 - Split part. Public: `draw_route12_seby_pickup`, `clamp_alpha`, `game_draw`, `get_mission2_overview`, `get_opening_cinematic`, `get_squadmate_death_cutscene`, `get_mission_phases`, `get_mission2_zones`
+- `draw3d.py` 1623 - Mission 2 in 2.5D: Route 12 drawn in 3D over the 2D rules (HDR scoped off/restored).
 - `meta.py` 702 - Split part. Public: `get_zone_for_world_pos`
 - `sniper.py` 1984 - Split part. Public: `grant_seby_os12`
-- `sniper3d.py` 1472 - Mission 2 - "Route 12 Kill-Box": the sniper ambush as a low-poly 3D film.
+- `sniper3d.py` 1474 - Mission 2 - "Route 12 Kill-Box": the sniper ambush as a low-poly 3D film.
 - `sniper3d_set.py` 684 - Route 12 toll plaza, built for the low-poly sniper cinematic.
 - `starts.py` 608 - Split part. Public: `start_mission2`, `start_mission2_sniper`, `start_mission2_after_sniper`, `start_mission2_flank`, `start_mission2_truck`, `start_mission2_checkpoint`, `start_mission2_evidence_debug`
 - `update.py` 1272 - Split part. Public: `handle_interact`, `blocks_player_actions`, `debug_jump_to_evidence`, `game_update`
@@ -595,15 +601,15 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 
 - `__init__.py` 100 - Package missions/m3 - re-export facade.
 - `components.py` 53 - Mission 3 entity components (RPE6 Phase 5, D4).
-- `draw.py` 8377 - Split part. Public: `draw_archives_transition_cinematic`, `draw_vostral_pickup_cinematic`, `game_draw`, `solid_walls_view`
-- `draw3d.py` 1452 - Mission 3 in 2.5D: the five playable maps drawn in 3D over the 2D rules (off-screen fire-zone cull, HDR scoped off/restored).
-- `flow.py` 1955 - Split part. Public: `start_mission3`, `start_mission3_breakout_checkpoint`, `start_mission3_comms_checkpoint`, `start_mission3_archives_checkpoint`, `start_mission3_kill_order_checkpoint`, `start_mission3_broadcast_checkpoint`, `start_mission3_upload_checkpoint`
+- `draw.py` 8386 - Split part. Public: `draw_archives_transition_cinematic`, `draw_vostral_pickup_cinematic`, `game_draw`, `solid_walls_view`
+- `draw3d.py` 1455 - Mission 3 in 2.5D: the five playable maps drawn in 3D over the 2D rules (off-screen fire-zone cull, HDR scoped off/restored).
+- `flow.py` 1962 - Split part. Public: `start_mission3`, `start_mission3_breakout_checkpoint`, `start_mission3_comms_checkpoint`, `start_mission3_archives_checkpoint`, `start_mission3_kill_order_checkpoint`, `start_mission3_broadcast_checkpoint`, `start_mission3_upload_checkpoint`
 - `interrog.py` 643 - Split part. (no docstring)
 - `maps.py` 836 - Split part. (no docstring)
-- `meta.py` 566 - Split part. (no docstring)
+- `meta.py` 584 - Split part. (no docstring)
 - `sweep.py` 1125 - Slice 5b-5d: the Kill Order sweep director, overwatch pin, Volkov extraction window and dock holdout.
 - `systems.py` 4237 - Split part. Public: `game_update`, `is_crafting_active`, `grant_k9_smg`, `start_black_ledger_debug`, `handle_interact`, `start_crafting`, `handle_crafting_event`, `handle_event`
-- `wings3d.py` 746 - Mission 3 wings in 2.5D: the comms wing, the archives, the kill order floor and the broadcast studio, for ``draw3d``.
+- `wings3d.py` 756 - Mission 3 wings in 2.5D: the comms wing, the archives, the kill order floor and the broadcast studio, for ``draw3d``.
 - `world.py` 2349 - Split part. (no docstring)
 
 **`src/missions/m4/`**
@@ -611,16 +617,16 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `__init__.py` 103 - Mission 4: The Aftermath - the world after the broadcast.
 - `apc.py` 143 - Mission 4 wave 5: the APC ram.
 - `components.py` 28 - Mission 4 entity components (RPE6 Phase 5, D4).
-- `draw.py` 2932 - Split part. Public: `game_draw`
-- `draw3d.py` 1713 - Mission 4 in 2.5D: human-proportioned curfew street (taller blocks, animated 3x4 Corner Alimentara with oscillating wall fan) and the radio station in 3D (HDR scoped off/restored).
+- `draw.py` 2948 - Split part. Public: `game_draw`
+- `draw3d.py` 1750 - Mission 4 in 2.5D: human-proportioned curfew street (taller blocks, animated 3x4 Corner Alimentara with oscillating wall fan) and the radio station in 3D (HDR scoped off/restored).
 - `escort.py` 150 - Mission 4 escort: Vasile, the KRAP comms cache and the supply pool.
-- `flow.py` 868 - Split part. Public: `handle_dialogue_event`, `start_m4`, `start_mission4_station_checkpoint`, `start_mission4_tower_checkpoint`, `handle_interact`; owns the inside-only corner-shop visit/loot flags.
-- `fortify.py` 219 - Mission 4 fortify: barricade sites, the build / upgrade / repair holds.
+- `flow.py` 872 - Split part. Public: `handle_dialogue_event`, `start_m4`, `start_mission4_station_checkpoint`, `start_mission4_tower_checkpoint`, `handle_interact`; owns the inside-only corner-shop visit/loot flags.
+- `fortify.py` 233 - Mission 4 fortify: barricade sites, the build / upgrade / repair holds.
 - `maps.py` 464 - Split part. Public: `zone_at`, `zone_label`; 3x4 corner-shop door/rect/counter constants and the 2-row station FOYER.
-- `meta.py` 314 - Mission 4 - part module.
-- `siege.py` 684 - Mission 4 siege: five waves on the station while the arrest airs.
-- `systems.py` 457 - Split part. Public: `game_update`
-- `world.py` 844 - Split part. Public: `friendly_npcs`, `barricade_blocks_shots`, `fail_mission`; `_shop_counter_pos`.
+- `meta.py` 323 - Mission 4 - part module.
+- `siege.py` 744 - Mission 4 siege: five waves on the station while the arrest airs.
+- `systems.py` 471 - Split part. Public: `game_update`
+- `world.py` 859 - Split part. Public: `friendly_npcs`, `barricade_blocks_shots`, `fail_mission`; `_shop_counter_pos`.
 
 **`src/missions/m5/`**
 
@@ -630,7 +636,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `decor_interior.py` 432 - Mission 5 interior set dressing (gauntlet pass).
 - `decor_paint.py` 416 - Mission 5 static set dressing painters (round 2).
 - `draw.py` 1402 - Mission 5 - part module.
-- `draw3d.py` 1847 - Mission 5 in 2.5D: Guard HQ, the Lower Quarter, the print works and the tunnel in 3D (HDR scoped on/restored).
+- `draw3d.py` 1849 - Mission 5 in 2.5D: Guard HQ, the Lower Quarter, the print works and the tunnel in 3D (HDR scoped on/restored).
 - `finale_audio.py` 272 - Mission 5 sound design and cutscene-owned playback.
 - `finale_script.py` 43 - M5 rebuilt finale: immutable script/timing shared by renderer and player.
 - `flow.py` 631 - Mission 5 - part module.
@@ -652,24 +658,25 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `combat.py` 838 - Mission 6 - loud combat arenas for the three top-down stages.
 - `decor.py` 2676 - Mission 6 - stage decor, ground art and night lighting.
 - `draw.py` 701 - Mission 6 gameplay renderer.
-- `draw3d.py` 1647 - Mission 6 in 2.5D: all four top-down stages (customs, no-man's-land, rail, boxcar folded into rail) with GPU extra-texture UVs (warm fire lightmap; HDR/dither/PS1 snap forced off and restored for key-colour decode).
+- `draw3d.py` 1650 - Mission 6 in 2.5D: all four top-down stages (customs, no-man's-land, rail, boxcar folded into rail) with GPU extra-texture UVs (warm fire lightmap; HDR/dither/PS1 snap forced off and restored for key-colour decode).
 - `flow.py` 427 - Mission 6 - stage ladder, checkpoints and the ending handoff.
 - `hud3d.py` 266 - Mission 6 3D HUD: minimal tactical, shared by the train shootout and the yard fight.
 - `hud_ui.py` 87 - Mission 6 tactical HUD styling & unified top-left combat cluster.
-- `m6_audio.py` 828 - Mission 6 sound design: film stems, foley and the interactive-train bed.
+- `m6_audio.py` 856 - Mission 6 sound design: film stems, foley and the interactive-train bed.
 - `maps.py` 298 - Authored map layer for Mission 6 - three distinct playable spaces.
-- `meta.py` 312 - Mission 6 metadata, stage constants and authored cutscene timelines.
+- `meta.py` 327 - Mission 6 metadata, stage constants and authored cutscene timelines.
 - `night_fx.py` 349 - Mission 6 night atmosphere: cached light sprites with the filmic curve baked in, pre-baked wet puddle patches, snow layers.
 - `palette3d.py` 40 - The 2D top-down M6 palette, for the 3D yard and train.
 - `perf.py` 412 - M6 3D scene performance governor (train scene + rail-yard fight).
 - `stealth.py` 423 - Mission 6 - tower searchlights for no-man's-land and the rail yard.
 - `systems.py` 319 - Mission 6 - per-frame gameplay pipeline.
-- `train3d.py` 6435 - Mission 6 - the interactive 3D train scene (``docs/MISSION6_PLOT.md``; cached fade veil, corpse joints reused from `add_humanoid`, GPU reticle alpha via RGBA_MULT).
+- `train3d.py` 6437 - Mission 6 - the interactive 3D train scene (``docs/MISSION6_PLOT.md``; cached fade veil, corpse joints reused from `add_humanoid`, GPU reticle alpha via RGBA_MULT).
 - `train_combat.py` 687 - Mission 6 train shootout - reactive props, atmospheric theater and cover HUD. (auto)
 - `world.py` 432 - Mission 6 - world construction, Guard spawns and shared helpers (perimeter `"D"` tiles are solid).
-- `yard3d.py` 2670 - Mission 6 - "Who is Ucilev?": the third-person fight after Volkov's death.
+- `yard3d.py` 2818 - Mission 6 - "Who is Ucilev?": the third-person fight after Volkov's death.
 - `yard_brain.py` 613 - Mission 6 yard - the Guard brains (engine.ai on the "Who is Ucilev?" fight).
 - `yard_dress.py` 419 - Mission 6 yard - the clutter that makes the walled yard look lived in.
+- `yard_exit.py` 328 - M6 finale, staged inside the playable yard: boarding and the flight out. (auto)
 - `yard_hud.py` 267 - Mission 6 yard - the 2D top-down game's HUD, brought into the 3D fight.
 
 **`src/missions/m6/bloc3d/`**
@@ -695,7 +702,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `maps.py` 112 - Mission 7 top-down farm: tile grid, palette and interaction points (beats 2 and 4).
 - `meta.py` 133 - Mission 7 metadata and stage constants: Fallow Ground (skeleton).
 - `minigames.py` 894 - Mission 7 farm minigames.
-- `raid3d.py` 3019 - Mission 7 beat 5 - the raid: a third-person fight for Bodi's yard at night.
+- `raid3d.py` 3043 - Mission 7 beat 5 - the raid: a third-person fight for Bodi's yard at night.
 - `raid_brain.py` 683 - Mission 7 raid AI: the Guard sweep (riflemen, a dog, a truck gunner), the trucks, and the two allies, Bodi and Alex.
 - `raid_hud.py` 180 - Mission 7 raid HUD: the top-down game's panels (via the M6 yard HUD helpers), a north-up farm minimap, speaker-colour...
 - `raid_world.py` 892 - Mission 7 raid world: collision boxes, line of sight, the barn fire and the props.
@@ -716,29 +723,29 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 
 - `__init__.py` 6 - Mission 8 Duty route ("Head of State"): films in `cutscenes/m8dutyfilms.py`, playable `mansion3d`, `flight3d`, `ridge3d`.
 - `flight3d.py` 2893 - Mission 8 Duty - Phase 4: Last Flight (3D door-gunner chase).
-- `flight_fx.py` 1329 - Mission 8 Duty - Last Flight 3D cabin, pintle LMG, rockets, AA trucks, and FX. (auto)
-- `flight_set.py` 1596 - Mission 8 Duty - Dedicated night aerial chase corridor for Last Flight. (auto)
-- `mansion3d.py` 2586 - Mission 8 Duty - Phase 2: The Mansion (3D third-person fight).
+- `flight_fx.py` 1325 - Mission 8 Duty - Last Flight 3D cabin, pintle LMG, rockets, AA trucks, and FX. (auto)
+- `flight_set.py` 1598 - Mission 8 Duty - Dedicated night aerial chase corridor for Last Flight. (auto)
+- `mansion3d.py` 2612 - Mission 8 Duty - Phase 2: The Mansion (3D third-person fight).
 - `mansion_brain.py` 589 - Mission 8 Duty - Mansion 3D AI: Retardovici's guard across the estate, Bodi, Alex, and Andrei M.'s animated death.
 - `mansion_env.py` 698 - Mission 8 Duty - Outer grounds, approach road, woodland, rolling foothills and distant capital skyline surrounding Retardovici'... (auto)
 - `mansion_hud.py` 216 - Mission 8 Duty - Mansion HUD: floor-aware minimap, weapon panel, area cards, callouts, Andrei M.'s boss bar and the helicopter ...
 - `mansion_props.py` 877 - Mission 8 Duty - Architectural doors and detailed furniture for Retardovici's estate. (auto)
-- `mansion_set.py` 1373 - Mission 8 Duty - Retardovici's estate, the same house the Revenge funeral films (``epilogue3d.funeral``): plastered walls on a ...
+- `mansion_set.py` 1375 - Mission 8 Duty - Retardovici's estate, the same house the Revenge funeral films (``epilogue3d.funeral``): plastered walls on a ...
 - `mansion_world.py` 544 - Mission 8 Duty - the estate's solids, stacked floors and 3D sight lines.
-- `ridge3d.py` 2161 - Mission 8 Duty - Phase 6: The Ridge (first-person scope finale).
+- `ridge3d.py` 2182 - Mission 8 Duty - Phase 6: The Ridge (first-person scope finale).
 
 **`src/missions/m8/revenge/`**
 
 - `__init__.py` 3 - Mission 8 Revenge route: the Route 12 set (``set3d``), the trap and gantry fight (``trap3d`` over ``trap_world`` / ``...
 - `beats.py` 196 - Mission 8 - 3D beats: the stage's lines as caption plates over the Route 12 set.
 - `chase3d.py` 6116 - Mission 8 Revenge - phase 6: the tractor chase to the Kim Kim crossing.
-- `chase_set.py` 2627 - Mission 8 Revenge - the tractor chase set: the back roads from Route 12 to the Kim Kim rail crossing, baked once (dawn sky via `night_sky(gpu=False)` + `stratus`).
+- `chase_set.py` 2608 - Mission 8 Revenge - the tractor chase set: the back roads from Route 12 to the Kim Kim rail crossing, baked once (dawn sky via `night_sky(gpu=False)` + `stratus`).
 - `epilogue3d.py` 642 - Mission 8 Revenge - phase 7: the epilogue, one 3D shot per line.
 - `kill3d.py` 1096 - Mission 8: Vasile's last moment on the Route 12 gantry.
 - `kill_cine.py` 626 - Mission 8 Revenge — GTA IV-style trigger-hijack assassination choreography. (auto)
 - `kill_gore.py` 1148 - Mission 8 Revenge — visceral 3D blocky gore, shattered cranium, bone-locked wounds, through-grate blood rain, ejected shells, a... (auto)
-- `set3d.py` 941 - Mission 8 Revenge - Route 12 in 3D, shared by the trap fight, the kill and the meet.
-- `trap3d.py` 2730 - Mission 8 Revenge - phases 2 and 3: the Trap and the Gantry, one third-person scene.
+- `set3d.py` 943 - Mission 8 Revenge - Route 12 in 3D, shared by the trap fight, the kill and the meet.
+- `trap3d.py` 2741 - Mission 8 Revenge - phases 2 and 3: the Trap and the Gantry, one third-person scene.
 - `trap_brain.py` 913 - Mission 8 Revenge - trap AI: Guard riflemen, breachers, elevated overwatch snipers, the interactive Guard truck and B...
 - `trap_hud.py` 222 - Mission 8 Revenge - trap HUD: the raid's panels, tactical radar markers and callouts on a north-up Route 12 minimap d...
 - `trap_world.py` 309 - Mission 8 Revenge - blocking solids, 3D sight lines and interactive hazards of the Route 12 set for the trap fight.
@@ -749,17 +756,17 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `aim_assist.py` 672 - Mobile aim assist, 2D/2.5D twin-stick aim projection, 3D reticle magnetism, and target-lock HUD. (auto)
 - `diagnostics.py` 225 - On-device mobile performance telemetry and JSON diagnostics report export. (auto)
 - `platform.py` 466 - Platform detection and Android runtime paths. (auto)
-- `touch_overlay.py` 1456 - On-screen Android touch controls (real multi-touch + PC mouse preview). (auto)
+- `touch_overlay.py` 1462 - On-screen Android touch controls (real multi-touch + PC mouse preview). (auto)
 
 **`src/net/`**
 
 - `__init__.py` 21 - net - multiplayer relay client.
 - `client.py` 538 - Game-side client for the KRAPNET master server.
 - `discovery.py` 643 - LAN auto-discovery for the master server.
-- `match.py` 560 - A multiplayer match session: authoritative host + interpolating clients.
+- `match.py` 564 - A multiplayer match session: authoritative host + interpolating clients.
 - `playit_agent.py` 230 - Bundled playit.gg agent for hosts without their own playit install.
 - `portmap.py` 868 - Automatic router port forwarding (UPnP IGD + NAT-PMP), stdlib only.
-- `protocol.py` 2043 - Wire protocol for the Acaristan multiplayer master server.
+- `protocol.py` 2054 - Wire protocol for the Acaristan multiplayer master server.
 - `roomcode.py` 326 - Short, game-branded room codes for direct arena matches.
 - `rudp.py` 335 - Lightweight Reliable-UDP channel multiplexed onto the live match UDP socket. (auto)
 - `tcp_tunnel.py` 493 - Public raw-TCP tunnels for arena matches.
@@ -778,10 +785,10 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 
 - `__init__.py` 91 - Package ui - re-export facade.
 - `arena_fp3d.py` 68 - First-person weapon viewmodels for 3D Multiplayer (FP toggle). (auto)
-- `arena_gore3d.py` 1015 - 3D ragdoll deaths and visceral gore for Multiplayer (ArenaView3D). (auto)
+- `arena_gore3d.py` 1016 - 3D ragdoll deaths and visceral gore for Multiplayer (ArenaView3D). (auto)
 - `arena_set3d.py` 1117 - Per-map 3D set architecture, atmospheres, baked props & pickups for MP. (auto)
-- `arena_view.py` 1987 - Renderer for multiplayer arena matches.
-- `arena_view3d.py` 2462 - 2.5D renderer for multiplayer arena matches (HDR scoped off/restored).
+- `arena_view.py` 2017 - Renderer for multiplayer arena matches.
+- `arena_view3d.py` 2480 - 2.5D renderer for multiplayer arena matches (HDR scoped off/restored).
 - `credits.py` 491 - End credits sequence displayed after Mission 8's Call of Acaristan title card.
 - `credits_football.py` 2324 - Credits background football match (Biribel vs Bodi): simulation, animations and 3D pitch.
 - `defusal_anim3d.py` 1344 - 3D SZ-84 Case Charge asset, articulated FPV/TPV plant & defuse, and world FX. (auto)
@@ -795,7 +802,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `hud.py` 1525 - HUD overlays: minimap, safe keypad, notebook inspection, desk notes.
 - `kit.py` 277 - KRAPNET terminal style kit shared by the main menu and its sub-screens.
 - `main.py` 1234 - Split part. Public: `draw_menu_background`, `draw_menu`, `draw_menu_cursor`, `slot_panel_clicked`, `handle_menu_keydown`, `consume_keyboard_trigger`, `reset_keyboard_selection`
-- `match_screen.py` 7370 - The in-game arena match: entry panel plus the live match runtime.
+- `match_screen.py` 7384 - The in-game arena match: entry panel plus the live match runtime.
 - `menu3d.py` 1736 - Live 3D KRAPNET Relay 7 safehouse backdrop for the Main Menu & Slot Select. (auto)
 - `menu_egg.py` 811 - Main Menu clickable safehouse props and diegetic rotary phone lore calls. (auto)
 - `mission_complete.py` 606 - Physical KRAP Intelligence case dossier: manila folder, taped field photo, transcript slip, FORM KR-47.
@@ -809,10 +816,10 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `mp_util3d.py` 696 - 3D visual presentation for Multiplayer tactical utilities (Smoke, Molotov, Flash). (auto)
 - `multiplayer_style.py` 1035 - Read-only KRAPNET presentation.
 - `pixfont.py` 372 - Pixel bitmap fonts for the radio UI (polish pass T6b).
-- `radio.py` 1013 - Radio transmission widget (polish pass T6, field-radio restyle T6b).
+- `radio.py` 1019 - Radio transmission widget (polish pass T6, field-radio restyle T6b).
 - `shop.py` 626 - The Outfitter - spend Acaribucks on the loadout you play the arena in.
-- `speechbox.py` 353 - Speech box: the one in-person dialogue box and film caption for the game.
-- `system.py` 2058 - Split part. Public: `draw_settings`, `draw_pause_menu`, `reset_death_animation`, `draw_death_screen`, `draw_black_ledger_death_screen`, `black_ledger_death_buttons_ready`, `draw_black_ledger_death_buttons`
+- `speechbox.py` 359 - Speech box: the one in-person dialogue box and film caption for the game.
+- `system.py` 2065 - Split part. Public: `draw_settings`, `draw_pause_menu`, `reset_death_animation`, `draw_death_screen`, `draw_black_ledger_death_screen`, `black_ledger_death_buttons_ready`, `draw_black_ledger_death_buttons`
 - `tactical_hud.py` 94 - Shared tactical HUD styling & layout metrics (M1–M6): `HUD_MARGIN`, `PANEL_GAP`, `TACTICAL_THEME`, `draw_tactical_corners`, `tactical_panel_bg`, `place_minimap`.
 - `upload_os.py` 3193 - Upload OS - a retro CRT terminal operating system for the evidence upload.
 - `weapon_skins3d.py` 462 - 3D weapon finish painter shared by Outfitter, 3D OTS, and FP viewmodels. (auto)
@@ -932,6 +939,7 @@ Scratch probes (`tools/_*.py`, about 23 `_m8_*` files) are skipped: they are thr
 - `m3_ko_preview.py` 33 - Capture Kill Order's four directed 3D shots on either backend.
 - `m3_staging_preview.py` 39 - Capture M3's service bridge: python tools/m3_staging_preview.py [--backend software].
 - `m3_td3d_shots.py` 83 - Render Mission 3 frames in 2.5D (and 2D with ACA_TD_2D=1).
+- `m3_vent_preview.py` 44 - Capture M3's vent crawl: python tools/m3_vent_preview.py [--backend software] [--sheet].
 - `m4_gameplay_video.py` 452 - Record a bot-played Mission 4 gameplay video (2.5D) to MP4.
 - `m4_intro_patch.py` 61 - Replace the M4 intro shot-list table in missions/m4/meta.py.
 - `m4_probe.py` 24 - Probe the audio sound registry for names the M4 intro might reuse.
@@ -1150,8 +1158,10 @@ Run `python -m unittest discover -s tests/unit -t .` (or `pytest tests/unit`). B
 - `test_gameplay_sweep.py` 163 - Gameplay sweep regressions: M8 trap checkpoint ammo, kiosk gate Bodi post, full-reserve looting, mansion cross-floor revive, M1-M5 pickups at full.
 - `test_m3_door_orientation.py` 49 - M3's visual door panels follow the wall, including every double leaf.
 - `test_m3_ko3d.py` 229 - Kill Order 3D routing, seekable action, stair support and cover geometry.
+- `test_m3_melee.py` 49 - Every M3 weapon must start a swing, show it in 3D and land the hit.
 - `test_m3_molotov_gate.py` 48 - M3 must not create un-simulated molotovs from the shared input handler.
 - `test_m3_staging.py` 180 - M3's first 3D bridge: deterministic seeking, prop contact and fallback.
+- `test_m3_vent.py` 118 - M3 vent crawl: planted contacts, duct clearance, K-9 pickup and grant, seeking and fallback.
 - `test_m5_ending.py` 179 - M5 finale regressions.
 - `test_m5_finale_audio.py` 220 - Focused M5 sound/lifecycle regressions, without starting app or saves.
 - `test_m6_campaign.py` 1132 - Mission 6 campaign regressions.
@@ -1164,6 +1174,7 @@ Run `python -m unittest discover -s tests/unit -t .` (or `pytest tests/unit`). B
 - `test_mission_complete_ui.py` 191 - MISSION_COMPLETE physical case-dossier screen (ui/mission_complete.py).
 - `test_mathx_profiling.py` 51 - engine.core.mathx and Profiler.
 - `test_mesh_import.py` 134 - Phase 11 step 11 (ADR-024): the importer converts OBJ/glTF into ae.mesh/1 with palette snapping + triangle budget; th...
+- `test_mp_melee.py` 128 - Host-side arena melee: hits, back strike, misses, teams, cooldown and the wire field.
 - `test_phase1_rng_imports.py` 58 - Phase 1 checks: legacy rng stream (R6) and m3 import side effects (B-010).
 - `test_post3d.py` 79 - RPE6 Phase 11 step 5: cinematic post stack (cutscenes.post3d).
 - `test_presets.py` 71 - RPE6 Phase 11 step 1: lighting preset resolution (engine.render3d).
@@ -1175,6 +1186,7 @@ Run `python -m unittest discover -s tests/unit -t .` (or `pytest tests/unit`). B
 - `test_scene_stack.py` 161 - engine.scene: lifecycle, overlay/passthrough dispatch, deferred mutations, trace (§6.2).
 - `test_scene_types.py` 152 - engine.scene.CutsceneScene / InspectScene (§6.2) and the mirror's scene factory (A-007).
 - `test_scenery3d.py` 101 - Imported scenery budgets, grounded placement, live displays and fallbacks.
+- `test_story_melee.py` 110 - `[F]` melee in the M7 raid, M8 trap and M8 mansion: damage, takedown, reload cancel, miss.
 - `test_textures3d.py` 85 - Phase 11 step 9: palette textures load through the bridge, UV payloads attach at quality >= 1 only, and pass through...
 - `test_timeline_edit_scene.py` 58 - Phase 8 tooling surface: ae_timeline_edit round-trip + CutsceneScene.from_timeline.
 - `test_voice_timing.py` 163 - Voice clip timing must not depend on SDL's decoded length (asset diet, 2026-10-14).

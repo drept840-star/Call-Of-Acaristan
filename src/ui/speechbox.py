@@ -20,6 +20,7 @@ types at ``FALLBACK_CPS`` scaled by the text-speed setting. Callers own the
 skip input: the first confirm snaps their char index to full, the next one
 advances.
 """
+import functools
 import math
 
 import pygame
@@ -178,6 +179,11 @@ def _typed_rows(rows, n):
 
 
 def _wrap(text, font, width):
+    return list(_wrap_rows(text, font, width))
+
+
+@functools.lru_cache(maxsize=128)
+def _wrap_rows(text, font, width):
     rows = []
     for para in (text or "").split("\n"):
         cur = ""

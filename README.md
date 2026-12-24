@@ -42,7 +42,7 @@ test.
 
 ## Development docs
 
-- `AGENTS.md` - working rules: module layout, map authoring, renderer, sprite pipeline
+- `AGENTS.md` - working rules and layout; per-area rules in `docs/rules/` (maps, 3D renderer, sprites, story)
 - `docs/engine/STATUS.md` - RPE6 engine status (plan of record)
 - `docs/worklog.md` - development history
 - `docs/engine/BUGS.md` - known issues and open items

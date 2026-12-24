@@ -481,6 +481,7 @@ class Wire(object):
             # replaced by the release that follows it.
             if ("w" not in obj and "c" not in obj
                     and "dr" not in obj and "pu" not in obj
+                    and "th" not in obj and "me" not in obj
                     and obj.get("b") == self._buttons_sent):
                 return kind
         return None
@@ -1015,6 +1016,7 @@ class MatchScreen(object):
         self._want_pickup = False
         # Tactical utility throw ([F]) & cycle ([X]), AI bots, opt-in Warmup.
         self._want_throw = 0
+        self._want_melee = False
         self._util_sel = 0
         self._bot_dir = None
         self._bot_count = 0
@@ -3635,11 +3637,14 @@ class MatchScreen(object):
                 inp["pu"] = 1
             if getattr(self, "_want_throw", 0):
                 inp["th"] = self._want_throw
+            if self._want_melee:
+                inp["me"] = 1
             self._want_weapon = None
             self._want_cycle = False
             self._want_drop = False
             self._want_pickup = False
             self._want_throw = 0
+            self._want_melee = False
             self.sess._accept_input(inp, peer_id=0)
         # ── simulate ──
         acc = getattr(self, "_acc", 0.0) + min(dt, 0.1)
@@ -4373,6 +4378,8 @@ class MatchScreen(object):
                 msg_in["pu"] = 1
             if not frozen and getattr(self, "_want_throw", 0):
                 msg_in["th"] = self._want_throw
+            if not frozen and self._want_melee:
+                msg_in["me"] = 1
             if self._udp_active and self.udp_sock is not None:
                 # Keep one-shot weapon/drop/pickup right on the direct UDP input
                 # for 1-way 5-10 ms execution, AND mirror via Direct RUDP so
@@ -4399,7 +4406,8 @@ class MatchScreen(object):
                         cycle=(not frozen and self._want_cycle),
                         drop=(not frozen and self._want_drop),
                         pickup=(not frozen and self._want_pickup),
-                        throw=(0 if frozen else self._want_throw))
+                        throw=(0 if frozen else self._want_throw),
+                        melee=(not frozen and self._want_melee))
                     if action is not None:
                         self._send_reliable(action)
             elif self.wire is not None:
@@ -4418,6 +4426,7 @@ class MatchScreen(object):
             self._want_drop = False
             self._want_pickup = False
             self._want_throw = 0
+            self._want_melee = False
             # Local shot feel comes from the host's own F_FIRING flag, so the
             # camera kicks exactly when the host actually pulled the trigger
             # and not on a local guess.
@@ -4611,7 +4620,7 @@ class MatchScreen(object):
                     k_pos, k_wpn = _actor_info(a)
                     self.view.on_player_kill_3d(
                         victim_id=b, killer_id=a, killer_pos=k_pos,
-                        killer_weapon=k_wpn,
+                        killer_weapon=(P.WPN_MELEE if int(c) == P.WPN_MELEE else k_wpn),
                         is_headshot=is_hs,
                         victim_pos=(d, e))
                 # Death and kill get their own sounds, and they are different
@@ -4638,7 +4647,7 @@ class MatchScreen(object):
                 elif a == local_id:
                     self.view.on_local_kill()
                     self._kill_confirm = (
-                        self.name_of(b), AR.weapon_stats(int(c))["name"],
+                        self.name_of(b), AR.kill_name(int(c)),
                         is_hs, _now_ms(), 1750,
                     )
             elif kind == P.EV_PICKUP:
@@ -5523,6 +5532,10 @@ class MatchScreen(object):
                             self._want_throw = int(bag[self._util_sel % len(bag)])
                         else:
                             self._want_throw = 255
+                    return True
+                if event.key == pygame.K_c and not getattr(event, "repeat", False):
+                    if not self.waiting_for_player():
+                        self._want_melee = True
                     return True
                 if event.key == pygame.K_x and not getattr(event, "repeat", False):
                     ut = (self._match_state or {}).get("util") or {}
@@ -7290,6 +7303,7 @@ class MatchScreen(object):
         self._want_drop = False
         self._want_pickup = False
         self._want_throw = 0
+        self._want_melee = False
         self._util_sel = 0
         self._bot_dir = None
         self._bot_count = 0

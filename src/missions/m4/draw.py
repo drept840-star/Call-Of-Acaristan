@@ -26,7 +26,8 @@ from ui.hud import (
     THEME, MiniMap, draw_combat_reticle, draw_objective_panel, draw_pinned_radio,
 )
 from engine.text import T as _T  # T is TILE_SIZE in this module - do not shadow
-from engine.ui import health_bar as _hud_health_bar, hostiles as _hud_hostiles, weapon_panel as _hud_weapon_panel
+from engine.ui import (bottle_hud as _hud_bottle_hud, health_bar as _hud_health_bar,
+                       hostiles as _hud_hostiles, weapon_panel as _hud_weapon_panel)
 from fx import effects
 from core import config as _config
 from core import artpack, render_util, lighting, staticlayer
@@ -34,6 +35,7 @@ from core import artpack, render_util, lighting, staticlayer
 # (core.cutscene_registry) before any M4 shot can be dispatched.
 from cutscenes import m4aftermath  # noqa: F401
 from core.camera import draw_bullets
+from entities.weapons import draw_thrown_bottles
 from engine.core import now_s as _now_s  # RPE6 B-001 timebase
 
 audio = _config.audio
@@ -46,7 +48,7 @@ from missions.m4.meta import (
     STAGE_AFTERMATH, STAGE_ESCORT, STAGE_FORTIFY, STAGE_SIEGE,
     TILE, TRANSMITTER_TILE, JAMMER_TILE,
     VASILE_CACHE_TILE, STATION_DOOR_TILE,
-    C_VASILE, C_MARU, M4_DOOR_FADE_OUT, M4_DOOR_FADE_HOLD, M4_DOOR_FADE_IN,
+    M4_BOTTLE_CAP, C_VASILE, C_MARU, M4_DOOR_FADE_OUT, M4_DOOR_FADE_HOLD, M4_DOOR_FADE_IN,
 )
 from missions.m4.world import (
     _movement_locked, _solid_walls, friendly_npcs,
@@ -1746,6 +1748,14 @@ def _draw_m4_pickup(surface, pu, cam_x, cam_y):
         pygame.draw.rect(surface, (200, 70, 70), (x - 2, y - 6, 4, 12))
         pygame.draw.rect(surface, (200, 70, 70), (x - 6, y - 2, 12, 4))
         return
+    if kind == "supply":
+        # A strapped bundle of timber.
+        for k in range(3):
+            pygame.draw.rect(surface, (142, 106, 64), (x - 13, y - 8 + k * 6, 26, 5))
+            pygame.draw.rect(surface, (92, 66, 38), (x - 13, y - 8 + k * 6, 26, 5), 1)
+        for dx in (-7, 5):
+            pygame.draw.rect(surface, (40, 47, 34), (x + dx, y - 9, 3, 19))
+        return
     # K-9 / pistol magazine: a slim metallic stick mag with round bullet tips.
     body = pygame.Rect(x - 6, y - 12, 12, 24)
     pygame.draw.rect(surface, (34, 40, 42), body, border_radius=2)
@@ -2367,7 +2377,7 @@ def _draw_m4_siege_bar(surface):
     else:
         n, wait, left = _siege.hud_state()
         if wait is not None:
-            head = "WAVE %d IN %ds" % (n, int(math.ceil(wait)))
+            head = "WAVE %d IN %ds  -  REBUILD NOW" % (n, int(math.ceil(wait)))
         else:
             head = "WAVE %d/5  -  %d INBOUND" % (n, left)
         frac = t / float(M4_SIEGE_FRAMES)
@@ -2506,6 +2516,11 @@ def _draw_m4_hud(surface, cam_x, cam_y):
     _hud_weapon_panel.draw(surface, TACTICAL_THEME, _hud_weapon_panel.WeaponInfo.from_state(STATE),
                            panel_bg=tactical_panel_bg, mag_icon=_draw_m4_mag_icon,
                            x=WIDTH - m - 246, y=HEIGHT - m + 2)
+    from missions.m1 import _draw_molotov_icon
+    _hud_bottle_hud.draw(surface, TACTICAL_THEME, STATE.player_bottles,
+                         panel_bg=tactical_panel_bg, icon=_draw_molotov_icon, x=WIDTH - m - 246,
+                         y=HEIGHT - m - _hud_weapon_panel.PANEL_H - PANEL_GAP - _hud_bottle_hud.PANEL_H,
+                         cap=M4_BOTTLE_CAP)
 
     # ── Hostiles counter ──
     _hud_hostiles.draw(surface, TACTICAL_THEME, len(STATE.enemies), x=m, y=m)
@@ -2784,6 +2799,7 @@ def _game_draw_inner(cam_x, cam_y):
         screen.blit(MUZZLE_FLASH, (int(tip_x - cam_x - 40), int(tip_y - cam_y - 40)))
         STATE.muzzle_flash_timer -= 1
 
+    draw_thrown_bottles(screen, cam_x, cam_y)
     draw_bullets(screen, STATE.bullets, cam_x, cam_y, with_glow=True)
 
     # Marksman telegraph beams over the world, under the FX pass (W4 siege).

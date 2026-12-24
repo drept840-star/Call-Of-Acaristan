@@ -40,6 +40,7 @@ from engine3d.rig import (rifle_mesh as _rifle_mesh,
                           shotgun_mesh as _shotgun_mesh,
                           shotgun_pump_mesh as _shotgun_pump_mesh)
 from game import fpv3d as _fpv
+from game import melee3d as _melee3d
 from game import fpv_meshes as _fpvm
 
 from . import raid_brain as B
@@ -683,7 +684,7 @@ def _shell_drop_mesh(x, y, z, yaw):
 _GROUND_SHADOW = (1, -4.0)
 
 
-class RaidScene:
+class RaidScene(_melee3d.StoryMelee):
     MAG = MAG
     RELOAD_S = RELOAD_S
 
@@ -848,6 +849,7 @@ class RaidScene:
         """(Re)build the fight at checkpoint ``cp``; the clock keeps running."""
         self.cp = cp
         REV.reset(self)
+        self._melee_reset()
         p = STATE.player
         preps = list(getattr(STATE, "m7_preps", None) or [])
         self.flags = {k: k in preps for k in ("tractor", "shed", "loft")}
@@ -1071,6 +1073,8 @@ class RaidScene:
             elif event.key == pygame.K_r:
                 if not REV.is_locking(self) and not getattr(self, "alex_lifting", False):
                     self._begin_reload()
+            elif event.key == pygame.K_f:
+                self._melee()
             elif event.key == pygame.K_v:
                 if not self.dying and not REV.is_locking(self) and not getattr(self, "alex_lifting", False):
                     _fpv.toggle_story_fp()
@@ -1100,7 +1104,7 @@ class RaidScene:
         except Exception:
             pass
         k = keys if keys is not None else pygame.key.get_pressed()
-        self.ads += ((1.0 if self.aiming and not self.reloading else 0.0) - self.ads) \
+        self.ads += ((1.0 if self.aiming and not self.reloading and self._melee_u() is None else 0.0) - self.ads) \
             * min(1.0, dt * 12.0)
         up = self.ads > 0.3 or self.firing or self.t - self.last_fire < 0.6
         up = 0.0 if (self.sprint or self.reloading or not up) else 1.0
@@ -1163,7 +1167,9 @@ class RaidScene:
         if self.t >= self.pump_snd_at:
             self.pump_snd_at = 1e9
             self._snd("pump")
-        if self.firing and not self.reloading and not REV.is_locking(self) and not self.alex_lifting:
+        self._melee_tick(dt)
+        if (self.firing and not self.reloading and self._melee_u() is None
+                and not REV.is_locking(self) and not self.alex_lifting):
             self._fire()
         self._loot()
         self.recoil = max(0.0, self.recoil - dt * 6.0)
@@ -1355,7 +1361,7 @@ class RaidScene:
         return (eye[0] + f[0] * dist, eye[1] + f[1] * dist, eye[2] + f[2] * dist), f
 
     def _begin_reload(self):
-        if self.reloading or self.mag >= MAG or self.reserve <= 0:
+        if self.reloading or self._melee_u() is not None or self.mag >= MAG or self.reserve <= 0:
             return
         n = min(MAG - self.mag, self.reserve)
         dry = (self.mag == 0)
@@ -1512,6 +1518,18 @@ class RaidScene:
             self._snd("headshot" if any_head else "impact", True)
         else:
             self._snd("impact", False)
+
+    def _melee_other(self, fx, fz):
+        """Bodi, once he has turned: the stock does no more than the pellets."""
+        bd = self.brain.bodi
+        dx, dz = bd["x"] - self.px, bd["z"] - self.pz
+        d = math.hypot(dx, dz)
+        if self.turn is None or d > _melee3d.REACH or dx * fx + dz * fz < _melee3d.CONE * d:
+            return False
+        if not self.turn.get("taunt"):
+            self.turn["taunt"] = True
+            self.say("BODI", "Not tonight, Biribel. Not over a pig.", 3.0)
+        return True
 
     def _blow_tank(self):
         self.tank_blown = self.t
@@ -1908,6 +1926,9 @@ class RaidScene:
         if who is not None:
             label = "Free Alex" if who == "alex" else "Pull Bodi up"
             return label, "E", (self.hold / HOLD_S[who]) if self.hold > 0.0 else None
+        strike = self._melee_prompt()
+        if strike is not None:
+            return strike
         if self.toast and self.t - self.toast[0] < 1.6:
             return self.toast[1], None, None
         if self.mag <= 0 and self.reserve <= 0:
@@ -2452,6 +2473,9 @@ class RaidScene:
             mode = "aim" if (self.ads > 0.5 or self.t - self.last_fire < 0.50) else "ready"
             pose = _shotgun_hold(hum, pose, mode, ("m7player_sg", mode), pump)
             pose = apply_wall_down(hum, pose, "shotgun", self.wall_k, ("m7player_sg", "wall"))
+        strike = self._melee_u()
+        if strike is not None:
+            pose = _melee3d.butt_pose(hum, pose, strike, "shotgun")
         pose, draw_yaw, rev_active = REV.apply_player_revive(self, hum, pose, at, draw_yaw, True)
         if rev_active:
             pump = 0.0

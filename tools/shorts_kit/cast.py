@@ -10,20 +10,16 @@ for p in (ROOT, ROOT / "src"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from cutscenes.cast3d import _attach, spec3d  # noqa: E402
+from cutscenes.cast3d import GEORGE, _attach, spec3d  # noqa: E402
 from engine3d import EXPRESSIONS, Humanoid, Mesh, box, m_apply, rot_z, v_add  # noqa: E402
 from engine3d.ik import solve_arm, solve_leg  # noqa: E402
 from engine3d.rig import NEUTRAL, POSES, _orient_outward, cbox, pose_run, solve_look  # noqa: E402
 from tools.sebi import SEBI, hat_trim  # noqa: E402
 
 FLAT = ("front", "left", "right", "top", "bottom")
-SOOT = (20, 21, 32)
 # Characters that exist only in the Shorts. Everyone else comes from figure_kit by name.
 EXTRA = {
-    "george": dict(skin=(223, 157, 107), hair=(69, 32, 21), hair_style="crop", iris=(50, 84, 66), ears=True,
-                   jacket=(53, 92, 136), vest=(28, 48, 80), pants=(28, 48, 80), boots=SOOT, moustache=(70, 32, 18),
-                   brow_t=4, detail="hd", collar=True, cap=(28, 48, 80), cap_badge=(255, 189, 42), cap_band=SOOT,
-                   belt=SOOT, buckle=(183, 113, 36), accent=(255, 189, 42), glove=(42, 31, 24)),
+    "george": GEORGE,
     "sebi": spec3d(SEBI, beanie=(218, 219, 218)),
 }
 
@@ -215,7 +211,7 @@ def beanie():
 # ---- poses ----------------------------------------------------------------
 # Named places on a body a hand can go to: part, then a point in that part's frame.
 SPOTS = dict(mouth=("head", (0, .05, .185)), mouth_l=("head", (-.02, .05, .17)), mouth_r=("head", (.02, .05, .25)),
-             zip_a=("head", (-.07, .05, .19)), zip_b=("head", (.12, .05, .18)), brow=("head", (0, .19, .19)), chin=("head", (.02, -.01, .17)),
+             zip_a=("head", (-.07, .05, .19)), zip_b=("head", (.12, .05, .18)), brow=("head", (-.03, .205, .235)), chin=("head", (.02, -.01, .17)),
              ear_l=("head", (-.19, .13, .02)), ear_r=("head", (.19, .13, .02)), crown_l=("head", (-.12, .34, 0)),
              crown_r=("head", (.12, .34, 0)), hip_l=("pelvis", (-.25, .08, .03)), hip_r=("pelvis", (.25, .08, .03)),
              fold_l=("torso", (.10, .25, .235)), fold_r=("torso", (-.10, .32, .25)), heart=("torso", (-.05, .38, .22)),
@@ -456,11 +452,13 @@ def look_at(h, p, pos, yaw, target):
 ELBOWS = {"l": (-.8, -1, -.25), "r": (.8, -1, -.25)}
 
 
-def reach(h, p, pos, yaw, **hands):
-    """Put hands (l=, r=) on world points. -> pose, worst miss in metres."""
-    miss = 0.0
+def reach(h, p, pos, yaw, hold=1.0, **hands):
+    """Put hands (l=, r=) on world points, or part of the way there. -> pose, worst miss in metres."""
+    miss, free = 0.0, {**NEUTRAL, **p}
     for s, to in hands.items():
         p = {**NEUTRAL, **solve_arm(h, p, pos, yaw, s, to, ELBOWS[s])}
+    if hold < 1:
+        return {k: free[k] + ((p[k] - free[k] + 180) % 360 - 180) * hold for k in p}, 0.0
     joints = h.pose_world(p, pos, yaw, False)[1]
     for s, to in hands.items():
         miss = max(miss, math.dist(joints[s + "hand"], to))

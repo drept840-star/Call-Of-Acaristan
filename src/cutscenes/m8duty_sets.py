@@ -7,6 +7,7 @@ import math
 import random
 
 from cutscenes import m7world3d as W7
+from engine3d import look as _look
 from engine3d import Mesh, box, disc_xz, prism, quad_xz
 from engine3d.core import Light, rot_x, rot_y, rot_z
 from engine3d.textures import tex
@@ -411,6 +412,7 @@ def crash_frame(eye, tgt, fov, t=0, size=(640, 286), lights=(), pools=(), roll=0
         pass
     _crash_sky(r, t)
     r.begin()
+    _look.scene(r, "m8_crash")
     ld = r.light.dir
     r.set_sun_shadow((-ld[0], -ld[1], -ld[2]), (tgt[0], 0.0, tgt[2]), 24.0,
                      k=0.54, col=(0.10, 0.14, 0.24), depth_span=52.0)
@@ -858,12 +860,15 @@ def ridge_renderer(pad, eye, size=(640, 448)):
     return r
 
 
-def ridge_frame(pad, eye, tgt, fov, t=0, size=(640, 448), lights=(), pools=(), roll=0.0):
+def ridge_frame(pad, eye, tgt, fov, t=0, size=(640, 448), lights=(), pools=(), roll=0.0,
+                shadows=True, scale=1.0):
     """Set sniper scope camera, HDR cold Carpathian sky, fog, shadows, and pad lights."""
     r = ridge_renderer(pad, eye, size)
     r.resize(size[0], size[1])
     if getattr(r, "backend", "") == "gl":
         r.hdr = True
+        if not getattr(r, "_mobile_fast", False):
+            r.set_active_scale(scale)
     r.set_camera(eye, tgt, fov, roll)
     r.fog, r.fog_start, r.fog_end = (10, 15, 26), 58.0, 275.0
     r.light = Light(direction=(-0.38, 0.56, -0.68), ambient=0.21, diffuse=0.48,
@@ -875,9 +880,12 @@ def ridge_frame(pad, eye, tgt, fov, t=0, size=(640, 448), lights=(), pools=(), r
         pass
     _ridge_sky(r, t)
     r.begin()
+    _look.scene(r, "m8_ridge")
     ld = r.light.dir
-    r.set_sun_shadow((-ld[0], -ld[1], -ld[2]), (pad[0], 0.0, pad[2]), 34.0,
-                     k=0.50, col=(0.10, 0.14, 0.24), depth_span=72.0)
+    r.spot_shadows = shadows
+    if shadows:
+        r.set_sun_shadow((-ld[0], -ld[1], -ld[2]), (pad[0], 0.0, pad[2]), 34.0,
+                         k=0.50, col=(0.10, 0.14, 0.24), depth_span=72.0)
     r.volumetrics = 0.85
     r.char_pop = 0.28
     r.wetness = 0.26

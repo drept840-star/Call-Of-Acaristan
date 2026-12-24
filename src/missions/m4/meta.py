@@ -107,6 +107,11 @@ M4_REGEN_RATE = 0.35            # hp per frame once regen starts
 M4_SPARE_CAP = 8                # spare mags per gun
 M4_RACK_AMMO_GAP = 480          # frames per free mag while standing at the rack (8 s)
 M4_SQUAD_DOWN = 420             # frames a hit squad member stays down before getting up
+# tone -> {wave: ally damage}. Biribel has to carry the first waves; the four
+# civilians need the bigger cut because there are more of them shooting.
+M4_ALLY_EARLY = {0: {1: 0.5, 2: 0.65}, 1: {1: 0.25, 2: 0.4}}
+M4_IDLE_FRAMES = 900          # contact frames without a shot, a bottle or a build
+M4_IDLE_ALLY = 0.5            # squad damage past that: they cannot hold it alone
 M4_COVER_DMG = 0.55             # damage taken by an ally settled at his cover post
 M4_REVIVE_WINDOW = 600          # frames to reach a downed Vasile (10 s)
 M4_REVIVE_HOLD = 120            # hold E for 2 s
@@ -126,6 +131,10 @@ M4_REPAIR_COST = 1
 M4_BAR_FIRE_MUL = 0.5            # rifle rounds only chip a barricade
 M4_SITE_RADIUS = 80             # how close Biribel stands to build or repair
 M4_RUNNER_SUPPLY = 3            # MAG runners bring timber before waves 2-5
+M4_CLEAR_SUPPLY = 3             # waves 1-4 cleared before their window closes
+M4_SUPPLY_DROP = 0.12           # chance a dead loyalist leaves one load behind
+M4_SUPPLY_DROP_CAP = 14
+M4_BOTTLE_CAP = 4               # molotovs carried
 M4_JAMMER_COUNTDOWN = 600       # 10 s from install to the first wave
 
 # Siege. Waves come from content/m4/waves.json; the arrest beats run on the

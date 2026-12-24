@@ -16,7 +16,7 @@ Change a look in ``figure_kit.SPECS`` and both renderers follow.
 from .figure_kit import SPECS as SPECS_2D
 
 __all__ = ["spec3d", "humanoid3d", "third_person_rifle", "rifle_asset", "ak74_asset",
-           "weapon_asset", "RIFLE_ASSETS", "CAST3D_ALIASES",
+           "weapon_asset", "RIFLE_ASSETS", "CAST3D_ALIASES", "GEORGE",
            "put_maru_gunship", "maru_gunship_info"]
 
 _BASE_H = 258.0          # 2D height that maps to Humanoid scale 1.0
@@ -25,6 +25,13 @@ _BUCKLE = (174, 155, 106)
 _HAIR = {"curly": "curly", "crop": "crop", "slick": "slick", "swept": "swept",
          "mop": "mop", "messy": "mop", "bald_white": "bald",
          "shag": "shag", "fringe": "fringe", "spiky": "spiky"}
+# George, the guard from the Shorts and M1's side door. A finished 3D spec: he has
+# no 2D figure_kit entry. tools/shorts_kit/cast.py reads it from here.
+_SOOT = (20, 21, 32)
+GEORGE = dict(skin=(223, 157, 107), hair=(69, 32, 21), hair_style="crop", iris=(50, 84, 66), ears=True,
+              jacket=(53, 92, 136), vest=(28, 48, 80), pants=(28, 48, 80), boots=_SOOT, moustache=(70, 32, 18),
+              brow_t=4, detail="hd", collar=True, cap=(28, 48, 80), cap_badge=(255, 189, 42), cap_band=_SOOT,
+              belt=_SOOT, buckle=(183, 113, 36), accent=(255, 189, 42), glove=(42, 31, 24))
 # story names -> figure_kit keys
 CAST3D_ALIASES = {"retardovici": "president"}
 

@@ -21,6 +21,7 @@ import numpy as np
 import pygame
 
 from core.config import WIDTH, HEIGHT, audio, font_dialogue, font_speaker, font_prompt
+from engine3d import look as _look
 from engine3d import (Humanoid, Light, POSES, Renderer, blend, box, clamp, disc_xz,
                       ease_in_out, ease_out, lerp, m_apply, m_mul, mix_col,
                       mouth_flap, os12_mesh, pose_crawl, pose_drag, pose_run,
@@ -1164,6 +1165,7 @@ class SniperCinematic:
             hy = r.horizon_y()
             surf.blit(self.sky, (0, int(hy) - self.sky_hy))
         r.begin()
+        _look.scene(r, "m2_dusk")
         if is_gl:
             r.set_sun_shadow(SET.DUSK_LIGHT["direction"], (0.0, 0.0, 14.0), 34.0,
                              k=0.45, col=(0.14, 0.16, 0.26))

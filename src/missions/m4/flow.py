@@ -507,6 +507,7 @@ def start_m4(preserve_timer=False, preserve_tone=False, keep_snaps=False):
     STATE.m4_door_fade = 0
     STATE.m4_mag_drops = 0
     STATE.m4_bandage_drops = 0
+    STATE.m4_supply_drops = 0
     STATE.m4_regen_wait = 0
     STATE.m4_last_hp = 0
     STATE.m4_rack_ammo_t = 0
@@ -627,18 +628,21 @@ def _fortify_objective():
         _set_objective("Barricade the doors and windows (hold E), then talk to Maru in the entry hall.")
 
 
-def start_mission4_station_checkpoint(preserve_timer=False, keep_snaps=True):
-    """Resume inside the radio station at the top of the fortify stage."""
+def start_mission4_station_checkpoint(preserve_timer=False, keep_snaps=True, briefing=True):
+    """Resume inside the radio station at the top of the fortify stage.
+    The siege restart passes briefing=False: nobody is boarding up by then."""
     snap = _m4_siege.SNAPS.get("station")
+    STATE._skip_m4_intro_radio = True     # that line belongs to the street
     start_m4(preserve_timer=preserve_timer, preserve_tone=True, keep_snaps=keep_snaps)
     _station_world(vasile_hp=snap["vasile_hp"] if snap else None)
     if snap:
         STATE.m4_supply = snap["supply"]
         STATE.m4_vasile_downs = snap["downs"]
     _fortify_objective()
-    _radio("VASILE: Station's ours for now. Board it up - Maru's in the entry hall.",
-           color=C_VASILE, duration=340, mark="station_checkpoint",
-           valid=_maru_not_in_room)
+    if briefing:
+        _radio("VASILE: Station's ours for now. Board it up - Maru's in the entry hall.",
+               color=C_VASILE, duration=340, mark="station_checkpoint",
+               valid=_maru_not_in_room)
     return STATE.player
 
 
@@ -648,7 +652,7 @@ def start_mission4_tower_checkpoint(preserve_timer=False):
     With no snapshot (dev boot) the meet is taken as done, the squad armed and
     the clock put just before wave 1."""
     snap = _m4_siege.latest()
-    start_mission4_station_checkpoint(preserve_timer=preserve_timer)
+    start_mission4_station_checkpoint(preserve_timer=preserve_timer, briefing=False)
     STATE.m4_dialogue_done = True
     STATE.m4_jammer_installed = True
     STATE.m4_siege_active = True
