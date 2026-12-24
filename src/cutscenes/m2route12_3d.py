@@ -345,7 +345,7 @@ def _draw_broadcast_3d(surface, t):
     # Subtle television camera push onto active speaker
     tx = 0.58 if bal_talking else -0.45
     eye = (tx * 0.45, 1.82, -1.75 + 0.55 * u)
-    tgt = (tx * 0.55, 1.62, 2.6)
+    tgt = (tx * 0.55, 1.90, 2.6)      # headroom: the top banner covers 30 px
     _m5.set_cam(r, t, eye, tgt, 42, hh=0.008, seed=71)
     buf.fill((16, 14, 22))
     r.begin()
@@ -378,9 +378,9 @@ def _draw_broadcast_3d(surface, t):
     surface.blit(top_bar, (frame.x, frame.y))
     hdr = font_terminal.render("ACARISTAN STATE TELEVISION // SPECIAL ADDRESS - ROUTE 12",
                                True, (244, 232, 218))
-    surface.blit(hdr, (frame.x + 14, frame.y + 5))
+    surface.blit(hdr, (frame.x + 8, frame.y + 5))
     if (int(t) // 420) % 2 == 0:
-        pygame.draw.circle(surface, (255, 76, 66), (frame.right - 64, frame.y + 15), 5)
+        pygame.draw.circle(surface, (255, 76, 66), (frame.right - 58, frame.y + 15), 4)
     live = font_terminal_small.render("LIVE", True, (255, 224, 210))
     surface.blit(live, (frame.right - 50, frame.y + 7))
     # Lower-third breaking chyron

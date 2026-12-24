@@ -31,12 +31,12 @@ Measuring rule for every "60 fps" proof: `python tools/frame_check.py <scene>` (
 - [x] **6. Fights stay clean in the new light.** Muzzle flashes, molotovs, fire and explosions do not burn out to white, rings and HUD stay readable.
   - Files: `src/engine3d/look.py`, `src/engine3d/gl_post.py`, `src/engine3d/gl_sprites.py`, `src/missions/m2/draw.py`, `src/missions/m2/draw3d.py`.
   - Proof: stills of an M4 wave with a molotov and an M2 blast; pure white covers under 1.5% of the frame outside the fire itself; `python tools/frame_check.py m4` with the siege running passes.
-- [ ] **7. The M7 farm and M6 yard change as clearly as the top-down missions.** Stronger moon with real shadows, warm windows, truck lights and lamps on the ground, edge light on the player. **Owner judges both here.**
+- [x] **7. The M7 farm and M6 yard change as clearly as the top-down missions.** Stronger moon with real shadows, warm windows, truck lights and lamps on the ground, edge light on the player. **Owner judges both here.**
   - Files: `src/cutscenes/m7world3d.py` (`LOOKS["raid"]`, `raid_pools`), `src/missions/m7/raid3d.py`, `src/missions/m6/yard3d.py`, `src/missions/m6/palette3d.py`.
   - Proof: before/after stills at the same moment; `python tools/frame_check.py raid yard` passes.
-- [ ] **8. The other 3D scenes match.** M0 depot, M2 sniper, M6 train, M7 farm chapters, and M8 trap, chase, kill, mansion, flight, ridge.
+- [x] **8. The other 3D scenes match.** M0 depot, M2 sniper, M6 train, M7 farm chapters, and M8 trap, chase, kill, mansion, flight, ridge.
   - Proof: one still each, before/after; `python tools/frame_check.py all` passes.
-- [ ] **9. Cutscenes match.** Faces stay readable, and a cut into gameplay does not jump in brightness.
+- [x] **9. Cutscenes match.** Faces stay readable, and a cut into gameplay does not jump in brightness.
   - Files: `src/cutscenes/*3d.py` light set-ups, `src/cutscenes/post3d.py`.
   - Proof: a sheet with one frame per film, and film-to-gameplay pairs side by side.
 - [ ] **10. Multiplayer matches, and 75 fps works.** First the arena view, with both teams equally visible on every map. Then a "Frame rate: 60 / Screen" setting: the game still thinks in 60 steps a second, and the drawing glides between them for the camera, characters and bullets.
@@ -152,7 +152,10 @@ Owner taste on record (project memory):
 - Step 9: 211 cutscene shots rendered without errors with the look off and on; none has more than 1.5% pure white. Film-to-game brightness is closer than before in M6 (32 to 20 before, 48 to 49 after) and M7 (54 to 60, 77 to 78). The M1 breach film uses the top-down renderer and got the strong edge light, so it now uses the softer one. Sheets: `look_step9_films.png`, `look_step9_film_to_game.png`, `look_step9_m1_breach.png`. Not covered: `m3vent3d.py` and `m3archives3d.py`, written by another session the same evening.
 - Step 10, arena: all seven maps have an entry; figures of both teams get the same lift. Sheet: `previews/look_step10_multiplayer.png`.
 - Step 10, frame rate: the setting is Video > Frame Rate (60 FPS by default, or SCREEN). It covers top-down play in M1-M6. First and third person 3D scenes, cutscenes, menus and online matches keep 60, because each moves its own camera and would judder without blending of its own. Measured in the real loop without a window: M1 59.8 to 74.3 fps, M4 60.0 to 73.1; the player moves an even 4 px per frame in M1. Game results are the same as before the change in all five replays (compared with a fresh recording: the stored `baseline_v2` already differed from the first second before the change).
-- Step 11: full smoke test 180 of 180, 102 related unit tests pass. `check_boundaries.py` still 108 against 106, as before this work. The golden pictures use the software renderer, which the look does not touch; they were stale before (M1 41, M4 28) and are not re-recorded without the owner's yes.
+- Step 11: full smoke test 180 of 180, 102 related unit tests pass. `check_boundaries.py` still 108 against 106, as before this work. The golden pictures use the software renderer, which the look does not touch; all 393 fail, and all 393 fail the same way on an untouched copy of commit 6668f34, so the set was already out of date. Not re-recorded without the owner's yes. `ae_golden.py verify` writes into tracked files in `tests/golden/_verify`; restore them afterwards.
+- Timings for steps 7-10: all 32 scenes passed `tools/frame_check.py` in two rounds with the look on (250 frames each, other sessions using 25-50% of the processor). Round 1 needed repeats for flight-road, ridge, trap, m2-sniper, m1, m3, m3-comms and m4; round 2 passed everything first time except mansion, which gave no result once and passed when repeated. Closest to the limit: ridge 16.6 and 16.1, trap 16.1 and 16.2, flight-road 13.2 and 16.1 ms p99.
+- Arena maps, draw time only: five are at 9-15 ms p99. `north_customs` and `press_house` swing between 14 and 21 ms with the look off and on alike, measured while the PC was busy. In the last calmer run they reached 14.3 and 16.5, then 14.2 and 14.8 with the look on. This is drawing only, not a full online match.
+- 75 fps in M2, M3, M5 and M6 customs: 74.0 to 75.0 in the real loop. The replay comparison was made before the last small fix (a check that keeps the M6 yard, train and M2 sniper at 60) and not repeated after it. Step 10 stays open until the owner has felt it on the 75 Hz screen.
 
 ## TL;DR
 The game looks muddy because everything is darkened twice and lamps can't really shine. This plan makes the lamps shine for real, gets the two slow M8 scenes up to speed, and then lets the game run at your screen's 75 fps.
@@ -164,6 +167,6 @@ The game looks muddy because everything is darkened twice and lamps can't really
 - Each mission keeps its own colours, so M1, M4 and M6 won't look alike.
 - Cutscenes and multiplayer get the same light, so nothing jumps when a scene changes.
 - Fire and explosions are tuned so they don't turn into white blobs in the stronger light.
-- The game stops at 60 fps. After this, a setting lets it run at 75, with smoother movement in between.
+- The game stops at 60 fps. After this, a setting (Video > Frame Rate > SCREEN, off until you switch it on) lets the top-down missions run at 75, with smoother movement in between. The first-person and third-person scenes, cutscenes and online matches stay at 60.
 - A new speed check, which you won't notice, tests every scene so a slow one can't slip through.
 - Low quality and phones stay as they are, and enemies behave exactly as before.
