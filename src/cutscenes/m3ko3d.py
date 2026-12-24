@@ -10,7 +10,7 @@ from engine3d import look as _look
 import pygame
 
 from core.config import HEIGHT, SCENE_TOP, WIDTH
-from cutscenes.cast3d import humanoid3d
+from cutscenes.cast3d import film_failed, humanoid3d
 
 SCENES = ("m3_ko_charge", "m3_ko_stairwell", "m3_ko_aperture", "m3_ko_van")
 TOP, BOTTOM = SCENE_TOP + 6, HEIGHT - 158
@@ -425,5 +425,5 @@ def draw(scene, surface, t):
         _draw(scene, surface, max(0.0, float(t)))
         return True
     except Exception as exc:
-        _cache["failed"], _cache["err"] = True, exc
+        film_failed(_cache, exc, scene)
         return False

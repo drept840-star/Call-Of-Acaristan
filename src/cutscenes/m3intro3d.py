@@ -73,7 +73,9 @@ def _set(key, fog, fs, fe, builder):
     return _S["sets"][key]
 
 
-def _build_cell(r):
+def _build_cell(r, breached=False):
+    """``breached``: the same room after Volkov's charge (m3chair3d brings its
+    own chair, wall and door)."""
     from engine3d.core import box, quad_xz
     from cutscenes.ps2mat import mesh as textured
 
@@ -83,7 +85,7 @@ def _build_cell(r):
     # Cold concrete floor, ceiling & walls (subdivided for near-clip safety)
     bake(quad_xz(-3.4, -3.0, 3.4, 4.4, 0.0, (44, 47, 48), seg=0.9))
     bake(box(6.8, 0.16, 7.4, (36, 39, 41), center=(0.0, 3.16, 0.7), seg=1.0))
-    for side in (-1, 1):
+    for side in (-1,) if breached else (-1, 1):
         bake(box(0.20, 3.2, 7.4, (50, 54, 56), center=(side * 3.3, 1.6, 0.7), seg=0.9))
         bake(box(0.06, 0.96, 7.3, (30, 38, 40), center=(side * 3.18, 0.48, 0.7), seg=0.9))
     bake(box(6.8, 3.2, 0.22, (46, 50, 53), center=(0.0, 1.6, 4.3), seg=0.9))
@@ -104,27 +106,31 @@ def _build_cell(r):
     bake(box(0.95, 0.015, 0.32, (22, 24, 26), center=(0.0, 0.008, 2.7)))
     bake(box(1.25, 0.03, 1.15, (28, 28, 28), center=(-0.65, 0.015, 1.55)))
 
-    # Bolted steel interrogation chair at (-0.65, 0.0, 1.55), facing +x / slightly forward
-    cx, cz = -0.65, 1.55
-    bake(box(0.64, 0.08, 0.62, (42, 42, 40), center=(cx, 0.48, cz)))
-    for dx in (-0.28, 0.28):
-        for dz in (-0.26, 0.26):
-            bake(box(0.07, 0.48, 0.07, (32, 32, 30), center=(cx + dx, 0.24, cz + dz)))
-            bake(box(0.14, 0.04, 0.14, (58, 56, 52), center=(cx + dx, 0.03, cz + dz)))
-    # Tall steel chair back + headrest brace
-    bake(box(0.64, 0.96, 0.09, (36, 36, 35), center=(cx, 0.96, cz + 0.28)))
-    bake(box(0.46, 0.22, 0.12, (26, 26, 26), center=(cx, 1.32, cz + 0.24)))
-    # Wide bolted steel arm rails aligned directly under Biribel's seated forearms
-    for sx in (-1, 1):
-        bake(box(0.26, 0.09, 0.78, (44, 44, 42), center=(cx + sx * 0.36, 0.71, cz - 0.13)))
-        bake(box(0.08, 0.71, 0.08, (32, 32, 30), center=(cx + sx * 0.42, 0.355, cz - 0.40)))
-        bake(box(0.14, 0.04, 0.14, (58, 56, 52), center=(cx + sx * 0.42, 0.03, cz - 0.40)))
+    if not breached:
+        # Bolted steel interrogation chair at (-0.65, 0.0, 1.55), facing +x / slightly forward
+        cx, cz = -0.65, 1.55
+        bake(box(0.64, 0.08, 0.62, (42, 42, 40), center=(cx, 0.48, cz)))
+        for dx in (-0.28, 0.28):
+            for dz in (-0.26, 0.26):
+                bake(box(0.07, 0.48, 0.07, (32, 32, 30), center=(cx + dx, 0.24, cz + dz)))
+                bake(box(0.14, 0.04, 0.14, (58, 56, 52), center=(cx + dx, 0.03, cz + dz)))
+        # Tall steel chair back + headrest brace
+        bake(box(0.64, 0.96, 0.09, (36, 36, 35), center=(cx, 0.96, cz + 0.28)))
+        bake(box(0.46, 0.22, 0.12, (26, 26, 26), center=(cx, 1.32, cz + 0.24)))
+        # Wide bolted steel arm rails aligned directly under Biribel's seated forearms
+        for sx in (-1, 1):
+            bake(box(0.26, 0.09, 0.78, (44, 44, 42), center=(cx + sx * 0.36, 0.71, cz - 0.13)))
+            bake(box(0.08, 0.71, 0.08, (32, 32, 30), center=(cx + sx * 0.42, 0.355, cz - 0.40)))
+            bake(box(0.14, 0.04, 0.14, (58, 56, 52), center=(cx + sx * 0.42, 0.03, cz - 0.40)))
 
     # Back wall: one-way observation mirror (left) + glowing State Address monitor (right)
     bake(box(2.35, 1.24, 0.10, (24, 26, 30), center=(-1.25, 1.85, 4.18)))
     bake(box(2.15, 1.04, 0.04, (14, 20, 26), center=(-1.25, 1.85, 4.12)))
     # Wall monitor housing & glowing crimson screen
     bake(box(1.42, 0.96, 0.36, (20, 22, 26), center=(1.42, 2.02, 4.02)))
+    if breached:                              # the State Address has gone off air
+        bake(box(1.24, 0.78, 0.04, (12, 14, 16), center=(1.42, 2.02, 3.82)))
+        return
     bake(box(1.24, 0.78, 0.04, (118, 24, 24), center=(1.42, 2.02, 3.82), emissive=True))
     bake(box(1.10, 0.12, 0.05, (218, 72, 58), center=(1.42, 1.72, 3.80), emissive=True))
 

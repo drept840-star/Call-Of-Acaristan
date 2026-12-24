@@ -3363,8 +3363,6 @@ def handle_interact():
                 _ARCHIVE_EXIT_ROW * TILE_SIZE + TILE_SIZE // 2,
             )
             if _near(exit_pos, radius=TILE_SIZE * 0.9):
-                _build_archives_world()
-                STATE.m3_archives_transition_prebuilt = True
                 STATE.mission3_stage = STAGE_ARCHIVES_TRANSITION
                 STATE.mission_phase = "m3_archives_transition"
                 STATE.request_archives_transition_cutscene = True
@@ -3386,7 +3384,7 @@ def handle_interact():
             return
         if getattr(STATE, "m3_vostral_acquired", False):
             if _near(_archives_exit_pos(), radius=TILE_SIZE * 0.9):
-                _start_kill_order_phase()
+                _start_kill_order_phase(film=True)
                 return
 
     from missions.m3.meta import STAGE_BROADCAST as _STAGE_BCAST

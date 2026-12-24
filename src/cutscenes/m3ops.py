@@ -1212,10 +1212,27 @@ def _staged_service_take(scene, fallback):
     return draw
 
 
+def _staged_k9_take(scene, fallback):
+    def draw(surface, t):
+        from cutscenes import m3k9pickup3d  # lazy: optional 3D stack, no facade cycle
+        if not m3k9pickup3d.draw(scene, surface, t):
+            fallback(surface, t)
+    return draw
+
+
+def _staged_chair_take(scene):
+    def draw(surface, t):
+        from cutscenes import chair, m3chair3d  # lazy: optional 3D stack, no facade cycle
+        if not m3chair3d.draw(scene, surface, t):
+            getattr(chair, "_draw_" + scene)(surface, t, clock_is_ms=True)
+    return draw
+
+
 _register_takes({
-    "k9_wall_stand": _draw_k9_wall_stand,
-    "k9_firstperson_grab": _draw_k9_firstperson_grab,
-    "k9_ready_check": _draw_k9_ready_check,
+    **{scene: _staged_chair_take(scene) for scene in ("cb_strain", "cb_crack", "cb_grab", "cb_ready")},
+    "k9_wall_stand": _staged_k9_take("k9_wall_stand", _draw_k9_wall_stand),
+    "k9_firstperson_grab": _staged_k9_take("k9_firstperson_grab", _draw_k9_firstperson_grab),
+    "k9_ready_check": _staged_k9_take("k9_ready_check", _draw_k9_ready_check),
     "m3_service_door_transition": _staged_service_take("m3_service_door_transition", _draw_m3_service_door_transition),
     "m3_volkov_radio_call": _staged_service_take("m3_volkov_radio_call", _draw_m3_volkov_radio_call),
     "m3_radio_recovered": _staged_service_take("m3_radio_recovered", _draw_m3_radio_recovered),

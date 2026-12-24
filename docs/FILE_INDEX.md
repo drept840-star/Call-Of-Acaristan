@@ -109,7 +109,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 
 **`src/`**
 
-- `app.py` 5775 - Public: `handle_settings_event`, `trigger_transition`, `CutscenePlayer`, `start_cutscene`, `apply_display_mode`, `draw_slot_select_screen`, `start_briefing`, `finish_briefing`
+- `app.py` 5781 - Public: `handle_settings_event`, `trigger_transition`, `CutscenePlayer`, `start_cutscene`, `apply_display_mode`, `draw_slot_select_screen`, `start_briefing`, `finish_briefing`
 
 **`src/art/`**
 
@@ -171,8 +171,8 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 
 - `__init__.py` 46 - Package cutscenes - re-export facade.
 - `cast.py` 112 - cutscene cast sprites.
-- `cast3d.py` 483 - 3D (engine3d.Humanoid) looks derived from the 2D cast sheet.
-- `chair.py` 1303 - Split part. (no docstring)
+- `cast3d.py` 494 - 3D (engine3d.Humanoid) looks derived from the 2D cast sheet.
+- `chair.py` 1292 - Split part. (no docstring)
 - `death3d.py` 747 - Gameplay death falls for 3D guards (Mission 7 raid, Mission 6 yard).
 - `engine.py` 707 - Split part. Public: `draw_cutscene_scene`, `draw_typewriter_title`, `reset_dialogue_slide`, `draw_dialogue_box`, `draw_cinematic_subtitle`, `draw_film_caption`, `draw_volkov_dossier_overlay`
 - `figure_kit.py` 11 - cutscenes.figure_kit - deprecated path (RPE6 Phase 2, A-006): the kit is ``engine.anim``.
@@ -182,17 +182,20 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `m2route12_3d.py` 737 - route12_3d.py - engine3d takes for Mission 2's narrative cutscenes. (auto)
 - `m3archives3d.py` 488 - M3 Comms -> Archives: a lift ride, the lobby, and two faces in a door window. (auto)
 - `m3broadcast.py` 834 - Mission 3 - Kill Order -> Broadcast transition cinematic (Slice 5 -> 6).
-- `m3broadcast3d.py` 458 - Seekable 3D bridge from the loading dock to the state television studio.
+- `m3broadcast3d.py` 459 - Seekable 3D bridge from the loading dock to the state television studio.
 - `m3cell.py` 926 - Split part. (no docstring)
 - `m3cell_balaceanu_patch.py` 7 - (no docstring)
+- `m3chair3d.py` 400 - M3 chair break: the cell from the intro after the charge, and one steel strut. (auto)
 - `m3ending.py` 382 - Mission 3 finale cutscene (the Vostral read live on air).
 - `m3ending3d.py` 411 - m3ending3d.py - 3D engine3d takes for Mission 3's broadcast finale and 22:00 fail cut. (auto)
-- `m3intro3d.py` 457 - m3intro3d.py - 3D engine3d takes for Mission 3's cold-open interrogation intro. (auto)
+- `m3intro3d.py` 463 - m3intro3d.py - 3D engine3d takes for Mission 3's cold-open interrogation intro. (auto)
+- `m3k9pickup3d.py` 255 - M3 cell-block armory: Biribel takes the K-9 off its shadow board. (auto)
 - `m3ko.py` 674 - Mission 3 - Kill Order transition cinematic (Slice 5 cutscene rehaul, v2).
 - `m3ko3d.py` 429 - Kill Order intro: directed 3D breach, stairs, cover and empty-dock preview.
-- `m3ops.py` 1232 - Split part. (no docstring)
-- `m3staging.py` 398 - M3 service-exit bridge: one 3D set, four directed camera setups.
-- `m3vent3d.py` 581 - M3 vent escape: Biribel crawls the duct, shoves the grate and climbs out.
+- `m3ops.py` 1249 - Split part. (no docstring)
+- `m3staging.py` 399 - M3 service-exit bridge: one 3D set, four directed camera setups.
+- `m3vent3d.py` 582 - M3 vent escape: Biribel crawls the duct, shoves the grate and climbs out.
+- `m3vostral3d.py` 331 - M3 Archives vault: Biribel signs out the Vostral, without signing. (auto)
 - `m4aftermath.py` 750 - Mission 4 finale + intro cutscene art (The Aftermath).
 - `m4aftermath3d.py` 560 - m4aftermath3d.py - 3D engine3d takes for Mission 4's intro and ending cutscenes. (auto)
 - `m5decal.py` 108 - Sprite -> wall decal mesh for the M5 3D cutscenes.
@@ -601,14 +604,14 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 
 - `__init__.py` 100 - Package missions/m3 - re-export facade.
 - `components.py` 53 - Mission 3 entity components (RPE6 Phase 5, D4).
-- `draw.py` 8386 - Split part. Public: `draw_archives_transition_cinematic`, `draw_vostral_pickup_cinematic`, `game_draw`, `solid_walls_view`
+- `draw.py` 8411 - Split part. Public: `draw_archives_transition_cinematic`, `draw_vostral_pickup_cinematic`, `game_draw`, `solid_walls_view`
 - `draw3d.py` 1455 - Mission 3 in 2.5D: the five playable maps drawn in 3D over the 2D rules (off-screen fire-zone cull, HDR scoped off/restored).
-- `flow.py` 1962 - Split part. Public: `start_mission3`, `start_mission3_breakout_checkpoint`, `start_mission3_comms_checkpoint`, `start_mission3_archives_checkpoint`, `start_mission3_kill_order_checkpoint`, `start_mission3_broadcast_checkpoint`, `start_mission3_upload_checkpoint`
-- `interrog.py` 643 - Split part. (no docstring)
+- `flow.py` 1982 - Split part. Public: `start_mission3`, `start_mission3_breakout_checkpoint`, `start_mission3_comms_checkpoint`, `start_mission3_archives_checkpoint`, `start_mission3_kill_order_checkpoint`, `start_mission3_broadcast_checkpoint`, `start_mission3_upload_checkpoint`
+- `interrog.py` 644 - Split part. (no docstring)
 - `maps.py` 836 - Split part. (no docstring)
 - `meta.py` 584 - Split part. (no docstring)
-- `sweep.py` 1125 - Slice 5b-5d: the Kill Order sweep director, overwatch pin, Volkov extraction window and dock holdout.
-- `systems.py` 4237 - Split part. Public: `game_update`, `is_crafting_active`, `grant_k9_smg`, `start_black_ledger_debug`, `handle_interact`, `start_crafting`, `handle_crafting_event`, `handle_event`
+- `sweep.py` 1124 - Slice 5b-5d: the Kill Order sweep director, overwatch pin, Volkov extraction window and dock holdout.
+- `systems.py` 4235 - Split part. Public: `game_update`, `is_crafting_active`, `grant_k9_smg`, `start_black_ledger_debug`, `handle_interact`, `start_crafting`, `handle_crafting_event`, `handle_event`
 - `wings3d.py` 756 - Mission 3 wings in 2.5D: the comms wing, the archives, the kill order floor and the broadcast studio, for ``draw3d``.
 - `world.py` 2349 - Split part. (no docstring)
 
@@ -694,7 +697,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `__init__.py` 9 - Mission 7: Fallow Ground - re-export facade (load order = parts order).
 - `choice.py` 660 - Mission 7 beat 7 - Two Channels: Vasile's offer, Maru's reply, then the choice.
 - `colonel.py` 229 - Colonel Paie: the scarecrow easter egg on Bodi's farm.
-- `draw.py` 38 - Mission 7 - placeholder frame: title, stage label and the advance hint.
+- `draw.py` 41 - Mission 7 - placeholder frame: title, stage label and the advance hint.
 - `farmyard.py` 2639 - Mission 7 top-down farmyard.
 - `flow.py` 198 - Mission 7 - stage ladder, checkpoints, score cues and the outro handoff.
 - `goat_rescue.py` 3744 - Mission 7 beat 2: Bodi's escaped goat.

@@ -12,7 +12,7 @@ import os
 import pygame
 
 from core.config import HEIGHT, SCENE_TOP, WIDTH, font_location, font_location_sub
-from cutscenes.cast3d import humanoid3d, rifle_asset
+from cutscenes.cast3d import film_failed, humanoid3d, rifle_asset
 from engine.text import T as _T
 from engine3d import look as _look
 
@@ -484,5 +484,5 @@ def draw(scene, surface, t):
         _draw(scene, surface, max(0.0, float(t)))
         return True
     except Exception as exc:
-        _cache["failed"], _cache["err"] = True, exc
+        film_failed(_cache, exc, scene)
         return False

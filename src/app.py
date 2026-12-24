@@ -4105,7 +4105,13 @@ class _GameState_(GameState):
             return False
 
     def enter(self):
+        global _frozen_cx, _frozen_cy
         _apply_equipped_look()
+        if getattr(gc, "active_mission", "MISSION1") == "MISSION3":
+            from missions.m3 import flow as _m3_flow  # lazy: M3-only
+            if _m3_flow.land_transition():   # the fade-in must show the new wing
+                _frozen_cx, _frozen_cy = STATE.camera_x, STATE.camera_y
+                self._cam_interp_ready = False
         if getattr(gc, "active_mission", "MISSION1") == "MISSION0" \
                 and getattr(STATE, "m0_3d_active", False):
             try:

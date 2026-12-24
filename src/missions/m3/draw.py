@@ -196,14 +196,26 @@ def _scr(wx, wy, cam_x, cam_y, h=0.0):
     return wx - cam_x, wy - cam_y
 
 
+def _m3_view_stage():
+    """The stage whose wing is on screen. A handoff stage (and the finished
+    mission) keeps drawing the wing the player stands in while it fades."""
+    stage = getattr(STATE, "mission3_stage", STAGE_INTERROGATION)
+    if stage in (STAGE_VENT_CUTSCENE, STAGE_ARCHIVES_TRANSITION, STAGE_KO_TRANSITION,
+                 STAGE_BROADCAST_TRANSITION, STAGE_DONE):
+        return {"cell": STAGE_BREAKOUT, "comms": STAGE_COMMS, "archives": STAGE_ARCHIVES,
+                "killorder": STAGE_KILL_ORDER, "broadcast": STAGE_BROADCAST}[_m3_map_key()]
+    return stage
+
+
 def _m3_td3d_gate():
-    """2.5D runs on the five playable maps, each only in its own stage, and on
-    the cell block for Volkov's breach (the monitor POV before it stays 2D)."""
+    """2.5D runs on the five playable maps, each only in its own stage (or the
+    handoff out of it), and on the cell block for Volkov's breach (the monitor
+    POV before it stays 2D)."""
     grid = {STAGE_BREAKOUT: _m3_maps.MISSION3_CELL_MAP, STAGE_COMMS: _m3_maps.MISSION3_COMMS_MAP,
             STAGE_INTERROGATION: _m3_maps.MISSION3_CELL_MAP if _m3_flow._volkov_breach_t >= 0 else None,
             STAGE_ARCHIVES: _m3_maps.MISSION3_ARCHIVES_MAP,
             STAGE_KILL_ORDER: _m3_maps.MISSION3_KILL_ORDER_MAP,
-            STAGE_BROADCAST: _m3_maps.MISSION3_BROADCAST_MAP}.get(getattr(STATE, "mission3_stage", None))
+            STAGE_BROADCAST: _m3_maps.MISSION3_BROADCAST_MAP}.get(_m3_view_stage())
     return (grid is not None and _m3_maps.MISSION3_MAP is grid
             and not getattr(STATE, "m3_black_ledger_death_active", False))
 
@@ -5751,7 +5763,7 @@ def _game_draw_inner(fcx, fcy):
         _draw_black_ledger_death_overlay()
         return
 
-    stage_now = getattr(STATE, "mission3_stage", STAGE_INTERROGATION)
+    stage_now = _m3_view_stage()
 
     if stage_now == STAGE_COMMS:
         _game_draw_comms(fcx, fcy)
@@ -8372,7 +8384,20 @@ def _staged_archives_take(phase):
     def draw(surface, t):
         from cutscenes import m3archives3d  # lazy: optional 3D stack
         if not m3archives3d.draw("m3_archives_ingame_" + phase, surface, t):
+            if getattr(STATE, "mission3_stage", None) == STAGE_ARCHIVES_TRANSITION \
+                    and not getattr(STATE, "m3_archives_transition_prebuilt", False):
+                from missions.m3.world import _build_archives_world  # lazy: this take films the live wing
+                _build_archives_world()
+                STATE.m3_archives_transition_prebuilt = True
             draw_archives_transition_cinematic(surface, t, phase)
+    return draw
+
+
+def _staged_vostral_take(scene, phase):
+    def draw(surface, t):
+        from cutscenes import m3vostral3d  # lazy: optional 3D stack
+        if not m3vostral3d.draw(scene, surface, t):
+            draw_vostral_pickup_cinematic(surface, t, phase)
     return draw
 
 
@@ -8380,7 +8405,7 @@ _register_takes({
     "m3_archives_ingame_enter": _staged_archives_take("enter"),
     "m3_archives_ingame_join": _staged_archives_take("join"),
     "m3_archives_ingame_reveal": _staged_archives_take("reveal"),
-    "m3_vostral_case_open": lambda surface, t, _p="open": draw_vostral_pickup_cinematic(surface, t, _p),
-    "m3_vostral_take": lambda surface, t, _p="take": draw_vostral_pickup_cinematic(surface, t, _p),
-    "m3_vostral_confirm": lambda surface, t, _p="confirm": draw_vostral_pickup_cinematic(surface, t, _p),
+    "m3_vostral_case_open": _staged_vostral_take("m3_vostral_case_open", "open"),
+    "m3_vostral_take": _staged_vostral_take("m3_vostral_take", "take"),
+    "m3_vostral_confirm": _staged_vostral_take("m3_vostral_confirm", "confirm"),
 })

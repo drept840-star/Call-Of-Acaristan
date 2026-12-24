@@ -154,12 +154,15 @@ chair_break_shots = [
         "speaker": "BIRIBEL",
         "text": "Come on... break.",
         "min_ms": 4000,
+        "cues": [(350, "chair_drag", 0.40), (950, "rifle_handle", 0.16), (1450, "chair_drag", 0.46),
+                 (2050, "rifle_handle", 0.18), (2600, "chair_drag", 0.52), (3150, "rifle_handle", 0.20)],
     },
     {
         "scene": "cb_crack",
         "speaker": "",
         "text": "[ METAL SCREAMS. THE CHAIR LEG TEARS FREE. ]",
         "min_ms": 2200,
+        "cues": [(160, "chair_scrape_short", 0.60), (180, "door_rattle", 0.45), (620, "footstep_metal_1", 0.30)],
     },
     {
         "scene": "cb_grab",
@@ -172,6 +175,7 @@ chair_break_shots = [
         "speaker": "BIRIBEL",
         "text": "Volkov was right. I owe him one.",
         "min_ms": 3000,
+        "cues": [(1000, "rifle_handle", 0.28), (2070, "door_rattle", 0.36)],   # the palm, the armrest
     },
 ]
 
@@ -958,6 +962,26 @@ def _update_stage(keys):
         _update_broadcast_stage()
 
 
+_HOLDING_STAGES = (STAGE_VENT_CUTSCENE, STAGE_ARCHIVES_TRANSITION, STAGE_KO_TRANSITION,
+                   STAGE_BROADCAST_TRANSITION)
+
+
+def land_transition():
+    """Enter the stage behind a finished handoff film while the screen is black.
+
+    Updates stop during a fade, so without this the fade-in shows the wing the
+    player just left. Returns True when a stage was entered.
+    """
+    if getattr(STATE, "mission3_stage", None) not in _HOLDING_STAGES or STATE.player is None:
+        return False
+    _update_stage(None)
+    if STATE.mission3_stage in _HOLDING_STAGES:
+        return False                    # its film has not been taken yet
+    reset_camera_state()
+    _snap_camera_to(STATE.player.rect.center)
+    return True
+
+
 def _update_kill_order_stage():
     """Phase 5 runtime (5a): PA beats + objective ladder.
 
@@ -1404,11 +1428,8 @@ def _maybe_trigger_archives_handoff():
         _ARCHIVE_EXIT_ROW * TILE_SIZE + TILE_SIZE // 2,
     )
     if _near(exit_pos, radius=TILE_SIZE * 0.85):
-        # Prebuild the real Archives world before handing control to the cutscene.
-        # The transition renderer then uses the same map, props, characters, and
-        # enemy sprites as gameplay instead of a disconnected illustration.
-        _build_archives_world()
-        STATE.m3_archives_transition_prebuilt = True
+        # The Archives are built once the screen is black (land_transition), so
+        # the Comms Wing stays on screen while it fades out.
         STATE.mission3_stage = STAGE_ARCHIVES_TRANSITION
         STATE.mission_phase = "m3_archives_transition"
         STATE.request_archives_transition_cutscene = True
@@ -1420,8 +1441,7 @@ def _start_archives_phase():
         return  # idempotent
 
     _stop_m3_alarm()
-    # Normal entry prebuilds the Archives for the seamless in-engine cutscene.
-    # Checkpoint/debug entry can still call this function without a prebuilt map.
+    # The live-map fallback take builds the Archives early to film them.
     if not getattr(STATE, "m3_archives_transition_prebuilt", False):
         _build_archives_world()
     STATE.m3_archives_transition_prebuilt = False
@@ -1945,7 +1965,7 @@ def _update_archives_stage():
         _set_objective(f"Vostral secured ({tag}). North stairwell, exit before the sweep.")
         if STATE.player is not None and _near(_archives_exit_pos(), radius=TILE_SIZE * 0.85):
             if getattr(STATE, "mission3_stage", None) != STAGE_KO_TRANSITION:
-                _start_kill_order_phase(prebuild=True)
+                _start_kill_order_phase(film=True)
     elif not getattr(STATE, "m3_maru_contacted", False):
         if guards_left > 0:
             _set_objective(

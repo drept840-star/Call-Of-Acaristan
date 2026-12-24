@@ -394,5 +394,6 @@ def draw(scene, surface, t):
         _draw(scene, surface, max(0.0, float(t)))
         return True
     except Exception as exc:
-        _cache["failed"], _cache["err"] = True, exc
+        from cutscenes.cast3d import film_failed
+        film_failed(_cache, exc, scene)
         return False

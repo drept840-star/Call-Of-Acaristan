@@ -36,6 +36,17 @@ GEORGE = dict(skin=(223, 157, 107), hair=(69, 32, 21), hair_style="crop", iris=(
 CAST3D_ALIASES = {"retardovici": "president"}
 
 
+def film_failed(cache, exc, scene):
+    """A 3D take raised: its film stays 2D for this run, and says why on disk."""
+    cache["failed"], cache["err"] = True, exc
+    print(f"3D take {scene} failed, using 2D ({exc!r})")
+    try:
+        from engine.core import write_crash_report
+        write_crash_report("crash_reports/film3d", exc, extra={"scene": scene})
+    except Exception:
+        pass
+
+
 def _head_w(jaw):
     return 1.0 + max(0.0, jaw - 1.0) * 1.5 + min(0.0, jaw - 1.0) * 0.4
 

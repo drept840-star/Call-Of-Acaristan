@@ -222,6 +222,7 @@
   "m3.service_elevator_sealed": "SERVICE ELEVATOR // SEALED",
   "m3.service_exit": "SERVICE EXIT",
   "m3.service_record": "SERVICE RECORD",
+  "m3.sign_files_out": "SIGN FILES OUT",
   "m3.sharpen_the_chair_leg": "SHARPEN THE CHAIR LEG",
   "m3.signal_lock": "SIGNAL LOCK",
   "m3.speaker": "{speaker}:",

@@ -1013,9 +1013,8 @@ def _exfil(st):
     from missions.m3.world import _stop_m3_alarm
     _stop_m3_alarm()
     # Slice 5 -> Slice 6 handoff through the broadcast transition holding
-    # stage (mirrors the Archives -> KO prebuild pattern): the world stays put
-    # while the transition cutscene plays, then flow._update_stage lands the
-    # real STAGE_BROADCAST via _start_broadcast_phase().
+    # stage: the world stays put while the transition cutscene plays, then
+    # flow.land_transition enters STAGE_BROADCAST via _start_broadcast_phase().
     STATE.mission3_stage = STAGE_BROADCAST_TRANSITION
     STATE.mission_phase = "m3_broadcast_transition"
     if st["bailed"]:

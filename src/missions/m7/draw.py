@@ -7,7 +7,7 @@ from core.state import STATE
 from . import choice as _choice
 from . import farmyard as _farmyard
 from . import raid3d as _raid
-from .meta import MISSION7_TITLE, STAGE_ARRIVAL, STAGE_CHOICE, STAGE_LABELS, STAGE_RAID
+from .meta import FILM_TIMELINES, MISSION7_TITLE, STAGE_ARRIVAL, STAGE_CHOICE, STAGE_LABELS, STAGE_RAID
 
 
 def game_draw(surface=None, cx=0, cy=0):
@@ -29,6 +29,9 @@ def game_draw(surface=None, cx=0, cy=0):
         return
     if stage == STAGE_CHOICE:
         _choice.draw(target)
+        return
+    if stage in FILM_TIMELINES:          # only seen under the fade into its film
+        target.fill((0, 0, 0))
         return
     title = font_terminal.render("MISSION 7 - " + MISSION7_TITLE.upper(), True, (226, 214, 180))
     label = font_terminal.render(STAGE_LABELS.get(stage, stage.upper()), True, (150, 190, 110))

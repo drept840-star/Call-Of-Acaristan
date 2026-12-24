@@ -83,7 +83,7 @@ def _post_type_hold_frames(beat):
 
 
 
-def _start_kill_order_phase(force=False, prebuild=False):
+def _start_kill_order_phase(force=False, film=False):
     """Archives → Kill Order handoff (Slice 5a: real phase init).
 
     Builds the ground-floor world, trips the alarm, seeds the sweep/Volkov
@@ -92,7 +92,22 @@ def _start_kill_order_phase(force=False, prebuild=False):
 
     ``force=True`` is the checkpoint/dev-console path (skips the Vostral
     gate - the checkpoint grants the flag itself).
+    ``film=True`` only requests the handoff film; the floor is built when it
+    lands (``flow.land_transition``), so the Archives fade out, not the lobby.
     """
+    if film:
+        if not getattr(STATE, "m3_vostral_acquired", False):
+            return
+        # The lockdown siren starts HERE so the film carries it too.
+        try:
+            from missions.m3.world import _start_m3_alarm
+            _start_m3_alarm()
+        except Exception:
+            pass
+        STATE.mission3_stage = STAGE_KO_TRANSITION
+        STATE.mission_phase = "m3_ko_transition"
+        STATE.request_ko_transition_cutscene = True
+        return
     # Idempotence keys off the WORLD, not the stage: the dev console
     # set_stage path pre-sets mission3_stage before any world exists, so a
     # stage-based guard here silently skipped the build (audit 2026-09-19).
@@ -105,20 +120,6 @@ def _start_kill_order_phase(force=False, prebuild=False):
             return
         from missions.m3.world import _build_kill_order_world
         _build_kill_order_world()
-    if prebuild:
-        # Seamless in-engine cutscene handoff (mirrors the Archives
-        # transition): world exists, stage holds while the cutscene plays.
-        # The lockdown siren starts HERE so the cutscene carries the same
-        # audio bed on both entry paths (it is idempotent).
-        try:
-            from missions.m3.world import _start_m3_alarm
-            _start_m3_alarm()
-        except Exception:
-            pass
-        STATE.mission3_stage = STAGE_KO_TRANSITION
-        STATE.mission_phase = "m3_ko_transition"
-        STATE.request_ko_transition_cutscene = True
-        return
     if getattr(STATE, "mission3_stage", None) == STAGE_KILL_ORDER:
         return   # already in the KO world (flag survives STATE.reset)
     STATE.mission3_stage = STAGE_KILL_ORDER

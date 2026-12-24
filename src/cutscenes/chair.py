@@ -1289,15 +1289,4 @@ def _draw_cb_ready(surface, t_value, *args, clock_is_ms=False, **kwargs):
     _cb_finish(s, t)
 
 
-# RPE6 Phase 2 (A-003 take registry): the cutscene scene ids this module owns.
-# cutscenes.engine.draw_cutscene_scene finds them through core.cutscene_registry
-# instead of importing this module by name (boundary rule 4 / W1).
-from core.cutscene_registry import register_scene_renderers as _register_takes  # noqa: E402
-import functools  # noqa: E402
-
-_register_takes({
-    "cb_strain": functools.partial(_draw_cb_strain, clock_is_ms=True),
-    "cb_crack": functools.partial(_draw_cb_crack, clock_is_ms=True),
-    "cb_grab": functools.partial(_draw_cb_grab, clock_is_ms=True),
-    "cb_ready": functools.partial(_draw_cb_ready, clock_is_ms=True),
-})
+# The cb_* scene ids are registered by cutscenes.m3ops: 3D film first, these as fallback.

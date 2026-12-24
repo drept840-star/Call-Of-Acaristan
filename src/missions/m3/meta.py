@@ -357,7 +357,7 @@ broadcast_transition_shots = _timelines.shots("m3.broadcast_transition", broadca
 # physical dossier before Vasile confirms it over radio.
 vostral_pickup_shots = [
     {"scene": "m3_vostral_case_open", "speaker": None, "text": None,
-     "hide_caption": True, "auto_advance": True, "min_ms": 1300,
+     "hide_caption": True, "auto_advance": True, "min_ms": 1900,
      "lighting": (6, 8, 10)},
     {"scene": "m3_vostral_take", "speaker": "BIRIBEL",
      "text": "The Vostral. The record they buried.",
