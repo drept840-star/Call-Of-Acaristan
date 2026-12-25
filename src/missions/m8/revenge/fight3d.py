@@ -19,7 +19,7 @@ import math
 
 import pygame
 
-from core.config import HEIGHT, SCENE_BOT, SCENE_TOP, WIDTH, draw_vignette
+from core.config import HEIGHT, SCENE_BOT, SCENE_TOP, WIDTH
 from core.state import STATE
 from cutscenes import m6fx3d as _fx
 from cutscenes import m6world3d as _w
@@ -30,6 +30,7 @@ from engine3d.hold import solve_arm_safe
 from game import fpv3d as _fpv
 from missions.m7 import raid3d as R
 
+from . import bridge as B
 from . import chase3d as C
 from . import chase_set as CS
 from . import fight_brain as FB
@@ -407,6 +408,17 @@ class FightScene(T.TrapScene):
         cue = {"barrier": "fight", "dark": "fight_dark", "tractor": "fight_drive", "sign": "fight_drive", "stand": "fight_idle"}.get(self.phase, "gantry")
         self._snd("bed", cue)
 
+    def score(self):
+        """What the band plays: it stops for the blackout, and for the sign."""
+        if self.phase == "barrier" and self.out_at is not None and self.t > self.out_at - 0.4:
+            return None
+        if self.phase == "sign" and self.sign_t > RIP - 0.5:
+            return None
+        if self.phase == "clear" and self.t - self._phase_at < 3.0:
+            return None
+        return {"barrier": "rev_ambush", "dark": "rev_hunted", "tractor": "rev_tractor", "sign": "rev_tractor",
+                "stand": "rev_stand"}.get(self.phase, "rev_ladder")
+
     def update(self, keys=None):
         if not self._active or self.paused:
             return
@@ -428,6 +440,8 @@ class FightScene(T.TrapScene):
         if not self._active or self.dying:
             return
         self.sniper_locked = self.brain.sniper["lock"] > 0.12
+        if STATE.player is not None and STATE.player.hp < 0.3 * self.hp_max():
+            self._snd("heartbeat")
         self.handoff = min(HANDOFF_S, self.handoff + dt)
         self.glow = max(0.0, self.glow - dt * 0.55)
         out = self.phase == "barrier" and self.out_at is not None and self.t > self.out_at
@@ -652,6 +666,7 @@ class FightScene(T.TrapScene):
                 self.sparks.append((self.t, (-5.1, S.CATWALK_Y + 0.08, 58.0)))
         elif key == "rip":
             self._snd("crash", -0.3)
+            self._snd("collapse", -0.3)
             one("m8_creak", 0.75)
             for x in (-11.3, -5.1, -1.8, 3.0, 5.7, 10.1):
                 self.sparks.append((self.t, (x, S.CATWALK_Y + 0.25, 58.1)))
@@ -863,7 +878,7 @@ class FightScene(T.TrapScene):
         self.marker_screen = self._project(r, (x, S.CATWALK_Y + 1.6 if self.phase == "catwalk" else 1.6, z)) if x is not None else None
         overlay = (lambda rr: _fpv.draw_overlay(rr, vm, tm, scene_lights=lights, ambient_tint=(0.70, 0.72, 0.90))) if vm is not None else None
         S.present(r, surface, overlay_fn=overlay)
-        draw_vignette(surface)
+        S.vignette(surface)
         if self.handoff >= 0.45:                # the film's last frame has no HUD on it
             HUD.draw(surface, self)
 
@@ -876,7 +891,7 @@ class FightScene(T.TrapScene):
         turn = rot_y(tr["yaw"])
         I._put(r, "wear", I._fender_wear, put(I.FENDER), turn)
         hop = math.exp(-(self.t - self.rattle) * 7.0) if self.t - self.rattle < 1.0 else 0.0
-        for i in range(3):                      # they have come this far on a mudguard
+        for i in range(0 if self.phase in ("climb", "catwalk") else 3):       # they have come this far on a mudguard; now they are in his pocket
             up = 0.012 * hop * abs(math.sin(tm * 0.05 + i))
             I._put(r, ("shell", i), lambda i=i: P.shell(I.NAMES[i]), put((I.FENDER[0] + 0.052 * i, I.FENDER[1] + up, I.FENDER[2])), turn, bias=-1.0)
         if tr["on"]:
@@ -914,10 +929,15 @@ class FightScene(T.TrapScene):
             r.add_humanoid(I._sniper_hum(), dict(POSES["dead_front"]), REST, 150.0, rifle_on=False)
         cam = getattr(r, "cam", (0.0, 0.0, 0.0))
         if math.dist(cam, (I.CRATE[0], S.CATWALK_Y, I.CRATE[1])) < 16.0:
+            if self.phase in ("climb", "catwalk"):       # poured, and on the rail between them
+                B.crate(r)
+                B.rail_things(r, tm)
+                return
             top, (x, z) = S.CATWALK_Y + 0.46, I.CRATE
             I._put(r, "crate", lambda: S._asset("ammo_crate"), (x, S.CATWALK_Y, z), rot_y(94.0))
             I._put(r, ("cupB", 12), lambda: P.cup("BIRIBEL", 1.0), (x - 0.02, top, z - 0.13), rot_y(88.0))
             I._put(r, "flask", lambda: P.thermos(cap=False), (x + 0.10, top, z + 0.14))
+            B.radio(r, (x - 0.13, top, z + 0.05))
             I._steam(r, (x - 0.02, top + 0.09, z - 0.13), tm, 41)
 
     def _watching(self):
@@ -937,7 +957,7 @@ class FightScene(T.TrapScene):
             poses = self._meshes["sip"] = tuple(
                 solve_arm_safe(hum, dict(base, head_p=p), I.WATCH_AT, 180.0, "l", h, margin=0.0)
                 for p, h in ((7, (x + 0.26, y + 1.16, z - 0.34)), (-2, (x + 0.03, y + 1.60, z - 0.27))))
-        met = self.phase == "catwalk"
+        met = self.phase in ("climb", "catwalk")
         t = (self.sign_t - CALM) if self.phase == "sign" else (self.t - 5.0) % 11.0      # a sip every eleven seconds, whatever happens
         sip = _ease(clamp((t - 0.6) / 0.6, 0.0, 1.0)) * (1.0 - _ease(clamp((t - 2.0) / 0.6, 0.0, 1.0))) if not met else 0.0
         pose = dict(POSES["stand"]) if met else blend(poses[0], poses[1], sip)
@@ -1061,7 +1081,7 @@ class FightScene(T.TrapScene):
                    (3.05 - 0.12 * u, S.CATWALK_Y + 0.045 + hop, 57.95 - 0.70 * u), m_mul(rot_y(900.0 * u), rot_x(700.0 * u * (1.0 - u))))
         self._draw_fx(r, tm)
         S.present(r, surface.subsurface((0, SCENE_TOP) + band))
-        draw_vignette(surface)
+        S.vignette(surface)
         surface.fill((0, 0, 0), (0, 0, WIDTH, SCENE_TOP))
         surface.fill((0, 0, 0), (0, SCENE_BOT, WIDTH, HEIGHT - SCENE_BOT))
         HUD.callouts(surface, self)

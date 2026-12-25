@@ -11,8 +11,6 @@ PIECES = {
     "procession": ("10_head_of_state", 0, 64, 0.8, 0.46, 3600),
     "glass": ("17_cold_marble", 14, 60, 0.5, 0.86, 13200),
     "absence": ("17_cold_marble", 0, 48, 1.5, 0.15, 1100),
-    "twelve": ("03_quiet_on_route_12", 0, 56, 1.0, 0.26, 5200),
-    "afterimage": ("13_wet_concrete", 8, 60, 0.5, 0.78, 9600),
     "four": ("12_gabi_seby_darius", 0, 48, 1.5, 0.12, 3400),
     "oath": ("10_head_of_state", 16, 48, 1.0, 0.33, 2100),
 }

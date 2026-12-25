@@ -1027,7 +1027,7 @@ class ChaseScene:
         if self.cp == 3:
             self._spawn_heli()
 
-        if self.cp == 0:
+        if self.cp == 0 and self._active:       # the films build silent copies of this scene, one per frame
             self.say(
                 "BODI",
                 "They're on us. The tyres, Biribel - shoot the tyres!",

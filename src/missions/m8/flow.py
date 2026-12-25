@@ -25,7 +25,7 @@ from .revenge import fight3d as _trap
 from . import m8_audio as _m8_audio
 
 # stage -> score cue when no scene owns the stage (the ENTER-stepped beats).
-STAGE_MUSIC = {"friends": "friends", "epilogue": "names",
+STAGE_MUSIC = {"friends": "rev_ladder", "descent": "rev_after", "epilogue": "names",
                "d_approach": "approach", "liftoff": "flight", "crash": "flight",
                "d_epilogue": "names"}
 
@@ -122,8 +122,9 @@ def music_tick():
     if _kill.active():
         return                              # the kill scores its own beats
     if _trap.active():
-        phase = getattr(_trap.scene(), "phase", "")
-        cue = {"barrier": "twelve", "tractor": "twelve", "stand": "afterimage"}.get(phase)     # the dark has no music
+        cue = _trap.scene().score()
+        _m8_audio.music(_audio_manager, cue, 0.35 if _trap.scene().dying else 1.0)
+        return
     elif _chase.active():
         cs = getattr(_chase.scene(), "cutscene", None)
         cue = cs.get("music", "chase") if cs else "chase"

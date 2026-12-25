@@ -77,6 +77,7 @@ BEATS = {
         ("VASILE", "I chose the many. You chose the four."),
     ),
     STAGE_DESCENT: (
+        ("GUARD RADIO", "Commander, the reserve is on Route 12. One minute out. Commander?"),
         ("BODI", "Get on."),
     ),
     STAGE_EPILOGUE: (
@@ -161,6 +162,7 @@ M8_SCENES = {
     "m8_friends_taught": ("m8films", "friends_taught"),
     "m8_friends_chose": ("m8films", "friends_chose"),
     "m8_friends_raise": ("m8films", "friends_raise"),
+    "m8_descent_radio": ("m8films", "descent_radio"),
     "m8_descent_body": ("m8films", "descent_body"),
     "m8_descent_ladder": ("m8films", "descent_ladder"),
     "m8_descent_geton": ("m8films", "descent_geton"),

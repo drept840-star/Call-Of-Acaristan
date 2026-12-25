@@ -519,13 +519,15 @@ class TouchOverlay:
                     pause_btn,
                 ]
             elif sm == "m8_kill":
-                # M8 Revenge Vasile standoff: clean FIRE + drag-aim + Pause.
+                # M8 Revenge Vasile standoff: FIRE, LOWER (the choice after it) + drag-aim + Pause.
                 fire_r = unit * 1.28
                 rx = dw - pad - fire_r - unit * 0.40
                 ry = dh - pad - fire_r - unit * 0.30
                 self._buttons = [
                     _TouchButton("fire", "FIRE", rx, ry, fire_r,
                                  mouse_button=1, accent="fire"),
+                    _TouchButton("lower", "LOWER", pad + fire_r + unit * 0.40, ry,
+                                 sub_r * 1.20, mouse_button=3, tap_only=True),
                     pause_btn,
                 ]
             elif sm == "m8_chase":

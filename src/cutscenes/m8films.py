@@ -3,8 +3,8 @@ opening is ``missions/m8/revenge/intro3d.py``).
 
 Scene renderers take ``(surface, t_ms)`` and are registered lazily from
 ``missions/m8/meta.py`` (``M8_SCENES``); the shots, captions and pacing live
-in the ``m8.*`` timelines.  Old Friends plays on the trap set
-(``set3d``), the epilogue on the chase set (``chase_set``) and the two small
+in the ``m8.*`` timelines.  Old Friends and the way down play on the bridge as
+the fight left it (``revenge/bridge``), the epilogue on the chase set (``chase_set``) and the two small
 stages ``epilogue3d`` builds off the road.  Every shot moves: eased cranes,
 dollies and push-ins, with the cast walking, turning and gesturing on cue.
 """
@@ -117,9 +117,10 @@ def _finish(surface, r, t, seed, tint=None, lut3d="moon_estate", bloom=0.26, blo
 def _finish_full(surface, r, bar_frac=0.0):
     """Full-frame gameplay-graded presentation with smoothly retracting letterbox bars
     for seamless zero-fade match-cuts into Route 12 playable 3D scenes."""
-    from core.config import HEIGHT, draw_vignette
-    S3.present(r, surface)
-    draw_vignette(surface)
+    from core.config import HEIGHT
+    from missions.m8.revenge import route12  # lazy: see _deck
+    route12.present(r, surface)
+    route12.vignette(surface)
     bh = int(round(_w.SAFE_TOP * max(0.0, min(1.0, bar_frac))))
     if bh > 0:
         surface.fill((0, 0, 0), (0, 0, WIDTH, bh))
@@ -293,29 +294,31 @@ def radio_echo(surface, t):
     _finish(surface, r, t, 83, lut3d="amber_dawn")
 
 
+def _deck(eye, tgt, fov, t, extra=(), roll=0.0, **kw):
+    """Open a letterboxed frame of the bridge as the fight left it."""
+    from missions.m8.revenge import bridge  # lazy: it stands on scenes that import these films
+    from missions.m8.revenge.intro3d import BAND  # lazy: same
+    return bridge.frame(eye, tgt, fov, t, extra=extra, size=BAND, roll=roll, **kw)
+
+
+def _deck_done(surface, r, focus=0.0, blur=0.0):
+    from missions.m8.revenge import intro3d  # lazy: see _deck
+    intro3d._film(surface, r, focus, blur)
+
+
 def friends_silence(surface, t):
     """Hold on Biribel as his eyes leave the road and return to Vasile."""
     u = k(t, 0, 2500)
-    eye = (BIRI_CAT[0]-2.48+0.18*u, CY+1.76, CZ-0.97+0.15*u)
-    target = (BIRI_CAT[0], CY+1.74, CZ)
-    r = _plaza(eye, target, 32.0, t, lights=_catwalk_lights())
+    eye = (BIRI_CAT[0]-2.30+0.30*u, CY+1.72, CZ-0.52+0.10*u)
+    r = _deck(eye, (BIRI_CAT[0], CY+1.70, CZ), 32.0, t)
     pose = dict(POSES["stand"], head_p=10-11*k(t, 950, 910),
                 head_y=-14+14*k(t, 600, 1250), spine=4-2*u)
     _biri(r, _biri_gun(pose, "ready"), BIRI_CAT, _yaw(BIRI_CAT, VASILE), t,
           mouth=0, amp=0.09, expression="sad" if t < 1420 else "stern")
-    _finish(surface, r, t, 84)
+    _deck_done(surface, r, focus=2.1, blur=0.5)
 
 
 # --- Old Friends ------------------------------------------------------------------
-
-
-def _catwalk_lights():
-    """Subtle warm plaza floodlight under-fill + cool pre-dawn sky rim on the catwalk."""
-    return [
-        {"pos": (4.9, CY - 1.3, CZ - 2.6), "color": (255, 186, 118), "intensity": 0.42, "range": 14.0},
-        {"pos": (2.2, CY + 2.2, CZ - 2.6), "color": (136, 168, 230), "intensity": 0.28, "range": 12.0},
-        {"pos": (7.6, CY + 2.2, CZ + 2.2), "color": (224, 168, 136), "intensity": 0.24, "range": 12.0},
-    ]
 
 
 def _friends(r, t, vpose=None, vyaw=90.0, bmode="ready", bpos=BIRI_CAT, bmouth=0.0, vmouth=0.0,
@@ -326,167 +329,159 @@ def _friends(r, t, vpose=None, vyaw=90.0, bmode="ready", bpos=BIRI_CAT, bmouth=0
 
 
 def friends_catwalk(surface, t):
-    """2-cut catwalk confrontation opener:
-    0..2200ms: Low upward crane as Biribel strides down the catwalk with heat-smoking shotgun over burning plaza;
-    2200..4400ms: Hard cut to tight tense profile close-up as Biribel pumps a shell and Vasile turns to face him."""
+    """0..2200 ms: two cups on the rail, one of them with a name on it, and the man it
+    was poured for coming up behind them.  Then he racks the gun, and Vasile turns."""
+    from missions.m8.revenge import bridge as B  # lazy: see _deck
     if t < 2200:
         u = k(t, 0, 2200)
-        jit, jroll = _handheld(t, amp=0.016, roll_amp=0.30, seed=10)
-        eye = v_add(mix((12.6, CY - 2.6, CZ - 7.6), (9.8, CY - 0.8, CZ - 5.8), u), jit)
-        tgt = mix((8.2, CY + 1.05, CZ), (5.8, CY + 1.24, CZ), u)
-        r = _plaza(eye, tgt, 44.0 - 2.0 * u, t, lights=_catwalk_lights(), roll=-1.4 * (1.0 - u) + jroll)
-        w = k(t, 0, 2200)
-        b_p0 = (8.6, CY, CZ)
-        bpos = mix(b_p0, (6.55, CY, CZ), w)
+        w = k(t, 0, 2150)
+        x = B.CUPS[1][0]
+        eye = mix((x - 0.46, B.RAIL_Y + 0.13, B.RAIL_Z - 0.62), (x - 0.78, B.RAIL_Y + 0.16, B.RAIL_Z - 0.86), u)
+        tgt = mix((x + 0.02, B.RAIL_Y + 0.07, B.RAIL_Z + 0.05), (x + 0.30, B.RAIL_Y + 0.40, B.RAIL_Z + 0.24), u)
+        r = _deck(eye, tgt, 38.0, t, turn=50.0)
+        bpos = mix((8.5, CY, CZ + 0.02), (6.55, CY, CZ), w)
         spd_k = math.sin(math.pi * w) if 0.02 < w < 0.98 else 0.0
-        dist_b = abs(b_p0[0] - 6.55) * w
-        pose = _walk_loco(_biri_gun(dict(POSES["stand"], spine=6.0)), dist_b, 2.2 * spd_k)
+        pose = _walk_loco(_biri_gun(dict(POSES["stand"], spine=6.0)), 1.95 * w, 2.2 * spd_k)
         _biri(r, pose, bpos, 270.0, t, mouth=0.0, expression="angry", amp=0.10)
-        _vasile(r, dict(POSES["stand"], head_y=20.0 * u), 180.0, t, mouth=0.0)
-        _searchlight_beam(r, (-12.0, 5.8, 44.0), (-2.0, 0.2, 52.0), (255, 206, 146), t, steps=4, rad0=0.36, rad1=2.4, intensity=0.22)
-        _finish(surface, r, t, 10, lut3d="moon_estate", bloom=0.30, bloom_knee=0.90)
+        near = math.dist(eye, (x, B.RAIL_Y, B.RAIL_Z))
+        far = math.dist(eye, (bpos[0], CY + 1.5, CZ))
+        _deck_done(surface, r, focus=near + (far - near) * k(t, 1050, 700), blur=0.75)
         return
 
-    # Cut 1B: Tight dramatic catwalk profile — Biribel plants his boots, pumps the 12-gauge, Vasile turns!
     u = k(t, 2200, 2200)
-    pump_u = max(0.0, min(1.0, (t - 2350) / 560.0))
-    jit, jroll = _handheld(t, amp=0.012, roll_amp=0.24, seed=101)
-    eye = v_add(mix((7.4, CY + 1.56, CZ - 3.65), (6.4, CY + 1.50, CZ - 3.25), u), jit)
-    tgt = mix((5.6, CY + 1.44, CZ), (4.85, CY + 1.42, CZ), u)
-    r = _plaza(eye, tgt, 36.0 - 2.5 * u, t, lights=_catwalk_lights(), roll=1.1 * (1.0 - u) + jroll)
-    w = k(t, 2200, 750)
-    bpos = mix((6.55, CY, CZ), BIRI_CAT, w)
-    _biri_pump(r, dict(POSES["ready"], spine=6.0), bpos, 270.0, t, pump_u,
+    jit, jroll = _handheld(t, amp=0.010, roll_amp=0.20, seed=101)
+    eye = v_add(mix((5.9, CY + 1.62, CZ - 5.0), (5.75, CY + 1.56, CZ - 4.5), u), jit)
+    tgt = mix((5.05, CY + 1.42, CZ), (4.86, CY + 1.40, CZ), u)
+    r = _deck(eye, tgt, 44.0 - 2.0 * u, t, roll=jroll)
+    bpos = mix((6.55, CY, CZ), BIRI_CAT, k(t, 2200, 750))
+    _biri_pump(r, dict(POSES["ready"], spine=6.0), bpos, 270.0, t, (t - 2350) / 560.0,
                mouth=0.0, expression="angry", amp=0.08)
     turn = k(t, 2500, 1250)
     _vasile(r, dict(POSES["stand"], head_y=30.0 * (1.0 - turn)), 180.0 - 90.0 * turn, t, mouth=0.0)
-    _finish(surface, r, t, 102, lut3d="moon_estate")
+    _deck_done(surface, r)
 
 
 def friends_four(surface, t):
-    """Clean OTS onto Vasile (zero blocky head occlusion): "You picked the four over the three hundred." """
+    """Over Biribel onto Vasile: "You picked the four over the three hundred." """
     d = k(t, 0, 3200)
-    jit, jroll = _handheld(t, amp=0.008, roll_amp=0.18, seed=11)
-    eye = v_add((7.95 - 0.30 * d, CY + 1.66, CZ - 0.95), jit)
-    r = _plaza(eye, (VASILE[0] + 0.25, CY + 1.54, VASILE[2]), 37.0 - 3.0 * d, t,
-               lights=_catwalk_lights(), roll=jroll)
+    jit, jroll = _handheld(t, amp=0.007, roll_amp=0.16, seed=11)
+    eye = v_add((7.30 - 0.25 * d, CY + 1.74, CZ - 0.62), jit)
+    r = _deck(eye, (VASILE[0], CY + 1.62, VASILE[2] + 0.12), 31.0 - 2.0 * d, t, roll=jroll)
     _friends(r, t, dict(POSES["stand"], head_p=-2), vmouth=_talk(t, 250, 2600))
-    _finish(surface, r, t, 11, lut3d="moon_estate")
+    _deck_done(surface, r, focus=math.dist(eye, (VASILE[0], CY + 1.6, VASILE[2])), blur=0.45)
 
 
 def friends_desk(surface, t):
-    """Clean OTS onto Biribel: "You didn't pick the three hundred. You picked the desk." """
+    """Over Vasile onto Biribel: "You didn't pick the three hundred. You picked the desk." """
     d = k(t, 0, 3600)
-    jit, jroll = _handheld(t, amp=0.008, roll_amp=0.18, seed=12)
-    eye = v_add((1.85 + 0.30 * d, CY + 1.66, CZ - 0.95), jit)
-    r = _plaza(eye, (BIRI_CAT[0] - 0.25, CY + 1.54, BIRI_CAT[2]), 37.0 - 3.0 * d, t,
-               lights=_catwalk_lights(), roll=jroll)
+    jit, jroll = _handheld(t, amp=0.007, roll_amp=0.16, seed=12)
+    eye = v_add((2.50 + 0.25 * d, CY + 1.74, CZ - 0.62), jit)
+    r = _deck(eye, (BIRI_CAT[0], CY + 1.52, BIRI_CAT[2] + 0.10), 31.0 - 2.0 * d, t, roll=jroll)
     _friends(r, t, bmouth=_talk(t, 250, 2800))
-    _finish(surface, r, t, 12, lut3d="moon_estate")
+    _deck_done(surface, r, focus=math.dist(eye, (BIRI_CAT[0], CY + 1.6, CZ)), blur=0.45)
 
 
 def friends_matter(surface, t):
-    """Wide from the south, the road below: Vasile looks down at it."""
+    """From the road, against the morning: two men on a bridge, and what they did under it."""
     d = k(t, 0, 4000)
-    jit, jroll = _handheld(t, amp=0.012, roll_amp=0.22, seed=13)
-    eye = v_add((4.9 + 0.5 * d, CY + 1.48, CZ - 6.3 - 0.5 * d), jit)
-    r = _plaza(eye, (4.9, CY + 1.24, CZ), 48.0, t, lights=_catwalk_lights(), roll=jroll)
+    eye = mix((7.9, 1.35, 35.0), (7.6, 1.50, 36.4), d)
+    r = _deck(eye, (3.85, 6.25, CZ), 28.0, t)
     look = k(t, 900, 1100)
-    vp = dict(POSES["stand"], head_y=-38.0 * look, head_p=13.0 * look, spine=5.0 * look)
+    vp = dict(POSES["stand"], head_y=-52.0 * look, head_p=22.0 * look, spine=9.0 * look)
     _friends(r, t, vp, vmouth=_talk(t, 1100, 2600))
-    _finish(surface, r, t, 13, lut3d="moon_estate")
+    _deck_done(surface, r)
 
 
 def friends_taught(surface, t):
-    """Medium close on Vasile with generous headroom AND visible raised hands: 'Cold barrel, steady hands.'"""
+    """Vasile's hands hold a rifle that is not there: 'Cold barrel, steady hands.'"""
     d = k(t, 0, 4600)
-    jit, jroll = _handheld(t, amp=0.008, roll_amp=0.18, seed=14)
-    eye = v_add((6.75 - 0.40 * d, CY + 1.56, CZ - 2.75 + 0.25 * d), jit)
-    r = _plaza(eye, (VASILE[0], CY + 1.63, VASILE[2]), 40.0 - 2.5 * d, t,
-               lights=_catwalk_lights(), roll=jroll)
+    jit, jroll = _handheld(t, amp=0.007, roll_amp=0.16, seed=14)
+    eye = v_add((6.05 - 0.35 * d, CY + 1.52, CZ - 2.35 + 0.20 * d), jit)
+    r = _deck(eye, (VASILE[0] + 0.22, CY + 1.56, VASILE[2]), 38.0 - 2.0 * d, t, roll=jroll)
     hands = k(t, 1300, 900) * (1.0 - k(t, 3600, 900))
-    vp = dict(POSES["stand"], lsh_p=34 * hands, lel=68 * hands, rsh_p=34 * hands, rel=68 * hands,
-              head_p=-2)
+    stand = dict(POSES["stand"], head_p=-2)
+    vp = blend(stand, _arms(stand, R._held(_w.hum("vasile"), stand, "os12", "aim", ("m8_vasile_air", "aim"))), hands)
     _friends(r, t, vp, vmouth=_talk(t, 250, 3600))
-    _finish(surface, r, t, 14, lut3d="moon_estate")
+    _deck_done(surface, r)
 
 
 def friends_chose(surface, t):
-    """Tight clean OTS onto Vasile with proper headroom: 'I chose the many. You chose the four.'"""
+    """Close on Vasile: 'I chose the many. You chose the four.'"""
     d = k(t, 0, 3200)
-    jit, jroll = _handheld(t, amp=0.007, roll_amp=0.16, seed=15)
-    eye = v_add((7.55 - 0.28 * d, CY + 1.66, CZ - 0.85), jit)
-    r = _plaza(eye, (VASILE[0], CY + 1.54, VASILE[2]), 34.0 - 3.0 * d, t,
-               lights=_catwalk_lights(), roll=jroll)
+    jit, jroll = _handheld(t, amp=0.005, roll_amp=0.12, seed=15)
+    eye = v_add((5.75 - 0.22 * d, CY + 1.68, CZ - 0.42), jit)
+    r = _deck(eye, (VASILE[0], CY + 1.74 + 0.07 * d, VASILE[2] + 0.02), 29.0 - 1.0 * d, t, roll=jroll)
     falter = k(t, 840, 620) - k(t, 1980, 900)
     vp = dict(POSES["stand"], head_p=-3+10*falter, head_y=-17*falter,
               spine=-2+5*d, lsh_p=5*d, lel=13*d)
-    _friends(r, t, vp, vmouth=_talk(t, 250, 2400), expression="sad" if t > 920 else "stern")
-    _finish(surface, r, t, 15, lut3d="moon_estate")
+    _vasile(r, vp, 90.0, t, mouth=_talk(t, 250, 2400), expression="sad" if t > 920 else "stern")
+    _deck_done(surface, r, focus=2.1, blur=0.55)
 
 
 def friends_raise(surface, t):
-    """2-beat whip-cut standoff raise: sharp close-up on Biribel snapping the 12-gauge to his
-    shoulder (0..780ms), hard cut into the full-frame match-cut settling onto kill_cine.STANDOFF_ENTRY."""
+    """The gun comes up (0..780 ms), then the wide of both men that the kill plays in."""
+    from missions.m8.revenge import bridge as B  # lazy: see _deck
     from missions.m8.revenge import kill_cine as CINE
     hum = _w.hum(BIRI, flags=("shotgun",))
     low = R._held(hum, dict(POSES["stand"]), "shotgun", "ready", ("m7player", "ready"))
     aim = R._held(hum, dict(POSES["stand"]), "shotgun", "aim", ("m7player", "aim"))
-
     if t < 780:
-        u0 = k(t, 0, 780)
-        jit, jroll = _handheld(t, amp=0.014, roll_amp=0.28, seed=16)
-        eye = v_add(mix((BIRI_CAT[0] - 1.85, CY + 1.56, CZ - 1.95),
-                        (BIRI_CAT[0] - 1.55, CY + 1.58, CZ - 1.65), u0), jit)
-        tgt = (BIRI_CAT[0] - 0.12, CY + 1.52, CZ)
-        r = _plaza(eye, tgt, 39.0 - 3.0 * u0, t, lights=_catwalk_lights(), roll=-1.4 + jroll, size=S3.RES)
-        _vasile(r, dict(POSES["stand"], head_p=-2), 90.0, t, mouth=0.0)
-        _biri(r, blend(low, aim, k(t, 120, 620)), BIRI_CAT, _yaw(BIRI_CAT, VASILE), t,
-              mouth=0.0, expression="angry", amp=0.06)
-        _finish_full(surface, r, bar_frac=1.0)
-        return
-
-    u = k(t, 780, 1720)
-    bar_u = k(t, 1250, 1250)
-    end_eye, end_tgt, end_fov = CINE.STANDOFF_ENTRY
-    eye = mix((4.90, CY + 0.96, CZ - 4.55), end_eye, u)
-    tgt = mix((4.90, CY + 1.32, CZ), end_tgt, u)
-    fov = 48.0 + (end_fov - 48.0) * u
-    r = _plaza(eye, tgt, fov, t, lights=_catwalk_lights(), size=S3.RES)
+        u = k(t, 0, 780)
+        eye = mix((BIRI_CAT[0] - 1.95, CY + 1.50, CZ - 1.55), (BIRI_CAT[0] - 1.70, CY + 1.54, CZ - 1.35), u)
+        tgt, fov, bar = (BIRI_CAT[0] - 0.22, CY + 1.60, CZ), 41.0 - 3.0 * u, 1.0
+        pose, amp = blend(low, aim, k(t, 120, 620)), 0.06
+    else:
+        u = k(t, 780, 1720)
+        end_eye, end_tgt, end_fov = CINE.STANDOFF_ENTRY
+        eye = mix((6.60, CY + 1.62, CZ - 5.9), end_eye, u)
+        tgt = mix((4.90, CY + 1.30, CZ), end_tgt, u)
+        fov, bar = 46.0 + (end_fov - 46.0) * u, 1.0
+        pose, amp = aim, 0.08
+    r = B.frame(eye, tgt, fov, t, k=B.K_KILL, size=B.play_size())
     _vasile(r, dict(POSES["stand"], head_p=-2), 90.0, t, mouth=0.0)
-    _biri(r, aim, BIRI_CAT, _yaw(BIRI_CAT, VASILE), t, mouth=0.0, expression="angry", amp=0.08)
-    _finish_full(surface, r, bar_frac=1.0 - bar_u)
+    _biri(r, pose, BIRI_CAT, _yaw(BIRI_CAT, VASILE), t, mouth=0.0, expression="angry", amp=amp)
+    _finish_full(surface, r, bar_frac=bar)
 
 
 # --- the descent ----------------------------------------------------------------
-# From the kill to the chase: he leaves Vasile on the grating when headlights
-# show on the plain to the east, climbs down, Bodi has the tractor at the ladder
-# foot, and the last shot lands on the chase's own opening camera.
+# From the kill to the chase: headlights far down the empty road, the ladder, and
+# Bodi with the tractor and somebody's hay trailer.  The last shot lands on the
+# chase's own opening camera.
 
 LX, LZ = S3.LADDER_X, S3.LADDER_Z - 0.28        # on the rungs (S3.ladder_climb mark)
-TRAC_AT = (11.2, 0.0, 52.2)                     # the tractor at the ladder foot, facing the road
+TRAC_AT = (11.0, 0.0, 48.6)                     # where Bodi stops for him, short of the kerb
+CONVOY_Z0, CONVOY_V = -258.0, 30.0              # out past the haze when the film first looks that way
 
 
-def _convoy(r, t, x=95.0, n=4):
-    """Guard pursuit convoy racing north across the eastern plain with blazing headlights,
-    flashing red/blue siren strobes, and billowing road dust plumes."""
+def _convoy_lead(t):
+    return CONVOY_Z0 + CONVOY_V * t * 0.001
+
+
+def _convoy(r, t, lead, n=4, far=1.0, lamp=1.0):
+    """The Guard's reserve coming up Route 12, first jeep at z ``lead``.  Their lights
+    thicken out of the haze with the jeeps: never before them, never through it."""
+    haze = dict(far_fade=min(300.0, r.fog_end - 6.0), far_span=60.0)
     for i in range(n):
-        p = (x + i * 2.0, 0.0, CZ - 56.0 + t * 0.017 - i * 9.5)
+        z = lead - i * 9.5
+        p = (4.6 if i % 2 else 8.4, 0.0, z)
         CS.put_wheeled(r, "jeep", p, 0.0, 0.0, t * 0.017)
         r.add_blob_shadow((p[0], 0.06, p[2]), 1.15, 2.4, 0.5)
         for dx in (-0.6, 0.6):
-            r.add_sprite((p[0] + dx, p[1] + 0.9, p[2] + 2.2),
-                         _fx.glow((255, 232, 186), 2.3, int(t), flicker=0.08, seed=i,
-                                  core=(255, 252, 240), intensity=1.55, max_px=56),
-                         layer=_fx.FX_LAYER)
-        # Alternating crimson/blue Guard roof siren beacons!
-        r.add_sprite((p[0] - 0.3, p[1] + 1.85, p[2] + 0.1),
-                     _fx.beacon((255, 42, 36), 0.72, int(t), period_ms=420.0, phase=i * 110.0),
-                     layer=_fx.FX_LAYER)
-        r.add_sprite((p[0] + 0.3, p[1] + 1.85, p[2] + 0.1),
-                     _fx.beacon((52, 128, 255), 0.72, int(t), period_ms=420.0, phase=210.0 + i * 110.0),
-                     layer=_fx.FX_LAYER)
-        _smoke_plume(r, (p[0], 0.35, p[2] - 2.4), int(t), seed=160 + i, n=4,
+            halo = _fx.glow((255, 232, 186), 1.7 * far, int(t), flicker=0.08, seed=i, core=(255, 252, 240), intensity=1.4, max_px=44)
+            if hasattr(halo, "_gl_spec"):
+                halo._gl_spec = dict(halo._gl_spec, **haze)
+            r.add_sprite((p[0] + dx, 0.9, z + 2.2), halo, layer=_fx.FX_LAYER)
+        for dx, col, off in ((-0.3, (255, 42, 36), 0.0), (0.3, (52, 128, 255), 210.0)):
+            if lamp > 1.0:                      # far off: only the colour carries, one side at a time
+                if (t + off + i * 110.0) % 420.0 >= 210.0:
+                    continue
+                flash = _fx.glow(col, lamp, int(t), core=col, intensity=0.75, max_px=60)
+            else:
+                flash = _fx.beacon(col, 0.95, int(t), period_ms=420.0, phase=off + i * 110.0)
+            if hasattr(flash, "_gl_spec"):
+                flash._gl_spec = dict(flash._gl_spec, **haze)
+            r.add_sprite((p[0] + dx, 1.85, z + 0.1), flash, layer=_fx.FX_LAYER)
+        _smoke_plume(r, (p[0], 0.35, z - 2.4), int(t), seed=160 + i, n=4,
                      life=1.2, size=(0.65, 1.9), rise=0.85, drift=(0.5, -1.6), col=(88, 86, 84))
 
 
@@ -498,7 +493,7 @@ def _body(r, t):
 def _rig(tractor):
     """A drawing-only chase scene (no audio, never begun): its tractor, trailer,
     LMG mount, Bodi and Biribel at the gun.  ``tractor`` pins the rig to a
-    (pos, yaw) off the chase road, for the plaza."""
+    (pos, yaw) off the chase road."""
     from missions.m8.revenge import chase3d as C
     sc = C.ChaseScene()
     (x, y, zz), yaw = tractor
@@ -510,119 +505,127 @@ def _rig(tractor):
     return sc
 
 
-def _apron_lights():
-    """Subtle warm floodlight & tractor-headlight fill illuminating the gantry ladder foot and rig."""
-    return [
-        {"pos": (LX + 2.2, 3.4, LZ - 3.6), "color": (255, 194, 128), "intensity": 0.44, "range": 15.0},
-        {"pos": (LX - 2.4, CY - 0.6, LZ - 2.4), "color": (144, 176, 236), "intensity": 0.28, "range": 13.0},
-        {"pos": (TRAC_AT[0] - 1.8, 1.8, TRAC_AT[2] - 1.4), "color": (255, 206, 140), "intensity": 0.42, "range": 13.0},
-    ]
+def _tractor_waits(r, t, at, odo=0.0, bodi=None, mouth=0.0):
+    """Tractor, trailer, gun and driver at ``at``; returns the trailer's position."""
+    from missions.m8.revenge import bridge as B  # lazy: see _deck
+    from missions.m8.revenge import chase3d as C
+    yaw = CS.road_yaw(C.PULL_Z0)                 # the heading the chase starts on
+    at = (at[0], at[1] + 0.012 * math.sin(t * 0.09), at[2])     # the idle shakes the whole machine
+    sc = _rig(tractor=(at, yaw))
+    lpos, lyaw = sc.trailer_pos()
+    CS.put_wheeled(r, "tractor", at, yaw, 0.0, odo)
+    CS.put_wheeled(r, "trailer", lpos, lyaw, 0.0, odo)
+    r.add_blob_shadow((at[0], 0.06, at[2]), 1.4, 2.1, 0.5)
+    r.add_blob_shadow((lpos[0], 0.06, lpos[2]), 1.3, 2.1, 0.5)
+    sc._draw_mount(r)
+    B.headlamps(r, at, yaw, t)
+    seat = C._local(at, yaw, (0.0, 0.62, -0.75))
+    director.performance(r, BODI, dict(C._SEATED, **(bodi or {})), seat, yaw, int(t), seed=61, amp=0.2, rifle_on=False,
+                         mouth=mouth, expression="neutral")
+    _smoke_plume(r, C._local(at, yaw, (-0.45, 2.1, 0.85)), int(t), seed=63, n=4, life=1.0, size=(0.20, 0.80), rise=1.1,
+                 drift=(0.3, -0.5), col=(58, 60, 68))
+    return lpos
+
+
+def descent_radio(surface, t):
+    """Vasile's radio on the crate, asking for him.  Biribel hears who is coming."""
+    from missions.m8.revenge import bridge as B  # lazy: see _deck
+    d = k(t, 0, 3800)
+    x, y, z = B.RADIO
+    eye = mix((x - 1.06, y + 0.17, z - 0.12), (x - 0.92, y + 0.17, z - 0.13), d)
+    live = t < 3150 and not 1900 < t < 2300
+    r = _deck(eye, (x + 0.90, y + 0.43, z - 0.20), 45.0, t, k=B.K_AFTER, shells=3, call=live)
+    look = k(t, 700, 500)
+    _biri(r, _biri_gun(dict(POSES["stand"], head_p=20 - 12 * look, head_y=62 * look, spine=6 - 3 * look)), (5.35, CY, CZ - 0.12),
+          178.0 + 26.0 * look, t, mouth=0.0, expression="sad" if t < 1000 else "stern", amp=0.08)
+    _body(r, t)
+    if live:
+        r.add_sprite((x - 0.03, y + 0.124, z - 0.02), _fx.glow((255, 64, 40), 0.10, int(t), intensity=0.9, max_px=60), layer=_fx.FX_LAYER)
+    near = math.dist(eye, (x, y + 0.08, z))
+    _deck_done(surface, r, focus=near + (math.dist(eye, (5.35, CY + 1.6, CZ)) - near) * k(t, 2500, 600), blur=0.7)
 
 
 def descent_body(surface, t):
-    """3-cut pursuit alarm on the catwalk:
-    0..1650ms: Over Vasile's fallen body, Biribel snaps his head toward headlights & sirens east;
-    1650..2950ms: Hard telephoto cut to the 4-jeep Guard siren convoy tearing north in dust;
-    2950..4200ms: Hard cut back to the catwalk as Biribel spins and sprints for the ladder!"""
-    if 1650 <= t < 2950:
-        u = k(t, 1650, 1300)
-        jit, jroll = _handheld(t, amp=0.028, roll_amp=0.55, seed=301)
-        lead_z = CZ - 56.0 + t * 0.017
-        eye = v_add(mix((78.0, 2.4, lead_z + 18.0), (83.0, 2.0, lead_z + 12.0), u), jit)
-        tgt = (96.0, 1.35, lead_z - 6.0)
-        lights = [{"pos": (95.0, 2.2, lead_z + 2.0), "color": (255, 224, 168), "intensity": 1.3, "range": 24.0}]
-        r = _plaza(eye, tgt, 34.0 - 4.0 * u, t, lights=lights, roll=-2.2 + jroll)
-        _convoy(r, t, x=95.0, n=4)
-        _finish(surface, r, t, 301, lut3d="moon_estate", bloom=0.36, bloom_knee=0.86)
+    """0..3400 ms: up over his shoulder until the road behind the toll shows; it is empty, then
+    there are lights under the farm bridge.  3400..5400: they come out of it, down a long lens.
+    5400..6700: he runs; the shells, the cups and Vasile stay."""
+    from missions.m8.revenge import bridge as B  # lazy: see _deck
+    if 3400 <= t < 5400:
+        jit, jroll = _handheld(t, amp=0.02, roll_amp=0.12, seed=301)
+        stand = _convoy_lead(5100) + 38.0       # the lens does not move; they do
+        lead = _convoy_lead(t - 300)            # the cut steps back, to see them come out
+        r = _deck(v_add((5.0, 2.1, stand), jit), (6.3, 1.7, stand - 60.0), 15.0, t, roll=jroll, k=B.K_AFTER, tractor=False, key=0.0,
+                  extra=[{"pos": (6.4, 2.2, lead + 5.0), "color": (255, 224, 168), "intensity": 1.3, "range": 20.0}])
+        _convoy(r, t, lead)
+        _deck_done(surface, r)
         return
 
-    d = k(t, 0, 4200)
-    jit, jroll = _handheld(t, amp=0.016, roll_amp=0.30, seed=30)
-    eye = v_add(mix((-0.9, CY + 1.6, CZ - 0.9), (-0.4, CY + 1.72, CZ - 1.2), d), jit)
-    r = _plaza(eye, mix((5.0, CY + 0.6, CZ), (6.4, CY + 0.95, CZ), d), 50.0, t,
-               lights=_catwalk_lights(), roll=jroll)
-    _body(r, t)
-    _convoy(r, t, x=95.0, n=4)
-    turn = k(t, 2850, 450)
-    w = k(t, 3000, 1200)
-    b_end = (LX - 0.4, CY, CZ - 0.15)
-    pos = mix(BIRI_CAT, b_end, w)
-    up = k(t, 950, 550)
-    look = dict(POSES["stand"], head_p=22 * (1.0 - up), head_y=-17*k(t, 1380, 590), spine=4 * (1.0 - up))
-    if w > 0.02:
-        dist_b = math.hypot(b_end[0] - BIRI_CAT[0], b_end[2] - BIRI_CAT[2]) * w
-        pose = _walk_loco(_biri_gun(dict(POSES["ready"], spine=9.0)), dist_b, 4.2, sprint=0.9)
+    if t < 3400:
+        d = k(t, 0, 2000)
+        eye = mix((6.55, CY + 1.98, CZ + 1.75), (6.75, CY + 4.10, CZ + 2.60), d)
+        r = _deck(eye, mix((5.60, CY + 1.72, CZ - 2.2), (6.35, CY + 3.72, CZ - 2.2), d), 46.0 - 19.0 * d, t, k=B.K_AFTER, shells=3)
+        r.fog_start, r.fog_end = 80.0, 312.0            # from up here the farm bridge shows, and what is under it
+        up = k(t, 100, 550)
+        _biri(r, _biri_gun(dict(POSES["stand"], head_p=20 * (1.0 - up), spine=6 * (1.0 - up))), (5.35, CY, CZ - 0.12), 178.0, t,
+              mouth=0.0, expression="sad", amp=0.08)
     else:
-        pose = _biri_gun(look)
-    _biri(r, pose, pos, 270.0 + 180.0 * turn, t, mouth=0.0, expression="angry" if w > 0.02 else "sad", amp=0.08)
-    _finish(surface, r, t, 30, lut3d="moon_estate", bloom=0.32, bloom_knee=0.88)
+        w = k(t, 5400, 1300)
+        eye = mix((7.9, CY + 2.05, CZ + 2.7), (8.2, CY + 1.95, CZ + 2.6), w)
+        r = _deck(eye, mix((4.7, CY + 0.95, CZ - 0.5), (5.9, CY + 0.95, CZ - 0.5), w), 54.0, t, k=B.K_AFTER, shells=3)
+        a, b = (5.35, CY, CZ - 0.12), (LX - 0.45, CY, CZ - 0.12)
+        pose = _walk_loco(_biri_gun(dict(POSES["ready"], spine=9.0)), (b[0] - a[0]) * w, 4.2, sprint=0.9)
+        _biri(r, pose, mix(a, b, w), 178.0 - 88.0 * k(t, 5400, 260), t, mouth=0.0, expression="angry", amp=0.06)
+    _body(r, t)
+    _convoy(r, t, _convoy_lead(t), far=0.5, lamp=3.4)
+    _deck_done(surface, r)
 
 
 def descent_ladder(surface, t):
-    """Wide from the road below: down the ladder, clearly rim-lit by apron floods."""
-    u_cam = k(t, 0, 5200)
-    jit, jroll = _handheld(t, amp=0.012, roll_amp=0.24, seed=31)
-    eye = v_add(mix((14.2, 1.25, 45.2), (13.0, 1.45, 46.6), u_cam), jit)
+    """From the road: he comes down the ladder while Bodi brings the tractor round,
+    with a trailer nobody had this morning."""
+    from missions.m8.revenge import bridge as B  # lazy: see _deck
     hum = _w.hum(BIRI)
     if t < 900:          # back over the lip onto the top rungs
-        u = 1.0 - (1.0 - S3.LADDER_CLIMB_UP) * k(t, 0, 900)
-        pose, pos, yaw, _r = S3.ladder_climb(hum, u)
+        pose, pos, yaw, _r = S3.ladder_climb(hum, 1.0 - (1.0 - S3.LADDER_CLIMB_UP) * k(t, 0, 900))
     elif t < 4800:       # rung by rung down to the ground
-        u = S3.LADDER_CLIMB_UP * (1.0 - k(t, 900, 3900))
-        pose, pos, yaw, _r = S3.ladder_climb(hum, u)
+        pose, pos, yaw, _r = S3.ladder_climb(hum, S3.LADDER_CLIMB_UP * (1.0 - k(t, 900, 3900)))
     else:                # off the bottom rung, turning for the tractor
         off = k(t, 4800, 400)
         pose0, pos0, _y, _r = S3.ladder_climb(hum, 0.0)
         pose = blend(pose0, POSES["stand"], off)
         pos = (pos0[0], 0.0, pos0[2] - 0.3 * off)
-        yaw = 90.0 * off
-    tgt = mix((LX, CY + 0.6, LZ), (LX, max(1.2, pos[1] + 0.6), LZ), k(t, 600, 4200))
-    r = _plaza(eye, tgt, 50.0, t, lights=_apron_lights(), roll=jroll)
+        yaw = 180.0 * off
+    u = k(t, 0, 5200)
+    jit, jroll = _handheld(t, amp=0.010, roll_amp=0.20, seed=31)
+    eye = v_add(mix((3.4, 1.25, 46.4), (3.9, 1.35, 46.0), u), jit)
+    tgt = mix((LX - 1.0, CY - 0.4, LZ), (LX + 0.4, 1.9, 53.0), k(t, 700, 3900))
+    r = _deck(eye, tgt, 52.0, t, k=B.K_DOWN, roll=jroll, tractor=False, shells=3,
+              extra=[{"pos": (7.2, 3.6, 52.6), "color": (255, 208, 156), "intensity": 0.8, "range": 10.0}])
     _body(r, t)
+    back = 1.0 - k(t, 300, 4000)
+    at = (TRAC_AT[0] + 1.3 * back, 0.0, TRAC_AT[2] - 15.0 * back)
+    _tractor_waits(r, t, at, odo=-15.0 * back, bodi=dict(head_y=-40 * k(t, 3000, 900), head_p=-14 * (1.0 - k(t, 3600, 900))))
     _biri(r, pose, pos, yaw, t, gun=False, mouth=0.0, amp=0.0)
-    _finish(surface, r, t, 31, lut3d="moon_estate", bloom=0.28, bloom_knee=0.92)
+    _deck_done(surface, r)
 
 
 def descent_geton(surface, t):
-    """The ladder foot: Bodi on the tractor seat, engine running, headlights warming the apron."""
+    """Bodi does not look round for long: behind him the whole road is headlights."""
+    from missions.m8.revenge import bridge as B  # lazy: see _deck
     from missions.m8.revenge import chase3d as C
     d = k(t, 0, 3600)
     jit, jroll = _handheld(t, amp=0.012, roll_amp=0.22, seed=32)
-    eye = v_add(mix((2.6, 1.95, 49.8), (3.1, 2.02, 50.3), d), jit)
-    r = _plaza(eye, mix((10.4, 1.4, 50.0), (10.8, 1.5, 50.4), d), 46.0, t,
-               lights=_apron_lights(), roll=jroll)
-    _body(r, t)
-    sc = _rig(tractor=(TRAC_AT, CS.road_yaw(C.PULL_Z0)))  # the heading the chase starts on
-    jit_m = 0.012 * math.sin(t * 0.09)         # the idle shakes the whole machine
-    (tx, ty, tz), tyaw = sc.tractor_pos()
-    CS.put_wheeled(r, "tractor", (tx, ty + jit_m, tz), tyaw, 0.0, 0.0)
-    (lx, ly, lz), lyaw = sc.trailer_pos()
-    CS.put_wheeled(r, "trailer", (lx, ly, lz), lyaw, 0.0, 0.0)
-    r.add_blob_shadow((tx, 0.06, tz), 1.4, 2.1, 0.5)
-    r.add_blob_shadow((lx, 0.06, lz), 1.3, 2.1, 0.5)
-    sc._draw_mount(r)
-    # Warm tractor headlights glowing into the pre-dawn mist
-    rad = math.radians(tyaw)
-    sn, cs = math.sin(rad), math.cos(rad)
-    for sx in (-0.52, 0.52):
-        r.add_sprite((tx + cs * sx + sn * 1.95, ty + 1.15, tz - sn * sx + cs * 1.95),
-                     _fx.glow((255, 224, 164), 0.80, int(t), flicker=0.04, seed=41 + int(sx * 10),
-                              core=(255, 248, 228), intensity=1.0, max_px=30),
-                     layer=_fx.FX_LAYER)
-    seat = C._local((tx, ty + jit_m, tz), tyaw, (0.0, 0.62, -0.75))
-    turn = k(t, 0, 700)
-    bp = dict(C._SEATED, head_y=-70 * turn, spine=6 + 4 * turn)
-    director.performance(r, BODI, bp, seat, tyaw, int(t), seed=61, amp=0.2, rifle_on=False,
-             mouth=_talk(t, 500, 700), expression="neutral")
-    # Biribel sprints urgently from the ladder foot to the trailer's side, then vaults onto the bed!
-    _convoy(r, t + 4500.0, x=88.0, n=3)
-    _smoke_plume(r, (tx - cs * 0.45 + sn * 0.85, ty + 2.1, tz + sn * 0.45 + cs * 0.85),
-                 int(t), seed=63, n=4, life=1.0, size=(0.20, 0.80), rise=1.1,
-                 drift=(0.3, -0.5), col=(58, 60, 68))
+    eye = v_add(mix((7.0, 1.75, 54.3), (6.5, 1.85, 54.0), d), jit)
+    r = _deck(eye, mix((10.6, 1.35, 47.6), (9.0, 1.65, 46.4), d), 50.0, t, k=B.K_DOWN, roll=jroll, tractor=False,
+              extra=[{"pos": (8.4, 3.2, 51.8), "color": (255, 214, 164), "intensity": 0.9, "range": 9.0}])
+    turn = k(t, 0, 700) * (1.0 - k(t, 2500, 500))
+    lx, _ly, lz = _tractor_waits(r, t, TRAC_AT, bodi=dict(head_y=-62 * turn, spine=6 + 4 * turn), mouth=_talk(t, 500, 700))
+    _convoy(r, t, -76.0 + 0.017 * t, far=0.9, lamp=2.2)
     w = k(t, 0, 1950)
     p0 = (LX, 0.0, LZ - 0.3)
     side = (lx - 1.25, 0.0, lz - 0.6)
     p = mix(p0, side, w)
+    p = (p[0] - 1.3 * math.sin(math.pi * w), 0.0, p[2])          # round the front wheel, not through it
     climb = k(t, 2250, 780)
     if climb > 0.0:
         p = mix(side, (lx - 0.4, C.FEET, lz - 0.6), climb)
@@ -633,12 +636,12 @@ def descent_geton(surface, t):
         pose = _walk_loco(_biri_gun(dict(POSES["ready"], spine=8.0)), dist_b, 4.4 * spd_k, sprint=0.95 * spd_k)
     _biri(r, pose, p, _yaw(p, (lx, 0.0, lz)) if w < 0.98 else 90.0, t, mouth=0.0,
           expression="angry")
-    _finish(surface, r, t, 32, lut3d="moon_estate", bloom=0.32, bloom_knee=0.88)
+    _deck_done(surface, r)
 
 
 def descent_pullout(surface, t):
     """The farm track: the tractor pulls away from standstill and the jeeps come
-    up behind, smoothly easing from pre-dawn twilight into golden chase dawn."""
+    up behind, easing from the bridge's mauve morning into the golden chase dawn."""
     from missions.m8.revenge import chase3d as C
     s = min(t, C.PULL_S * 1000.0) / 1000.0
     sc = C.pullout_scene(s)
@@ -649,10 +652,10 @@ def descent_pullout(surface, t):
     u = k(t, 2000, 2500)
     sc.render(surface, mix(side_eye, end_eye, u), mix(side_tgt, end_tgt, u),
               48.0 + (end_fov - 48.0) * u)
-    # Softly bridge pre-dawn purple from descent_geton into the warm chase dawn (zero whiplash)
+    # Bridge the mauve morning of descent_geton into the warm chase dawn
     dusk_u = 1.0 - k(t, 0, 2600)
     if dusk_u > 0.01:
-        tint = (int(255 - 78 * dusk_u), int(255 - 86 * dusk_u), int(255 - 48 * dusk_u))
+        tint = (int(255 - 30 * dusk_u), int(255 - 44 * dusk_u), int(255 - 26 * dusk_u))
         surface.fill(tint, special_flags=pygame.BLEND_MULT)
 
 
@@ -1561,7 +1564,7 @@ def heli_lockon(surface, t):
 
         eye = mix(start_eye, end_eye, u)
         tgt = mix(start_tgt, end_tgt, u)
-        fov = 50.0 + (end_fov - 50.0) * u
+        fov = 46.0 + (end_fov - 46.0) * u
 
         r = CS.frame(eye, tgt, fov, int(t))
         del _w.LAST[:]

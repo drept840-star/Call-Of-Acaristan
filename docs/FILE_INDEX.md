@@ -126,7 +126,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `audio.py` 3715 - Public: `AudioManager`
 - `mixlock.py` 13 - Pause/resume for the mixer without the alt-tab deadlock.
 - `voice.py` 1056 - Voice-over playback for Call of Acaristan.
-- `voice_manifest.py` 572 - Generated from voice_lines.xlsx - (VO ID, speaker, line) for every voiced line.
+- `voice_manifest.py` 577 - Generated from voice_lines.xlsx - (VO ID, speaker, line) for every voiced line.
 
 **`src/core/`**
 
@@ -221,7 +221,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `m8duty_crowd.py` 550 - m8duty_crowd.py - 42 unique Acaristan citizens for the M8 Duty epilogue. (auto)
 - `m8duty_sets.py` 917 - Mission 8 Duty 3D sets: Capital Square Courthouse and Forest Crash Clearings. (auto)
 - `m8dutyfilms.py` 2011 - Mission 8 Duty 3D films: Approach (aerial over the estate, the gate) and Liftoff (Biribel out on the terrace under Retardovici'...
-- `m8films.py` 1631 - Mission 8 Revenge films: the meet at Route 12, Old Friends on the catwalk, and the epilogue.
+- `m8films.py` 1634 - Mission 8 Revenge films: the meet at Route 12, Old Friends on the catwalk, and the epilogue.
 - `m8stage.py` 98 - Shared M8 film and live performance. (auto)
 - `m8viaduct3d.py` 514 - Mission 8 Revenge finale set: the Kim Kim 5-arch stone viaduct, river gorge, eastern mountain tunnel portal, and Carpathian hil... (auto)
 - `oil_rig_3d.py` 179 - True-3D Oil Rig Bombing cutscene (engine3d; rig fires via `fire3d.emit_fire`).
@@ -717,9 +717,9 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `arcade.py` 80 - Architectural additions baked with the original M8 sets. (auto)
 - `director.py` 243 - M8-only staging. (auto)
 - `draw.py` 28 - Mission 8 - frame: a 3D scene, or the stage's 3D beat.
-- `flow.py` 289 - Mission 8 - stage ladder, checkpoints and the outro handoff.
-- `m8_audio.py` 1393 - Mission 8 sound design: Route 12, the catwalk, the chase.
-- `meta.py` 269 - Mission 8 metadata: identity, the two stage ladders and the beat scripts.
+- `flow.py` 290 - Mission 8 - stage ladder, checkpoints and the outro handoff.
+- `m8_audio.py` 1452 - Mission 8 sound design: Route 12, the catwalk, the chase.
+- `meta.py` 271 - Mission 8 metadata: identity, the two stage ladders and the beat scripts.
 - `systems.py` 45 - Mission 8 - per-frame update, dispatched by stage: a 3D scene, or a beat.
 
 **`src/missions/m8/duty/`**
@@ -739,20 +739,21 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 
 **`src/missions/m8/revenge/`**
 
-- `__init__.py` 4 - Mission 8 Revenge route: the Route 12 set (``set3d``), the trap and gantry fight (``trap3d`` over ``trap_world`` / ``...
+- `__init__.py` 5 - Mission 8 Revenge route: the Route 12 set (``set3d``), the trap and gantry fight (``trap3d`` over ``trap_world`` / ``...
 - `beats.py` 196 - Mission 8 - 3D beats: the stage's lines as caption plates over the Route 12 set.
+- `bridge.py` 123 - Mission 8 Revenge - the bridge over Route 12 after the fight: stage for Old Friends, the kill and the way down.
 - `chase3d.py` 6116 - Mission 8 Revenge - phase 6: the tractor chase to the Kim Kim crossing.
 - `chase_set.py` 2608 - Mission 8 Revenge - the tractor chase set: the back roads from Route 12 to the Kim Kim rail crossing, baked once (dawn sky via `night_sky(gpu=False)` + `stratus`).
 - `epilogue3d.py` 642 - Mission 8 Revenge - phase 7: the epilogue, one 3D shot per line.
-- `fight3d.py` 1181 - Mission 8 Revenge - the fight for the bridge over Route 12, one walkable scene. (auto)
-- `fight_brain.py` 363 - Mission 8 Revenge - who fights Biribel on Route 12, and how. (auto)
+- `fight3d.py` 1201 - Mission 8 Revenge - the fight for the bridge over Route 12, one walkable scene. (auto)
+- `fight_brain.py` 380 - Mission 8 Revenge - who fights Biribel on Route 12, and how. (auto)
 - `fight_world.py` 146 - Mission 8 Revenge - Route 12 as the fight walks, sees and shoots it. (auto)
 - `intro3d.py` 508 - Mission 8 Revenge intro: Route 12, day 12, before the light. (auto)
-- `kill3d.py` 1096 - Mission 8: Vasile's last moment on the Route 12 gantry.
-- `kill_cine.py` 626 - Mission 8 Revenge — GTA IV-style trigger-hijack assassination choreography. (auto)
-- `kill_gore.py` 1148 - Mission 8 Revenge — visceral 3D blocky gore, shattered cranium, bone-locked wounds, through-grate blood rain, ejected shells, a... (auto)
-- `route12.py` 960 - Mission 8 Revenge - the rebuilt Route 12: toll plaza, road and sign gantry. (auto)
-- `route12_props.py` 977 - Mission 8 Revenge - modelled props of the Route 12 toll plaza (``route12``). (auto)
+- `kill3d.py` 1088 - Mission 8: Vasile's last moment on the bridge over Route 12, with the player's choice after the first shot.
+- `kill_cine.py` 667 - Mission 8 Revenge - staging of the kill: cuts, timings and performances.
+- `kill_gore.py` 1038 - Mission 8 Revenge — visceral 3D blocky gore, shattered cranium, bone-locked wounds, through-grate blood rain, ejected shells, a... (auto)
+- `route12.py` 1101 - Mission 8 Revenge - the rebuilt Route 12: toll plaza, road and sign gantry. (auto)
+- `route12_props.py` 1004 - Mission 8 Revenge - modelled props of the Route 12 toll plaza (``route12``). (auto)
 - `set3d.py` 943 - Mission 8 Revenge - Route 12 in 3D, shared by the trap fight, the kill and the meet.
 - `trap3d.py` 2764 - Mission 8 Revenge - phases 2 and 3: the Trap and the Gantry, one third-person scene.
 - `trap_brain.py` 918 - Mission 8 Revenge - trap AI: Guard riflemen, breachers, elevated overwatch snipers, the interactive Guard truck and B...
@@ -768,7 +769,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `aim_assist.py` 672 - Mobile aim assist, 2D/2.5D twin-stick aim projection, 3D reticle magnetism, and target-lock HUD. (auto)
 - `diagnostics.py` 225 - On-device mobile performance telemetry and JSON diagnostics report export. (auto)
 - `platform.py` 466 - Platform detection and Android runtime paths. (auto)
-- `touch_overlay.py` 1462 - On-screen Android touch controls (real multi-touch + PC mouse preview). (auto)
+- `touch_overlay.py` 1464 - On-screen Android touch controls (real multi-touch + PC mouse preview). (auto)
 
 **`src/net/`**
 
@@ -1184,6 +1185,7 @@ Run `python -m unittest discover -s tests/unit -t .` (or `pytest tests/unit`). B
 - `test_m8_chase_traffic.py` 230 - The tractor chase traffic must be solid, enter from off-camera, and swerve around wrecks only when the steering limit...
 - `test_m8_trap_mechanics.py` 129 - M8 trap scene: the plaza fight's new mechanics.
 - `test_m8_fight.py` - M8 Revenge fight: checkpoints, tractor path, lamps, torches, the sign.
+- `test_m8_kill.py` 104 - M8 Revenge kill: the choice after the first shot, and what each answer leads to.
 - `test_m8_route12.py` 143 - M8 rebuilt Route 12: gantry matches the old set, solids, a walkable route; the intro film is wired, voiced and draws.
 - `test_mission_complete_ui.py` 191 - MISSION_COMPLETE physical case-dossier screen (ui/mission_complete.py).
 - `test_mathx_profiling.py` 51 - engine.core.mathx and Profiler.

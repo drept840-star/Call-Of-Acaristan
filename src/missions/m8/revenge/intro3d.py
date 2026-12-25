@@ -13,7 +13,7 @@ import random
 
 import pygame
 
-from core.config import HEIGHT, SCENE_BOT, SCENE_TOP, WIDTH, draw_vignette, font_terminal
+from core.config import HEIGHT, SCENE_BOT, SCENE_TOP, WIDTH, font_terminal
 from cutscenes import m5fx3d, m6fx3d as _fx
 from cutscenes import m6world3d as _w
 from cutscenes import m8films as F
@@ -77,7 +77,7 @@ def _film(surface, r, focus=0.0, blur=0.0):
     r.dof_strength, r.dof_focus = blur, -focus
     S.present(r, band)
     r.dof_strength = r.dof_focus = 0.0
-    draw_vignette(surface)
+    S.vignette(surface)
 
 
 SCOPE_R, SCOPE_C = 262, (WIDTH // 2, HEIGHT // 2)
@@ -492,7 +492,7 @@ def lights(surface, t):
     pose = blend(dict(POSES["ready"], spine=1 - 6 * flinch, head_p=-12 + 10 * flinch, head_y=6), dict(POSES["ready"]), ready)
     F._biri_pump(r, pose, BIRI_AT, 6.0 * (1.0 - ready), t, (t - 3300) / 560.0, expression="angry", mouth=0.0)
     S.present(r, surface)
-    draw_vignette(surface)
+    S.vignette(surface)
     dazzle = sum(math.exp(-(t - a) / 70.0) for a in (420, 900, 1380) if t > a) * m5fx3d.flash_scale()
     if dazzle > 0.03:
         surface.fill((int(34 * dazzle), int(30 * dazzle), int(20 * dazzle)), special_flags=pygame.BLEND_ADD)
@@ -505,4 +505,4 @@ def road_ahead(surface, _t):
     """What Mission 7's ending glimpses of this road: the bridge, before anybody is on it."""
     r = S.frame((-6.5, 1.5, 9.5), (1.0, 5.2, 57.0), 56.0, k=0.05, size=(WIDTH, HEIGHT))
     S.present(r, surface)
-    draw_vignette(surface)
+    S.vignette(surface)

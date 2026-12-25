@@ -518,6 +518,9 @@ VOICE_LINES = [
     ('VO_488', 'BODI', "That sign's held up by four bolts. I counted."),
     ('VO_489', 'VASILE', 'That was a road sign, Bodi.'),
     ('VO_490', 'VASILE', 'Leave the ladder. Let him come up.'),
+    ('VO_491', 'VASILE', '...become.'),
+    ('VO_492', 'VASILE', '...Proud of you.'),
+    ('VO_493', 'GUARD RADIO', 'Commander, the reserve is on Route 12. One minute out. Commander?'),
 ]
 
 
@@ -569,4 +572,6 @@ KNOWN_MISSING_AUDIO = frozenset({
     'VO_381', 'VO_382', 'VO_383', 'VO_384', 'VO_385',
     # M8 Revenge fight on the new Route 12.
     'VO_483', 'VO_484', 'VO_485', 'VO_486', 'VO_487', 'VO_488', 'VO_489', 'VO_490',
+    # The kill, when he lowers the gun.
+    'VO_491', 'VO_492', 'VO_493',
 })

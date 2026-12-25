@@ -74,6 +74,18 @@ class FightTest(unittest.TestCase):
         self.assertEqual(STATE.m8_trap_cp, 1)
         self.assertEqual(s.power(50.0), 0.0)
 
+    def test_the_band_stops_for_the_blackout_and_the_sign(self):
+        s = self.scene(0)
+        self.assertEqual(s.score(), "rev_ambush")
+        s.out_at = s.t
+        self.assertIsNone(s.score())
+        for cp, cue in ((1, "rev_hunted"), (2, "rev_tractor"), (4, "rev_stand")):
+            s = self.scene(cp)
+            self.assertEqual(s.score(), cue)
+        s._begin_sign()
+        s.sign_t = X.RIP
+        self.assertIsNone(s.score())
+
     def test_the_sniper_needs_light(self):
         s = self.scene(1)
         self.assertIsNone(s.sniper_needs())

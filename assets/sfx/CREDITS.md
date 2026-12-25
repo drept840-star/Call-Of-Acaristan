@@ -230,3 +230,7 @@ Sources are royalty-free and commercial-safe (CC0 1.0 Universal or Sonniss GDC G
 | `volkov_step.ogg` | Levan Nadashvili - Soldier Footsteps | Sonniss GDC 2016 |
 | `water_drip.ogg` | Kenney Foley Sounds | CC0 1.0 |
 | `wind.ogg` | Soundopolis - Natures Fury Wind | Sonniss GDC 2015 |
+
+`m8_kill_blast`, `m8_skull_crack`, `m8_shell_clink`, `m8_body_slump`, `m8_spark_pop`, `m8_bodi_shot_*`, `m8_grate_drip_*` and
+`m8_elec_arc_*` are layered from the recordings above by `tools/m8_revenge_score.py sfx`.
+`m8_siren_far` is synthesised by the same tool (`siren`).

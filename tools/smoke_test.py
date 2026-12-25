@@ -11446,7 +11446,13 @@ def check_mission8_vertical_slice():
     ks.handle_event(click)
     assert ks.shots == 1, "a second click fired"
     m8.game_draw(config.screen, 0, 0)
-    _run_kill(int(60 * _m8_kill.GROUND_AT) + 6)
+    # Still on his knees: the scene waits, and only a fresh click fires again.
+    _run_kill(int(60 * 4.0))
+    assert ks.phase == "choice" and ks.second is None and ks.shots == 1, (ks.phase, ks.shots)
+    m8.game_draw(config.screen, 0, 0)
+    ks.handle_event(click)
+    assert ks.second is True and ks.shots == 2, "the second shot was not taken"
+    _run_kill(60)
     assert ks.typed() == cut and ks.cut < len(_m8_kill.LINE), "his line must stay cut off"
     assert abs(ks.vasile_spot()[2] - _m8_kill.VZ) < 0.5, "the body left the catwalk"
     m8.game_draw(config.screen, 0, 0)
@@ -11457,7 +11463,7 @@ def check_mission8_vertical_slice():
             shot = now
             m8.game_draw(config.screen, 0, 0)
         _run_kill(6)
-    assert shot == "witness", shot
+    assert shot == "cups", shot
     assert STATE.mission8_stage == "descent" and not _m8_kill.active() and not STATE.m8_kill_active
     assert ks.result == "shot" and not _m8_kill.force_finish("again"), "kill hand-off double-fired"
 

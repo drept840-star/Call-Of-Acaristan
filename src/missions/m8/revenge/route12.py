@@ -39,6 +39,7 @@ RADIO_AT = (6.7, 9.0)
 ROAD_HW = 14.0
 ROAD_Z = (-236.0, 150.0)
 BARRIER_Z = 6.0
+FLYOVER_Z = -150.0                             # the farm bridge at the fog line, seen from the gantry
 BARRIERS = ((-9.6, -6.6), (-6.6, -3.6), (-3.6, -0.6), (2.6, 5.6), (5.6, 8.6))
 BOOTHS = (-10.5, -3.5, 3.5, 10.5)
 PLAZA_Z = -3.6
@@ -518,13 +519,15 @@ def _country(s, rng):
     prev = None
     for z in range(-226, 140, 30):
         s.add(W7._pole(), -18.4, z)
-        if prev is not None:
+        if prev is not None and not prev < FLYOVER_Z < z:       # the line goes under the farm bridge's bank
             for dx in (-0.7, 0.7):
                 _wire(wires, (-18.4 + dx, W7.POLE_H, prev), (-18.4 + dx, W7.POLE_H, z), 0.55)
         prev = z
     s.add(wires)
     leafy = lambda i: P.broadleaf(40 + i, 4.6 + (i * 7) % 5 * 0.7)
+    road, none = s, _Site()
     for i, z in enumerate(range(-232, 138, 9)):
+        s = none if abs(z - FLYOVER_Z) < 10.0 else road         # no tree through the farm bridge
         if i % 3 == 0 and not 40 < z < 92:                      # keep the sun and the bridge's west view open
             s.add(P.poplar(10 + i, rng.uniform(10.5, 15.0)), -25.0 - rng.uniform(0, 5), z)
         if i % 2 == 0:
@@ -536,6 +539,7 @@ def _country(s, rng):
                 s.add(leafy(i + 100), 26.0 + rng.uniform(0, 18), z + rng.uniform(-3, 3), yaw=rng.uniform(0, 360))
         if i % 3 == 2:
             s.add(P.poplar(200 + i, rng.uniform(11, 15.5)), 47.0 + rng.uniform(0, 9), z)
+    s = road
     for mk, x, z, yaw in ((W7.house(lit=True), -54, 18, 82), (W7.barn(), -64, 34, 90), (W7._farm_silo(), -56, 42, 0), (W7.shed(), -48, 4, 90),
                           (W7.house(), 62, 14, -95), (W7._landscape_water_tower(), 58, 78, 0), (W7.barn(), 60, -74, -80),
                           (W7.house(), -46, -118, 96), (W7.shed(), -40, -134, 70), (W7.house(lit=True), 48, -168, -84), (W7.hay(3), -34, 12, 20),
@@ -576,6 +580,88 @@ def _country(s, rng):
             s.add(P.ridge(5 + i * 3 + side, 150.0, 21.0 + 4 * (i % 3), side), side * (138 + 9 * (i % 2)), z)
 
 
+def _flyover(s):
+    """A farm road over Route 12.  Whatever comes up the road comes out from under it."""
+    conc, conc_d, stain = T("concrete", (74, 70, 68)), T("concrete", (60, 57, 56)), T("concrete", (42, 40, 40))     # soot-dark: it has to read through haze
+    m = Mesh()
+    m.add(box(56, 1.3, 9, conc, center=(0, 6.45, 0), seg=7, cols={"front": conc_d}))
+    m.add(box(56, 0.12, 8.6, stain, center=(0, 5.76, 0), seg=7))
+    for z in (-4.35, 4.35):
+        m.add(box(56, 0.75, 0.3, conc, center=(0, 7.45, z), seg=7))
+    for x, w in ((-16.6, 1.1), (0.0, 0.9), (16.6, 1.1)):
+        for z in (-2.7, 2.7):
+            m.add(P.cbox(w, 5.2, 1.1, 0.06, conc_d, center=(x, 2.6, z)))
+        m.add(P.cbox(w + 0.5, 0.6, 7.6, 0.06, conc, center=(x, 5.45, 0)))
+    earth = T("m7_grass", (74, 78, 52))
+    for e in (-1, 1):                                           # earth banks down to the fields
+        m.add(box(1.2, 7.1, 9.4, conc_d, center=(e * 27.6, 3.5, 0), seg=4))
+        a0, a1, b0, b1 = (e * 28, 7.1, -4.5), (e * 28, 7.1, 4.5), (e * 84, -0.1, -4.5), (e * 84, -0.1, 4.5)
+        f0, f1 = (e * 26, -0.1, -15.0), (e * 26, -0.1, 15.0)
+        for pts in ([a0, a1, b1, b0], [f0, a0, b0], [f1, a1, b1], [f0, a0, (e * 27, 0.0, -4.5)], [f1, a1, (e * 27, 0.0, 4.5)]):
+            m.face(pts, earth, 2, True)
+    plate = Mesh()
+    plate.add(box(1.7, 0.72, 0.03, P.HAZ_Y))
+    plate.add(letters("4.8 M", 0, 0, -0.022, 0.40, P.HAZ_K))
+    for x in (-6.5, 6.5):
+        m.add(plate, rot_y(180.0), (x, 6.45, 4.54))
+    s.add(m, 0.0, FLYOVER_Z)
+
+
+def _beyond(s):
+    """The way the convoy comes: the same road and fields, on past where the haze
+    closes, so no lens finds the edge of the map."""
+    from cutscenes import m7world3d as W7, m7palette3d as P7  # lazy: see _country
+    rng = random.Random(77)
+    z0, z1, end = -640.0, ROAD_Z[0], -440.0
+    a, b = T("pavement", (52, 54, 59)), T("pavement", (47, 49, 54))
+    s.add(quad_xz(-ROAD_HW, z0, ROAD_HW, z1, 0.0, a, seg=14.0, colfn=lambda i, j: a if (i * 7 + j * 3) % 5 else b))
+    grass = [T("m7_grass", c) for c in ((66, 72, 50), (60, 67, 48))]
+    kinds = [T("m7_stubble", W7._v(W7.STUBBLE, -30)), T("m7_furrow", W7._v(P7.TRACK_D, -22)), T("m7_grass", W7._v(W7.GRASS, -28))]
+    m = Mesh()
+    white, yellow, kerb = T("concrete", (186, 184, 174)), T("concrete", (184, 142, 58)), T("concrete", P.CONCRETE)
+    m.add(quad_xz(-0.95, z0, 0.95, z1, 0.15, T("m7_grass", (72, 74, 50)), seg=14.0))
+    for x in (-1.05, 1.05):
+        m.add(box(0.24, 0.20, z1 - z0, kerb, center=(x, 0.10, (z0 + z1) / 2), seg=14.0))
+    for x in (-13.35, 13.35):
+        m.add(quad_xz(x - 0.09, z0, x + 0.09, z1, 0.011, yellow, layer=1, seg=14.0))
+    z = ROAD_Z[0] - 9.0
+    while z > end:
+        for x in (-7.0, 7.0):
+            m.add(quad_xz(x - 0.08, z, x + 0.08, z + 3.0, 0.011, white, layer=1))
+        z -= 9.0
+    for side in (-1, 1):
+        lo, hi = sorted((side * ROAD_HW, side * 19.0))
+        m.add(quad_xz(lo, z0, hi, z1, -0.02, T("m7_gravel", (92, 88, 80)), seg=14.0))
+        lo, hi = sorted((side * 19.0, side * 330.0))
+        m.add(quad_xz(lo, z0, hi, z1 - 20, -0.06, grass[0], seg=40.0, colfn=lambda i, j: grass[(i + j) % 2]))
+        lo, hi = sorted((side * 170.0, side * 330.0))           # and out past the fields beside the plaza
+        m.add(quad_xz(lo, z1 - 20, hi, 262, -0.06, grass[0], seg=40.0, colfn=lambda i, j: grass[(i + j) % 2]))
+        z = end
+        while z < z1 - 8:
+            zn = min(z1 - 4, z + rng.uniform(34, 56))
+            x = 26.0
+            while x < 150.0:
+                xn = x + rng.uniform(30, 50)
+                if rng.random() < 0.8:
+                    lo, hi = sorted((side * x, side * (xn - 0.8)))
+                    m.add(quad_xz(lo, z, hi, zn - 0.8, -0.045, rng.choice(kinds), seg=25.0))
+                x = xn
+            z = zn
+        for i in range(12):
+            s.add(P.guardrail(16.0, 0.0, (i == 11, False) if side > 0 else (False, i == 11)), side * 14.35, z1 - 8 - 16 * i, 0.0 if side > 0 else 180.0)
+        s.add(P.hedge(side * 21.8, end, z1 - 6, 40 + side))
+        for i, z in enumerate(range(int(end), int(z1), 11)):
+            if i % 3 == 0:
+                s.add(P.poplar(400 + i, rng.uniform(10.5, 15.0)), side * rng.uniform(25, 31), z)
+            else:
+                s.add(P.broadleaf(420 + i, rng.uniform(4.6, 7.0)), side * rng.uniform(27, 60), z + rng.uniform(-3, 3), yaw=rng.uniform(0, 360))
+    for z in range(int(end), int(z1), 30):
+        s.add(W7._pole(), -18.4, z)
+    for mk, x, z, yaw in ((W7.house(lit=True), -44, -262, 84), (W7.barn(), -60, -286, 96), (W7._farm_silo(), -52, -300, 0), (W7.house(), 46, -318, -88)):
+        s.add(mk, x, z, yaw=yaw)
+    s.add(m)
+
+
 def _build(s):
     rng = random.Random(1212)
     _road(s, rng)
@@ -586,6 +672,8 @@ def _build(s):
     _wrecks(s, rng)
     _yard(s, rng)
     _country(s, rng)
+    _flyover(s)
+    _beyond(s)
     for z in LAMP_ZS:
         for side in (-1, 1):
             if side > 0 and z == 58:
@@ -763,6 +851,42 @@ def _sky_table(d, step):
     return table
 
 
+def _hills():
+    """Two far ranges as sin(elevation) round the compass, low where the sun comes up."""
+    import numpy as np
+    az = np.linspace(0.0, math.tau, 1024, endpoint=False)
+    off = np.abs((az - SUN_AZ + math.pi) % math.tau - math.pi)
+    open_ = np.clip((off - 0.35) / 0.9, 0.0, 1.0)
+    wave = lambda *parts: sum(k * np.sin(az * f + p) for f, p, k in parts)
+    back = 0.046 + wave((3, 0.7, 0.012), (7, 2.1, 0.009), (17, 0.3, 0.005), (41, 1.9, 0.0025))
+    front = 0.024 + wave((4, 2.9, 0.008), (11, 0.4, 0.005), (29, 2.2, 0.0028), (67, 0.9, 0.0016))
+    return [np.maximum(h * (0.22 + 0.78 * open_), 0.004).astype(np.float32) for h in (back, front)]
+
+
+def _paint_hills(px, d, dx, dy, dz, inv):
+    """The ranges stand in the haze: strongest at the crest, gone at the foot."""
+    import numpy as np
+    up = dy * inv
+    rows = np.nonzero(((up > 0.0) & (up < 0.085)).any(axis=0))[0]
+    if not len(rows):
+        return
+    cut = slice(int(rows[0]), int(rows[-1]) + 1)
+    hills = _cache.get("hills")
+    if hills is None:
+        hills = _cache["hills"] = _hills()
+    up = up[:, cut]
+    at = (np.arctan2(dx[:, cut], dz[:, cut]) * (1024 / math.tau)).astype(np.int32) & 1023
+    view = px[:, cut]
+    dark = np.array(d["cloud"], dtype=np.float32) * 0.86
+    for h, k in zip(hills, (0.42, 0.72)):
+        top = h[at]
+        on = (up > 0.0) & (up < top)
+        old = view[on]
+        v = np.stack(((old >> 16) & 255, (old >> 8) & 255, old & 255), axis=-1).astype(np.float32)
+        v = (v + (dark - v) * (k * np.minimum(1.0, 1.25 * up[on] / top[on]))[:, None]).astype(np.uint32)
+        view[on] = (v[:, 0] << 16) | (v[:, 1] << 8) | v[:, 2]
+
+
 def _sky(r, d, step, t):
     """Dawn painted ray by ray in 3 px blocks: gradient, glow, the sun's disc
     and a real cloud ceiling that runs to the horizon, lit from below."""
@@ -825,6 +949,7 @@ def _sky(r, d, step, t):
                     img += (np.array(col, dtype=f32) - img) * k
                 v = img.astype(np.uint32)
                 px[cut] = (v[..., 0] << 16) | (v[..., 1] << 8) | v[..., 2]
+    _paint_hills(px, d, dx, dy, dz, inv)
     del px, whole
     buf.blit(pygame.transform.scale(small, (gw * 3, gh_all * 3)), (0, 0))
     if step < 18:                                               # the last stars
@@ -945,6 +1070,22 @@ def _grade(step):
     a, b = _luts.preset("moon_estate"), _luts.preset("amber_dawn")
     u = step / 8.0
     return (a * (1.0 - u) + b * u).astype(a.dtype)
+
+
+@lru_cache(4)
+def _corners(size):
+    small = pygame.Surface((60, 42), pygame.SRCALPHA)
+    for y in range(42):
+        for x in range(60):
+            d = math.hypot((x - 29.5) / 30.0, (y - 20.5) / 21.0)
+            u = max(0.0, min(1.0, (d - 0.62) / 0.75))
+            small.set_at((x, y), (0, 0, 0, int(118 * u * u * (3.0 - 2.0 * u))))
+    return pygame.transform.smoothscale(small, size)
+
+
+def vignette(surface):
+    """Dark corners.  (``core.config.draw_vignette`` darkens the middle.)"""
+    surface.blit(_corners(surface.get_size()), (0, 0))
 
 
 def present(r, surface, overlay_fn=None):

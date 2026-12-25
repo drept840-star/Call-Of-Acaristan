@@ -139,9 +139,24 @@ class Brain(B.Brain):
         self.busy = sum(1 for e in self.enemies if e["alive"] and (e["tele"] > 0.0 or e["left"] > 0))
         super().update(dt)
         self._sniper(dt, self.s.t)
+        self._boots()
         for e in [e for e in self.enemies if not e["alive"]][:-10]:       # the road keeps its last ten
             if math.hypot(e["x"] - self.s.px, e["z"] - self.s.pz) > 14.0:
                 self.enemies.remove(e)
+
+    def _boots(self):
+        """A step for every 0.8 m a man near him has walked."""
+        s = self.s
+        for e in self.enemies:
+            if not (e["alive"] and e["live"]):
+                continue
+            x, z = e.get("trod") or (e["x"], e["z"])
+            gone = math.hypot(e["x"] - x, e["z"] - z)
+            if gone >= 0.8 or "trod" not in e:
+                e["trod"] = (e["x"], e["z"])
+                d = math.hypot(e["x"] - s.px, e["z"] - s.pz)
+                if 0.8 <= gone < 2.0 and d < (18.0 if s.phase == "dark" else 7.0):
+                    s._snd("guard_step", s._pan(e["x"], e["z"]), d)
 
     def _cands(self):
         out = super()._cands()
@@ -261,6 +276,8 @@ class Brain(B.Brain):
             end = tuple(a + c * far for a, c in zip(muzzle, way))
             if far < 79.0:
                 s.impacts.append((now, end, "dust"))
+            if name == "player":
+                s._snd("whiz", s._pan(e["x"], e["z"]))
         s.tracer(muzzle, end)
         s.flash(muzzle)
         e["aim"] = now

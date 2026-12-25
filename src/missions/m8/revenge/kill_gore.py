@@ -1,7 +1,7 @@
 """Mission 8 Revenge — visceral 3D blocky gore, shattered cranium, bone-locked
 wounds, through-grate blood rain, ejected shells, and descent aftermath.
 
-Pure ``engine3d`` + ``m6world3d``/``m6fx3d``/``set3d`` (no ``ui/`` or
+Pure ``engine3d`` + ``m6world3d``/``m6fx3d``/``route12`` (no ``ui/`` or
 ``src/engine/`` boundary crossings). Uses GPU-native ``ParticlePool``,
 ``DecalPool``, and ``r.add_dynamic`` so ``GLRenderer`` keeps full HDR bloom and
 wet specular blood sheen, with depth-tested 3D mesh fallbacks on
@@ -12,7 +12,6 @@ import math
 import random
 import traceback
 
-from cutscenes import m6fx3d as _fx
 from cutscenes import m6world3d as _w
 from engine3d import Mesh, box, clamp
 from engine3d.core import m_apply, m_mul, rot_x, rot_y, rot_z
@@ -20,32 +19,34 @@ from engine3d.particles import (
     DKIND_BLOOD,
     PKIND_DEBRIS,
     PKIND_DUST,
-    PKIND_SPARK,
     DecalPool,
     ParticlePool,
 )
 
-from . import set3d as S3
+from . import route12 as S
+from . import route12_props as P
 
-VX, VY, VZ = S3.VASILE_AT
-CY, CZ = S3.CATWALK_Y, S3.CATWALK_Z
-DECK_Z0 = CZ - S3.DECK_D * 0.5 + 0.05
-DECK_Z1 = CZ + S3.DECK_D * 0.5 - 0.05
-RAIL_N_Z = CZ + S3.DECK_D * 0.5 - 0.026     # south face of north handrail bars
-SIGN_W_X = S3.tile(56, 26)[0] + 0.96        # west highway sign centre (~1.36)
-SIGN_FRONT_Z = CZ - S3.DECK_D * 0.5 - 0.098  # south face of west highway sign
+VX, VY, VZ = S.VASILE_AT
+CY, CZ = S.CATWALK_Y, S.CATWALK_Z
+DECK_Z0 = CZ - S.DECK_D * 0.5 + 0.05
+DECK_Z1 = CZ + S.DECK_D * 0.5 - 0.05
+RAILS_Z = (CZ - S.DECK_D * 0.5 + 0.03, CZ + S.DECK_D * 0.5 - 0.03)     # south handrail, north handrail (west of the bay)
+CELL = 0.045                                # blood is laid in the same pixels as the road's old stain
 
-# Grounded dark-arterial palette (never neon)
-COL_CLOT = (46, 5, 8)
-COL_DARK = (68, 7, 11)
-COL_ART = (114, 12, 16)
-COL_WET = (154, 18, 22)
+# Venous, drying at the edges; never neon
+COL_CLOT = (17, 3, 4)
+COL_DARK = (28, 3, 5)
+COL_ART = (42, 4, 6)
+COL_WET = (58, 5, 8)
+COL_SOAK = (27, 12, 15)                     # cloth that has drunk it
 COL_BONE = (212, 198, 176)
 COL_BONE_SH = (178, 162, 140)
 COL_COAT_TORN = (30, 38, 52)
 
 _BOUNDS_CACHE = {}
 _HEAD_CACHE = {}
+_MESHES, _ROWS = {}, {}                     # blood shapes, and the same packed for the GPU
+_STILL = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
 _SHELL_MESH = None
 _LOGGED_ERR = False
 
@@ -129,9 +130,9 @@ def _shattered_head_mesh(bounds, skin, hair, variant="finisher"):
     cz = 0.5 * (z0 + z1)
 
     skin_blood = (
-        int(clamp(skin[0] * 0.66 + 44, 0, 255)),
-        int(clamp(skin[1] * 0.34, 0, 255)),
-        int(clamp(skin[2] * 0.34, 0, 255)),
+        int(clamp(skin[0] * 0.25, 0, 255)),
+        int(clamp(skin[1] * 0.10, 0, 255)),
+        int(clamp(skin[2] * 0.10, 0, 255)),
     )
     m = Mesh()
 
@@ -190,10 +191,8 @@ def _shattered_head_mesh(bounds, skin, hair, variant="finisher"):
                   center=(x0 + W * 0.27, y0 + H * 0.54, z1 - D * 0.28)))
         m.add(box(W * 0.24, H * 0.06, 0.012, hair,
                   center=(x0 + W * 0.27, y0 + H * 0.68, z1 + 0.004)))
-        m.add(box(W * 0.16, H * 0.09, 0.010, (224, 218, 210),
-                  center=(x0 + W * 0.27, y0 + H * 0.58, z1 + 0.004)))
-        m.add(box(W * 0.07, H * 0.06, 0.012, (20, 22, 26),
-                  center=(x0 + W * 0.27, y0 + H * 0.58, z1 + 0.006)))
+        m.add(box(W * 0.17, H * 0.025, 0.012, (26, 16, 14),       # the lid, down
+                  center=(x0 + W * 0.27, y0 + H * 0.56, z1 + 0.004)))
         m.add(box(W * 0.44, H * 0.20, D * 0.48, hair,
                   center=(x0 + W * 0.22, y0 + H * 0.84, z1 - D * 0.24)))
         m.add(box(W * 0.62, H * 0.26, D * 0.44, hair,
@@ -240,35 +239,89 @@ def _shell_mesh():
     return _SHELL_MESH
 
 
-def _pool_mesh(cx, cz, rad, col, y, seed=0.0):
+def _deck_z1(x):
+    """How far north the floor goes at ``x``: the nest's bay is wider."""
+    return S.NEST[3] - 0.08 if S.NEST[0] + 0.05 < x < S.NEST[2] - 0.05 else DECK_Z1
+
+
+def _pool(rad_i, seed, deck, cx, cz):
+    rng = random.Random(seed)
+    rad = rad_i * 0.03
+    waves = [(rng.uniform(0, math.tau), f, a) for f, a in ((2, 0.16), (3, 0.12), (5, 0.08), (9, 0.05))]
     m = Mesh()
-    pts = []
-    for i in range(12):
-        a = math.tau * i / 12.0
-        wob = 0.78 + 0.28 * math.sin(i * 2.7 + seed) + 0.12 * math.cos(i * 4.3 - seed)
-        px = cx + math.cos(a) * rad * wob * 1.22
-        pz = clamp(cz + math.sin(a) * rad * wob, DECK_Z0, DECK_Z1)
-        pts.append((px, y, pz))
-    m.face(pts, col, 1, True)
+    n = int(rad * 1.9 / CELL) + 1
+    for j in range(-n, n + 1):
+        run = None
+        for i in range(-n, n + 2):
+            x, z = i * CELL, j * CELL
+            a, d = math.atan2(z, x), math.hypot(x * 0.78, z)
+            u = d / (rad * (0.86 + sum(k * math.sin(a * f + p) for p, f, k in waves))) + ((i * 71 + j * 37 + seed) % 13 - 6) * 0.010
+            tone = None if u >= 1.0 or (deck and not DECK_Z0 - 0.02 <= cz + z <= _deck_z1(cx + x)) else 0 if u > 0.86 else 1 if u > 0.42 else 2
+            if run is not None and tone != run[1]:
+                m.face([(cx + run[0] * CELL, 0.0, cz + z), (cx + run[0] * CELL, 0.0, cz + z + CELL), (cx + x, 0.0, cz + z + CELL), (cx + x, 0.0, cz + z)],
+                       (COL_CLOT, COL_DARK, (34, 3, 5))[run[1]], 1, True)
+                run = None
+            if tone is not None and run is None:
+                run = (i, tone)
     return m
 
 
-def _asphalt_pool_mesh(cx, cz, rad, col, y=0.016, seed=0.0):
+def _draw_pool(r, cx, cz, rad, y, seed=0, deck=True):
+    """Blood standing on steel (``deck``) or asphalt, creeping outward pixel by pixel."""
+    args = (max(1, int(rad / 0.03)), int(seed), deck, round(cx, 2), round(cz, 2))
+    _place(r, ("pool",) + args, lambda: _pool(*args), None, (0.0, y, 0.0))
+
+
+def _draw_splatter(r, mode, has_finisher):
+    _place(r, ("env", mode, has_finisher), lambda: _build_env_splatter(mode, has_finisher))
+
+
+def _soak(w, h, rad_i, seed, shot):
+    """Cloth soaking on a torso face ``w`` x ``h`` round a shot pattern at the origin:
+    the stain creeps out and, faster, down.  ``shot`` adds the holes."""
+    rng = random.Random(seed)
     m = Mesh()
-    pts = []
-    for i in range(12):
-        a = math.tau * i / 12.0
-        wob = 0.80 + 0.26 * math.sin(i * 2.3 + seed)
-        pts.append((cx + math.cos(a) * rad * wob, y, cz + math.sin(a) * rad * wob))
-    m.face(pts, col, 1, True)
+    c = 0.022
+    rad = rad_i * 0.012
+    n, k = int(w / c / 2), int(h / c)
+    for j in range(-k, k):
+        run = None
+        for i in range(-n, n + 1):
+            y, x = j * c, i * c
+            lane = 1.0 + 0.55 * math.sin(i * 1.9 + seed) * math.sin(i * 0.73)       # it runs in lanes, not in a curtain
+            d = math.hypot(x, y / (2.3 * max(0.45, lane)) if y < 0 else y * 1.25) / max(0.01, rad) + rng.uniform(-0.09, 0.09)
+            tone = None if d >= 1.0 or i == n or not -h * 0.56 < y < h * 0.44 else 0 if d > 0.72 else 1 if d > 0.34 else 2
+            if run is not None and tone != run[1]:
+                x0, x1 = run[0] * c, i * c
+                m.face([(x0, y, 0.002), (x1, y, 0.002), (x1, y + c, 0.002), (x0, y + c, 0.002)], (COL_SOAK, COL_DARK, COL_ART)[run[1]], 2, True)
+                run = None
+            if tone is not None and run is None:
+                run = (i, tone)
+    if shot:
+        m.add(box(0.062, 0.050, 0.008, (14, 3, 4)))
+        m.add(box(0.030, 0.074, 0.008, (14, 3, 4), center=(0.012, 0.004, 0.0)))
+        m.add(box(0.026, 0.014, 0.012, COL_COAT_TORN, center=(-0.036, 0.030, 0.003)))
+        m.add(box(0.014, 0.026, 0.012, COL_COAT_TORN, center=(0.040, -0.020, 0.003)))
+        for i in range(8):                      # the pellets that did not follow the others
+            a, d = i * 2.4 + 0.5, 0.058 + 0.011 * (i % 4)
+            m.add(box(0.012, 0.012, 0.008, (14, 3, 4), center=(math.cos(a) * d, math.sin(a) * d * 0.9, 0.0)))
     return m
 
 
-def _submit_mesh_in_bone(r, mesh, M, ow, bias=0.0):
-    verts = [tuple(a + b for a, b in zip(m_apply(M, v), ow)) for v in mesh.verts]
-    faces = [(f[0], f[1], f[2], f[3], None, f[4]) for f in mesh.faces]
-    if faces:
-        r.add_dynamic(verts, faces, bias=bias)
+def _place(r, key, build, m=None, pos=(0.0, 0.0, 0.0), bias=0.0):
+    """Blood that keeps its shape is packed once per shape and then only placed.
+    A negative ``bias`` keeps it in front of the cloth it is on."""
+    m = m or _STILL
+    mesh = _MESHES.get(key)
+    if mesh is None:
+        mesh = _MESHES[key] = build()
+    if not hasattr(r, "add_rigid"):
+        _w.add(r, Mesh().add(mesh, m, pos), bias)
+        return
+    rows = _ROWS.get(key)
+    if rows is None:
+        rows = _ROWS[key] = r.pack(mesh.verts, [(f[0], f[1], f[2], f[3], None, f[4]) for f in mesh.faces], bias=bias)
+    r.add_rigid(rows, (m[0::3], m[1::3], m[2::3]), pos)
 
 
 def _submit_vasile_wounds(r, hum, places, root, mode, age, hits, head_blown,
@@ -285,7 +338,7 @@ def _submit_vasile_wounds(r, hum, places, root, mode, age, hits, head_blown,
         if item is None:
             return
         _k, M, ow = item
-        _submit_mesh_in_bone(r, box(w, h, d, col, center=local_center), M, ow, bias=-0.015)
+        _place(r, ("box", slot, w, h, d, col, local_center), lambda: box(w, h, d, col, center=local_center), M, ow, -0.015)
 
     # --- Torso wounds (chest / bodi / splash on headshot) ---
     if 1 in by_slot:
@@ -293,51 +346,25 @@ def _submit_vasile_wounds(r, hum, places, root, mode, age, hits, head_blown,
         tx0, ty0, tz0, tx1, ty1, tz1 = tb
         tW, tH, tD = tx1 - tx0, ty1 - ty0, tz1 - tz0
         tcx = 0.5 * (tx0 + tx1)
+        ease = lambda a: 1.0 - math.exp(-max(0.0, a) * 0.55)
+
+        def _patch(cx, cy, z, rad, seed, shot=True):
+            item = by_slot[1]
+            args = (round(tW * 0.94, 2), round(tH, 2), max(1, int(rad / 0.012)), seed, shot)
+            off = m_apply(item[1], (cx, cy, z))
+            _place(r, ("soak",) + args, lambda: _soak(*args), item[1], tuple(a + b for a, b in zip(off, item[2])), -0.015 if shot else -0.09)
         if mode == "chest":
-            # Front 12-gauge entry crater (+Z)
-            cy = ty0 + tH * 0.56
-            _bone_box(1, tW * 0.52, tH * 0.34, 0.016, COL_DARK, (tcx + tW * 0.04, cy, tz1 + 0.004))
-            _bone_box(1, tW * 0.36, tH * 0.24, 0.020, COL_CLOT, (tcx + tW * 0.04, cy, tz1 + 0.007))
-            _bone_box(1, tW * 0.22, tH * 0.14, 0.022, COL_WET, (tcx + tW * 0.02, cy + tH * 0.02, tz1 + 0.010))
-            _bone_box(1, tW * 0.08, tH * 0.04, 0.024, COL_BONE, (tcx + tW * 0.06, cy + tH * 0.03, tz1 + 0.012))
-            # Torn uniform edges + arterial streams down tunic
-            _bone_box(1, tW * 0.12, tH * 0.06, 0.018, COL_COAT_TORN, (tcx - tW * 0.18, cy + tH * 0.14, tz1 + 0.007))
-            drip_k = clamp(age / 1.4, 0.25, 1.0)
-            for dx, len_k, col in ((-0.09, 0.44, COL_WET), (0.04, 0.50, COL_ART), (0.14, 0.36, COL_DARK)):
-                dl = tH * len_k * drip_k
-                _bone_box(1, tW * 0.055, dl, 0.012, col, (tcx + tW * dx, cy - dl * 0.5, tz1 + 0.006))
-            # Massive blown-out back exit wound (-Z)
-            _bone_box(1, tW * 0.72, tH * 0.52, 0.022, COL_DARK, (tcx - tW * 0.02, cy + tH * 0.02, tz0 - 0.005))
-            _bone_box(1, tW * 0.52, tH * 0.36, 0.026, COL_CLOT, (tcx - tW * 0.02, cy + tH * 0.02, tz0 - 0.009))
-            _bone_box(1, tW * 0.30, tH * 0.20, 0.028, COL_WET, (tcx + tW * 0.03, cy - tH * 0.02, tz0 - 0.012))
-            _bone_box(1, tW * 0.10, tH * 0.05, 0.028, COL_BONE_SH, (tcx - tW * 0.08, cy + tH * 0.05, tz0 - 0.013))
+            cy = ty0 + tH * 0.60
+            _patch(tcx + tW * 0.04, cy, tz1 + 0.004, 0.05 + 0.17 * ease(age), 3)
+            _patch(tcx, cy, tz0 - 0.004, 0.11 + 0.16 * ease(age * 1.6), 5)
         elif mode == "bodi":
-            # Progressive 3-round upward OS-12 burst holes (lower-left, mid-right, upper throat)
-            spots = (
-                (-0.14, 0.36, 0.26, 0.18),
-                (0.11, 0.58, 0.28, 0.20),
-                (-0.02, 0.84, 0.32, 0.20),
-            )
-            for idx in range(min(3, max(1, int(bodi_hits)))):
-                ox, oy, rw, rh = spots[idx]
-                wy = ty0 + tH * oy
-                _bone_box(1, tW * rw, tH * rh, 0.015, COL_DARK, (tcx + tW * ox, wy, tz1 + 0.005))
-                _bone_box(1, tW * rw * 0.56, tH * rh * 0.56, 0.020, COL_CLOT, (tcx + tW * ox, wy, tz1 + 0.008))
-                _bone_box(1, tW * 0.06, tH * 0.34 * clamp(age / 1.1, 0.3, 1.0), 0.012, COL_WET,
-                          (tcx + tW * ox, wy - tH * 0.17, tz1 + 0.006))
-                # Upward back exit wound
-                ey = min(ty1 - tH * 0.06, wy + tH * 0.14)
-                _bone_box(1, tW * rw * 1.4, tH * rh * 1.35, 0.020, COL_DARK, (tcx + tW * ox, ey, tz0 - 0.006))
-                _bone_box(1, tW * rw * 0.78, tH * rh * 0.78, 0.024, COL_WET, (tcx + tW * ox, ey, tz0 - 0.010))
-        elif mode == "headshot":
-            # Collar & shoulder arterial drench pouring down from shattered head
-            _bone_box(1, tW * 0.64, tH * 0.26, 0.014, COL_ART, (tcx, ty1 - tH * 0.14, tz1 + 0.005))
-            _bone_box(1, tW * 0.42, tH * 0.42, 0.014, COL_WET, (tcx + tW * 0.06, ty1 - tH * 0.24, tz1 + 0.006))
-            _bone_box(1, tW * 0.68, tH * 0.36, 0.016, COL_DARK, (tcx, ty1 - tH * 0.20, tz0 - 0.006))
-        if head_blown and mode in ("chest", "nutshot"):
-            # Fresh cranial blowout drench over collar/shoulders
-            _bone_box(1, tW * 0.58, tH * 0.22, 0.014, COL_WET, (tcx + tW * 0.08, ty1 - tH * 0.12, tz1 + 0.007))
-            _bone_box(1, tW * 0.62, tH * 0.28, 0.016, COL_DARK, (tcx - tW * 0.04, ty1 - tH * 0.16, tz0 - 0.007))
+            for idx, (ox, oy) in enumerate(((-0.14, 0.36), (0.11, 0.56), (-0.02, 0.80))[:min(3, max(1, int(bodi_hits)))]):
+                _patch(tcx + tW * ox, ty0 + tH * oy, tz1 + 0.004 + 0.001 * idx, 0.03 + 0.12 * ease(age), 11 + idx)
+                _patch(tcx + tW * ox, ty0 + tH * min(0.9, oy + 0.12), tz0 - 0.004 - 0.001 * idx, 0.05 + 0.12 * ease(age), 21 + idx)
+        if head_blown:                          # down the collar, front and back
+            late = age - (0.0 if mode == "headshot" else 3.3)
+            _patch(tcx + tW * 0.06, ty1 - tH * 0.04, tz1 + 0.007, 0.08 + 0.16 * ease(late * 2.0), 31, False)
+            _patch(tcx - tW * 0.04, ty1 - tH * 0.04, tz0 - 0.007, 0.11 + 0.16 * ease(late * 2.0), 33, False)
 
     # --- Groin / pelvis devastation (nutshot) ---
     if mode == "nutshot":
@@ -362,14 +389,14 @@ def _submit_vasile_wounds(r, hum, places, root, mode, age, hits, head_blown,
                           (lcx, ly1 - lH * 0.28, lz1 + 0.005))
 
     # --- Blood-slicked forearms / hands from clutching torn wounds ---
-    if mode in ("chest", "nutshot") and age > 0.24:
+    if mode in ("chest", "nutshot") and age > 0.9:
         for arm_slot in (6, 12):
             if arm_slot in by_slot:
                 ab = _part_bounds(hum, by_slot[arm_slot][0])
                 ax0, ay0, az0, ax1, ay1, az1 = ab
                 aW, aH, aD = ax1 - ax0, ay1 - ay0, az1 - az0
-                _bone_box(arm_slot, aW * 1.06, aH * 0.46, aD * 1.06, COL_ART,
-                          (0.5 * (ax0 + ax1), ay0 + aH * 0.24, 0.5 * (az0 + az1)))
+                _bone_box(arm_slot, aW * 0.90, aH * 0.13, aD * 1.03, COL_DARK,
+                          (0.5 * (ax0 + ax1), ay0 + aH * 0.10, 0.5 * (az0 + az1)))
 
     # --- Mouth / chin crimson trickle before head blowout ---
     if not head_blown and 2 in by_slot and age > 0.35:
@@ -377,11 +404,11 @@ def _submit_vasile_wounds(r, hum, places, root, mode, age, hits, head_blown,
         hx0, hy0, hz0, hx1, hy1, hz1 = hb
         hW, hH = hx1 - hx0, hy1 - hy0
         hcx = 0.5 * (hx0 + hx1)
-        thick = 1.45 if cough_done else 1.0
+        thick = 1.12 if cough_done else 1.0
         _bone_box(2, hW * 0.09 * thick, hH * 0.22 * thick, 0.012, COL_WET,
                   (hcx + hW * 0.14, hy0 + hH * 0.12, hz1 + 0.005))
         if cough_done or mode == "bodi":
-            _bone_box(2, hW * 0.16, hH * 0.14, 0.012, COL_ART,
+            _bone_box(2, hW * 0.10, hH * 0.10, 0.012, COL_ART,
                       (hcx + hW * 0.04, hy0 + hH * 0.08, hz1 + 0.006))
         if mode == "bodi" and bodi_hits >= 3:
             _bone_box(2, hW * 0.42, hH * 0.16, 0.016, COL_DARK,
@@ -394,16 +421,17 @@ def draw_vasile(r, pose, pos, yaw, tm, *, mode="chest", age=0.0, hits=0,
     """Draw Vasile — intact via ``_w.actor`` or with sculpted shattered cranium
     via ``pose_world`` + ``r.add_dynamic`` — plus bone-locked 3D wounds."""
     bloody = hits > 0
+    wound = 0                                   # the rig's own wounds are flat red paint; these are not
     if not head_blown:
         joints = _w.actor(
             r, "vasile", pose, pos, yaw, tm, seed=71, amp=amp,
             rifle_on=False, expression=expression, mouth=mouth,
-            hd=True, wound=wound, bloody=bloody, flags=flags,
+            hd=True, wound=wound, bloody=False, flags=flags,
             shadow=(2, -0.30),
         )
         if bloody:
             try:
-                hum = _w.hum("vasile", hd=True, wound=wound, bloody=True, flags=flags)
+                hum = _w.hum("vasile", hd=True, wound=wound, bloody=False, flags=flags)
                 places, _j, root = hum.pose_world(pose, pos, yaw, rifle_on=False)
                 _submit_vasile_wounds(
                     r, hum, places, root, mode, age, hits, False,
@@ -416,34 +444,21 @@ def draw_vasile(r, pose, pos, yaw, tm, *, mode="chest", age=0.0, hits=0,
     # Head blown open: render every body part through pose_world(), replacing
     # intact head/face slots with our sculpted blocky shattered-cranium mesh.
     try:
-        hum = _w.hum("vasile", hd=True, wound=wound, bloody=True, flags=flags)
+        hum = _w.hum("vasile", hd=True, wound=wound, bloody=False, flags=flags)
         places, joints, root = hum.pose_world(pose, pos, yaw, rifle_on=False)
         hb = _part_bounds(hum, "head")
         skin, hair = _sample_head_colors(hum)
         variant = "headshot" if mode == "headshot" else "finisher"
         shattered = _shattered_head_mesh(hb, skin, hair, variant)
 
-        for sl, key, M, org, _g, fb in places:
-            if sl in (3, 18):
-                continue
+        body = []                               # the same rig without its head: a bone nobody places is not drawn
+        for sl, key, M, org, g, fb in places:
             ow = (org[0] + root[0], org[1] + root[1], org[2] + root[2])
-            bias = float(fb) if isinstance(fb, (int, float)) else 0.0
             if sl == 2:
-                _submit_mesh_in_bone(r, shattered, M, ow, bias=bias)
-                continue
-            if key not in hum._parts:
-                continue
-            pverts, pfaces = hum._parts[key]
-            if not pverts or not pfaces:
-                continue
-            wverts = [tuple(a + b for a, b in zip(m_apply(M, v), ow)) for v in pverts]
-            dfaces = []
-            for f in pfaces:
-                emissive = bool(f[5]) if len(f) >= 6 else (bool(f[4]) if len(f) >= 5 else False)
-                dfaces.append((f[0], f[1], f[2], f[3], None, emissive))
-            r.add_dynamic(wverts, dfaces, bias=bias)
-
-        r.add_blob_shadow((pos[0], pos[1] + 0.03, pos[2]), 0.44, 0.34, 0.42, bias=-0.30)
+                _place(r, ("skull", variant), lambda: shattered, M, ow)
+            elif sl not in (3, 18):
+                body.append((sl, key, M, ow, g, fb))
+        r.add_humanoid(hum, {"_places": body, "_joints": joints}, pos, yaw, rifle_on=False, shadow=(2, -0.30))
         _submit_vasile_wounds(
             r, hum, places, root, mode, age, hits, True,
             cough_done=cough_done, bodi_hits=bodi_hits,
@@ -459,127 +474,50 @@ def draw_vasile(r, pose, pos, yaw, tm, *, mode="chest", age=0.0, hits=0,
 
 
 def _build_env_splatter(mode, has_finisher=False):
-    """Build grounded catwalk deck fan, physical north-rail/post smears,
-    and west highway-sign blood streaks (no floating mid-air quads)."""
-    seed = {"chest": 911, "headshot": 917, "nutshot": 923, "bodi": 929}.get(mode, 911)
-    if has_finisher:
-        seed += 101
-    rng = random.Random(seed)
+    """What left him and landed: a fan of pixels up the deck, and rings on the handrails."""
+    rng = random.Random({"chest": 911, "headshot": 917, "nutshot": 923, "bodi": 929}.get(mode, 911) + 101 * has_finisher)
     m = Mesh()
-
-    # 1. Directional exit fan across steel grating behind Vasile (-X)
-    n_deck = 42 if (mode == "headshot" or has_finisher) else 32
-    for i in range(n_deck):
-        spread_x = 2.65 if (mode == "headshot" or has_finisher) else 2.15
-        x = VX - 0.08 - (rng.random() ** 0.72) * spread_x
-        z = clamp(VZ + rng.uniform(-0.60, 0.64), DECK_Z0, DECK_Z1)
-        rw = rng.uniform(0.05, 0.24)
-        rd = rng.uniform(0.03, 0.14)
-        col = rng.choice((COL_CLOT, COL_DARK, COL_ART, COL_WET if i % 4 == 0 else COL_DARK))
-        m.face(
-            [(x - rw, VY + 0.008, z - rd),
-             (x + rw, VY + 0.008, z - rd * 0.72),
-             (x + rw * 0.82, VY + 0.008, z + rd),
-             (x - rw * 0.72, VY + 0.008, z + rd * 0.82)],
-            col, 1, True,
-        )
-
-    # 2. Physical smears pinned to the north top rail (y=CY+1.0) and mid rail (y=CY+0.5)
-    for rail_y, count in ((CY + 1.0, 9), (CY + 0.5, 11)):
-        for _ in range(count):
-            rx = VX - rng.uniform(0.05, 2.35)
-            rw = rng.uniform(0.06, 0.24)
-            rh = 0.030
-            col = rng.choice((COL_DARK, COL_ART, COL_WET))
-            m.face(
-                [(rx - rw, rail_y - rh, RAIL_N_Z),
-                 (rx + rw, rail_y - rh, RAIL_N_Z),
-                 (rx + rw, rail_y + rh, RAIL_N_Z),
-                 (rx - rw, rail_y + rh, RAIL_N_Z)],
-                col, 2, True,
-            )
-
-    # 3. Physical smears on the two north vertical stanchions behind Vasile (x=2.8, x=1.2)
-    #    plus x=4.4 for bodi rail slump
-    post_xs = (2.8, 1.2, 4.4) if mode == "bodi" else (2.8, 1.2)
-    for px in post_xs:
-        for _ in range(5):
-            py = CY + rng.uniform(0.12, 0.94)
-            ph = rng.uniform(0.06, 0.20)
-            col = rng.choice((COL_CLOT, COL_DARK, COL_ART))
-            m.face(
-                [(px - 0.032, py - ph * 0.5, RAIL_N_Z),
-                 (px + 0.032, py - ph * 0.5, RAIL_N_Z),
-                 (px + 0.032, py + ph * 0.5, RAIL_N_Z),
-                 (px - 0.032, py + ph * 0.5, RAIL_N_Z)],
-                col, 2, True,
-            )
-
-    # 4. Blood drips running down the east edge of the west highway sign below deck
-    for sx_off, drop_h in ((1.18, 0.62), (0.98, 0.44), (1.26, 0.78)):
-        sx = SIGN_W_X + sx_off
-        top_y = CY - 0.40
-        bot_y = top_y - drop_h
-        hw = 0.032
-        m.face(
-            [(sx - hw, top_y, SIGN_FRONT_Z),
-             (sx + hw, top_y, SIGN_FRONT_Z),
-             (sx + hw * 0.4, bot_y, SIGN_FRONT_Z),
-             (sx - hw * 0.4, bot_y, SIGN_FRONT_Z)],
-            COL_DARK, 2, True,
-        )
-
+    heavy = mode == "headshot" or has_finisher
+    reach = 2.7 if heavy else 2.0
+    for i in range(210 if heavy else 130):
+        d = rng.random() ** 1.5 * reach
+        z = VZ + rng.gauss(0.0, 0.07 + 0.17 * d)
+        x = VX - 0.12 - d
+        if not DECK_Z0 <= z <= _deck_z1(x):
+            continue
+        w = rng.choice((0.015, 0.015, 0.022, 0.03, 0.045)) * (1.25 - 0.3 * d / reach)
+        ln = w * rng.choice((1.0, 1.6, 2.6))        # drawn out along the way it flew
+        m.face([(x - ln, VY + 0.008, z - w), (x + ln, VY + 0.008, z - w), (x + ln, VY + 0.008, z + w), (x - ln, VY + 0.008, z + w)],
+               rng.choice((COL_CLOT, COL_DARK, COL_DARK, COL_ART)), 1, True)
+    for z, x1 in ((RAILS_Z[0], VX - 0.1), (RAILS_Z[1], S.NEST[0] - 0.05)):
+        for y, rad in ((1.0, 0.0315), (0.52, 0.0225)):
+            for _ in range(5 if heavy else 3):
+                x = x1 - rng.random() ** 1.4 * 2.0
+                m.add(P.prism(P._ring_pts(rad, 8), rng.choice((0.012, 0.02, 0.03, 0.05, 0.11)), rng.choice((COL_CLOT, COL_DARK, COL_ART))),
+                      rot_y(90.0), (x, CY + y, z))
     return m
 
 
 def _build_rail_drips(age, mode):
-    """Animated crimson streaks slowly sliding down the north rail bars/posts."""
-    grow = clamp(age / 3.8, 0.0, 1.0)
-    grow = 1.0 - (1.0 - grow) * (1.0 - grow)
+    """Threads hanging off the handrail, longer by the second."""
+    grow = 1.0 - (1.0 - clamp(age / 3.8, 0.0, 1.0)) ** 2
     if grow <= 0.02:
         return None
     m = Mesh()
-    # Dripping streaks hanging from top/mid north rails
-    specs = (
-        (VX - 0.22, CY + 0.98, 0.28, 0.014, COL_DARK),
-        (VX - 0.58, CY + 0.98, 0.36, 0.016, COL_ART),
-        (VX - 1.12, CY + 0.98, 0.24, 0.012, COL_DARK),
-        (VX - 0.35, CY + 0.48, 0.34, 0.015, COL_CLOT),
-        (VX - 0.80, CY + 0.48, 0.42, 0.018, COL_ART),
-        (VX - 1.42, CY + 0.48, 0.26, 0.013, COL_DARK),
-        # Stanchion x=2.8 heavy vertical smear
-        (2.80, CY + 0.88, 0.68, 0.024, COL_WET if mode == "bodi" else COL_DARK),
-    )
-    for x, y0, max_l, hw, col in specs:
-        ln = max_l * grow
-        if ln < 0.03:
-            continue
-        m.face(
-            [(x - hw, y0, RAIL_N_Z - 0.002),
-             (x + hw, y0, RAIL_N_Z - 0.002),
-             (x + hw * 0.35, y0 - ln, RAIL_N_Z - 0.002),
-             (x - hw * 0.35, y0 - ln, RAIL_N_Z - 0.002)],
-            col, 2, True,
-        )
+    for i, (dx, y, ln) in enumerate(((0.32, 0.97, 0.10), (0.61, 0.97, 0.17), (1.05, 0.97, 0.07), (0.44, 0.50, 0.12), (0.88, 0.50, 0.16))):
+        ln *= grow
+        m.add(box(0.008, ln, 0.008, COL_DARK if i % 2 else COL_ART, center=(VX - dx, CY + y - ln / 2, RAILS_Z[0])))
+        m.add(box(0.013, 0.018, 0.013, COL_ART, center=(VX - dx, CY + y - ln, RAILS_Z[0])))
     return m
 
 
 def _build_drag_trail(vdx):
-    """Smeared twin crimson knee-drag tracks across the steel grating."""
+    """Two knees, dragged."""
     if vdx >= -0.02:
         return None
     m = Mesh()
-    x_hi = VX - 0.02
-    x_lo = VX + vdx - 0.06
-    for dz, hw, col in ((-0.16, 0.085, COL_DARK), (0.14, 0.080, COL_ART), (-0.02, 0.11, COL_CLOT)):
-        zc = clamp(VZ + dz, DECK_Z0 + 0.05, DECK_Z1 - 0.05)
-        m.face(
-            [(x_lo, VY + 0.011, zc - hw),
-             (x_hi, VY + 0.011, zc - hw * 0.85),
-             (x_hi, VY + 0.011, zc + hw * 0.85),
-             (x_lo, VY + 0.011, zc + hw)],
-            col, 1, True,
-        )
+    for dz, hw in ((-0.15, 0.06), (0.13, 0.055)):
+        m.add(box(-vdx + 0.10, 0.003, hw * 2, COL_DARK, center=(VX + vdx / 2, VY + 0.010, VZ + dz)))
     return m
 
 
@@ -601,15 +539,14 @@ class KillGore:
         self._rng = random.Random(918)
         self.t = 0.0
         self.mode = "chest"
-        self.env_mesh = None
-        self.fin_env_mesh = None
+        self.splatters = []     # which fans have landed: False the first shot's, True the second's
         self.stains = []        # [(x, z, rad, col), ...]
         self.chunks = []        # [(x, y, z, sx, sy, sz, yaw, col), ...] resting 3D clots/bone
+        self._landed, self._landed_n = None, (0, 0)
         self.boots = []         # [(x, z, yaw), ...] Biribel bloody bootprints
         self.shells = []        # [dict(x,y,z,vx,vy,vz,yaw,pitch,vyaw,vpitch,bounces,rest)]
         self.drops = []         # [dict(x,z,y,vy,swell,max_swell,falling)] through-grate drops
         self.sw_bits = []       # software-only airborne droplets: [t0,x,y,z,vx,vy,vz,sz,col]
-        self.bursts = []        # [(t0, pos, rad, dur, col), ...]
         self.asphalt_pool = 0.0
         self._next_drop_t = 0.0
         self._next_spurt_t = 0.0
@@ -618,7 +555,7 @@ class KillGore:
         self.drip_events = 0    # incremented when a grate drop splashes onto asphalt
 
     def _emit_deck_decal(self, x, z, rad, col=COL_DARK, alpha=0.90, wet=0.94):
-        z = clamp(z, DECK_Z0, DECK_Z1)
+        z = clamp(z, DECK_Z0, _deck_z1(x))
         self.decals.add(
             DKIND_BLOOD, (x, VY + 0.012, z), rad, col=col,
             yaw=self._rng.uniform(0.0, math.tau), life=45.0, alpha=alpha, wet=wet,
@@ -638,19 +575,19 @@ class KillGore:
         ex = (hx + dx * 0.16, hy + dy * 0.08, hz + dz * 0.12)
 
         # 1. Dense crimson aerosol mist hanging in the air (catches flashbulb light)
-        n_mist = int(20 * intensity * count_scale)
+        n_mist = int(12 * intensity * count_scale)
         for i in range(n_mist):
-            back = -0.30 if i < n_mist // 5 else rng.uniform(0.45, 1.35)
+            back = -0.12 if i < n_mist // 5 else rng.uniform(0.45, 1.35)
             sp = rng.uniform(0.7, 3.0) * intensity
             s = 0.65 * spread_scale
             vx = dx * sp * back + rng.uniform(-s, s) * sp
             vy = dy * sp * back + rng.uniform(-0.35, 0.95) * sp + 0.35
             vz = dz * sp * back + rng.uniform(-s, s) * sp
-            col = (rng.randint(128, 178), rng.randint(10, 20), rng.randint(12, 22))
+            col = (rng.randint(46, 66), rng.randint(5, 9), rng.randint(6, 10))
             self.deck_particles.emit(
                 PKIND_DUST, hit if back < 0 else ex, (vx, vy, vz), col=col,
-                size0=0.11, size1=rng.uniform(0.36, 0.64) * intensity,
-                life=rng.uniform(0.42, 0.95), gravity=1.4, drag=3.2, alpha=0.86,
+                size0=0.07, size1=rng.uniform(0.10, 0.17) * intensity,
+                life=rng.uniform(0.42, 0.95), gravity=1.4, drag=3.2, alpha=0.40,
             )
 
         # 2. High-velocity stretched arterial ribbons blasting straight out the exit
@@ -661,10 +598,10 @@ class KillGore:
             vx = dx * sp + rng.uniform(-c_sp, c_sp) * sp
             vy = dy * sp + rng.uniform(-0.35, 0.75) * sp + 0.45
             vz = dz * sp + rng.uniform(-c_sp, c_sp) * sp
-            col = (rng.randint(168, 224), rng.randint(12, 24), rng.randint(14, 24))
+            col = (rng.randint(40, 62), rng.randint(3, 7), rng.randint(5, 9))
             self.deck_particles.emit(
-                PKIND_SPARK, ex, (vx, vy, vz), col=col,
-                size0=rng.uniform(0.055, 0.092), size1=0.022,
+                PKIND_DEBRIS, ex, (vx, vy, vz), col=col,
+                size0=rng.uniform(0.010, 0.022), size1=0.006,
                 life=rng.uniform(0.32, 0.72), gravity=9.6, drag=1.1, bounce=0.12, alpha=0.98,
             )
             if len(self.sw_bits) < 120:
@@ -678,11 +615,11 @@ class KillGore:
             vx = dx * sp + rng.uniform(-0.6, 0.5) * sp
             vy = rng.uniform(0.6, 3.2) * intensity
             vz = dz * sp + rng.uniform(-0.7, 0.7) * sp
-            is_bone = bone_chunks and (i % 4 == 0)
-            col = COL_BONE if is_bone else rng.choice((COL_CLOT, COL_DARK, COL_ART))
+            is_bone = bone_chunks and (i % 7 == 0)
+            col = (134, 92, 78) if is_bone else rng.choice((COL_CLOT, COL_DARK, COL_ART))
             self.deck_particles.emit(
                 PKIND_DEBRIS, ex, (vx, vy, vz), col=col,
-                size0=rng.uniform(0.040, 0.085), size1=rng.uniform(0.032, 0.068),
+                size0=rng.uniform(0.012, 0.030), size1=rng.uniform(0.010, 0.022),
                 life=rng.uniform(0.65, 1.60), gravity=10.4, drag=0.55, bounce=0.22, alpha=0.98,
             )
 
@@ -709,14 +646,10 @@ class KillGore:
             self._emit_deck_decal(fx, fz, rng.uniform(0.14, 0.34),
                                   col=COL_ART if i < 2 else COL_DARK)
 
-        # 6. Volumetric flash-lit blood mist puff
-        self.bursts.append((self.t, ex, 0.42 * intensity, 0.48, (182, 16, 20)))
-        del self.bursts[:-8]
-
     def on_first_shot(self, mode, hit, exit_dir):
         """Called on the trigger shot (Biribel's 12-gauge or Bodi's round 1)."""
         self.mode = mode
-        self.env_mesh = _build_env_splatter(mode, has_finisher=False)
+        self.splatters = [False]
         if mode == "headshot":
             self._spray_burst(hit, exit_dir, intensity=1.65, bone_chunks=True, spread_scale=1.15)
             self._spurt_src = (VX - 0.72, VY + 0.24, VZ - 0.03)
@@ -751,8 +684,8 @@ class KillGore:
             vz = rng.uniform(-0.65, 0.55)
             col = rng.choice((COL_WET, COL_ART, COL_DARK))
             self.deck_particles.emit(
-                PKIND_SPARK, src, (vx, vy, vz), col=col,
-                size0=0.044, size1=0.018, life=rng.uniform(0.28, 0.55),
+                PKIND_DEBRIS, src, (vx, vy, vz), col=col,
+                size0=0.018, size1=0.008, life=rng.uniform(0.28, 0.55),
                 gravity=9.8, drag=1.0, alpha=0.96,
             )
             if len(self.sw_bits) < 120:
@@ -766,7 +699,7 @@ class KillGore:
 
     def on_finisher(self, head_pos):
         """Point-blank 12-gauge cranial blowout right in Vasile's face."""
-        self.fin_env_mesh = _build_env_splatter(self.mode, has_finisher=True)
+        self.splatters.append(True)
         # Blast tears violently backward-left (-X, +Z) and down onto the deck/rails
         self._spray_burst(head_pos, (-0.88, -0.18, 0.36), intensity=1.78,
                           bone_chunks=True, spread_scale=1.22, count_scale=1.15)
@@ -787,7 +720,7 @@ class KillGore:
             col = rng.choice((COL_WET, COL_ART, COL_DARK))
             self.deck_particles.emit(
                 PKIND_DEBRIS, (cx, VY + 0.06, cz), (vx, vy, vz), col=col,
-                size0=0.048, size1=0.028, life=rng.uniform(0.32, 0.70),
+                size0=0.020, size1=0.012, life=rng.uniform(0.32, 0.70),
                 gravity=9.8, drag=0.9, bounce=0.14, alpha=0.95,
             )
             if len(self.sw_bits) < 120:
@@ -824,7 +757,7 @@ class KillGore:
             (VX + vdx - 0.48, VZ - 0.18),
             (VX + vdx - 0.76, VZ - 0.04),
             (VX + vdx - 0.32, CZ - 0.58),   # south deck lip — stark silhouette in witness!
-            (VX + vdx - 0.92, CZ - 0.62),   # past west highway sign edge
+            (VX + vdx - 0.92, CZ - 0.62),
         )
         ax, az = rng.choice(anchors)
         self.drops.append({
@@ -857,8 +790,8 @@ class KillGore:
                 sp = rng.uniform(0.65, 2.05)
                 vx, vy, vz = math.cos(a) * sp, rng.uniform(0.55, 1.75), math.sin(a) * sp
                 self.deck_particles.emit(
-                    PKIND_SPARK, (src[0], max(VY + 0.08, src[1]), src[2]),
-                    (vx, vy, vz), col=COL_WET, size0=0.044, size1=0.018,
+                    PKIND_DEBRIS, (src[0], max(VY + 0.08, src[1]), src[2]),
+                    (vx, vy, vz), col=COL_WET, size0=0.018, size1=0.008,
                     life=rng.uniform(0.26, 0.50), gravity=9.8, drag=1.1, alpha=0.96,
                 )
                 if len(self.sw_bits) < 120:
@@ -891,9 +824,9 @@ class KillGore:
                         a = self._rng.uniform(0.0, math.tau)
                         sp = self._rng.uniform(0.4, 1.3)
                         self.drop_particles.emit(
-                            PKIND_SPARK, (dr["x"], 0.04, dr["z"]),
+                            PKIND_DEBRIS, (dr["x"], 0.04, dr["z"]),
                             (math.cos(a) * sp, self._rng.uniform(0.4, 1.1), math.sin(a) * sp),
-                            col=COL_ART, size0=0.04, size1=0.015,
+                            col=COL_ART, size0=0.02, size1=0.01,
                             life=0.32, gravity=9.8, drag=1.2, alpha=0.90,
                         )
                 else:
@@ -955,13 +888,14 @@ class KillGore:
         use_gl = getattr(r, "backend", "") == "gl"
 
         # 1. Persistent environmental splatters (deck exit fan, north rails/posts, sign streaks)
-        if self.env_mesh is not None:
-            _w.add(r, self.env_mesh)
-        if self.fin_env_mesh is not None:
-            _w.add(r, self.fin_env_mesh)
-        drips_m = _build_rail_drips(age, self.mode)
-        if drips_m is not None:
-            _w.add(r, drips_m)
+        for finisher in self.splatters:
+            _draw_splatter(r, self.mode, finisher)
+        if age >= 3.8:
+            _place(r, ("drips",), lambda: _build_rail_drips(3.8, self.mode))
+        else:
+            drips_m = _build_rail_drips(age, self.mode)
+            if drips_m is not None:
+                _w.add(r, drips_m)
 
         # 2. Knee-drag crimson trail & Biribel bloody bootprints
         drag_m = _build_drag_trail(vdx)
@@ -974,41 +908,29 @@ class KillGore:
                        rot_y(byaw), (bx, VY + 0.012, bz))
             _w.add(r, bm)
 
-        # 3. Landed blood droplet stains
-        if self.stains:
-            sm = Mesh()
+        # 3. Landed droplets, clots and bone: repacked only when another one lands
+        n = (len(self.stains), len(self.chunks))
+        if n != self._landed_n:
+            m = Mesh()
             for x, z, rad, col in self.stains:
-                sm.face(
-                    [(x - rad, VY + 0.010, z - rad), (x + rad, VY + 0.010, z - rad),
-                     (x + rad, VY + 0.010, z + rad), (x - rad, VY + 0.010, z + rad)],
-                    col, 1, True,
-                )
-            _w.add(r, sm)
-
-        # 4. Expanding multi-tone crimson pools on the steel catwalk
-        if age > 0.20:
-            k1 = clamp((age - 0.20) / 2.2, 0.0, 1.0)
-            r1 = 0.12 + 0.44 * k1
-            px1 = VX + vdx - 0.08
-            _w.add(r, _pool_mesh(px1, VZ - 0.03, r1, COL_CLOT, VY + 0.007, 1.1))
-            _w.add(r, _pool_mesh(px1, VZ - 0.03, r1 * 0.72, COL_ART, VY + 0.009, 2.3))
-            _w.add(r, _pool_mesh(px1 + 0.04, VZ - 0.01, r1 * 0.40, COL_WET, VY + 0.0105, 3.1))
-
-        pool2_at = max(0.85, ground_at - 0.18)
-        if age > pool2_at:
-            k2 = clamp((age - pool2_at) / 3.0, 0.0, 1.0)
-            r2 = 0.16 + 0.66 * k2
-            px2 = VX + vdx - (0.78 if head_blown else 0.44)
-            _w.add(r, _pool_mesh(px2, VZ - 0.03, r2, COL_CLOT, VY + 0.007, 3.7))
-            _w.add(r, _pool_mesh(px2, VZ - 0.03, r2 * 0.70, COL_ART, VY + 0.009, 4.9))
-            _w.add(r, _pool_mesh(px2 - 0.06, VZ - 0.05, r2 * 0.42, COL_WET, VY + 0.0105, 5.7))
-
-        # 5. Resting 3D tissue & pale skull/bone chunks on the grating
-        if self.chunks:
-            cm = Mesh()
+                m.face([(x - rad, VY + 0.010, z - rad), (x + rad, VY + 0.010, z - rad),
+                        (x + rad, VY + 0.010, z + rad), (x - rad, VY + 0.010, z + rad)], col, 1, True)
             for cx, cy, cz, sx, sy, sz, cyaw, col in self.chunks:
-                cm.add(box(sx, sy, sz, col), rot_y(cyaw), (cx, cy, cz))
-            _w.add(r, cm)
+                m.add(box(sx, sy, sz, col), rot_y(cyaw), (cx, cy, cz))
+            self._landed_n = n
+            _MESHES.pop("landed", None)
+            _ROWS.pop("landed", None)
+            self._landed = m
+        if n != (0, 0):
+            _place(r, "landed", lambda: self._landed)
+
+        # 4. What he is kneeling in, then what he is lying in
+        k1 = 1.0 - math.exp(-max(0.0, age - 0.5) * 0.42)
+        if k1 > 0.03:
+            _draw_pool(r, VX + vdx - 0.05, VZ - 0.02, 0.50 * k1, VY + 0.007, 1)
+        k2 = 1.0 - math.exp(-max(0.0, age - ground_at) * 0.30)
+        if k2 > 0.03:
+            _draw_pool(r, VX + vdx - (1.02 if head_blown else 0.60), VZ - 0.02, 0.62 * k2, VY + 0.009, 3)
 
         # 6. Physical spent red 12-gauge Fallow 12 shell(s)
         if self.shells:
@@ -1039,8 +961,7 @@ class KillGore:
         # 8. Growing blood pool on the Route 12 asphalt directly below the gantry
         if self.asphalt_pool > 0.02:
             rad_a = 0.22 + 0.72 * self.asphalt_pool
-            _w.add(r, _asphalt_pool_mesh(VX + vdx - 0.42, VZ - 0.22, rad_a, COL_CLOT, 0.015, 7.1))
-            _w.add(r, _asphalt_pool_mesh(VX + vdx - 0.42, VZ - 0.22, rad_a * 0.62, COL_DARK, 0.017, 8.3))
+            _draw_pool(r, VX + vdx - 0.42, VZ - 0.22, rad_a, 0.016, 7, False)
 
         # 9. GPU particles & wet decals vs. Software depth-tested 3D droplet fallback
         if use_gl:
@@ -1053,60 +974,29 @@ class KillGore:
                 swm.add(box(sz, sz, sz, col, center=(x, y, z)))
             _w.add(r, swm)
 
-        # 10. Volumetric crimson mist blooms (GPU-native _fx.glow on both backends)
-        for t0, bpos, rad, dur, col in self.bursts:
-            el = self.t - t0
-            if 0.0 <= el < dur:
-                f = 1.0 - el / dur
-                r.add_sprite(
-                    bpos,
-                    _fx.glow(col, rad * (0.65 + 1.35 * (1.0 - f)), tm,
-                             core=(220, 32, 34), intensity=1.35 * f * f, max_px=72),
-                    layer=_fx.FX_LAYER,
-                )
 
-
-def draw_aftermath(r, t_ms, mode="chest"):
-    """Draw Vasile's exact branch corpse & catwalk aftermath for ``m8films._body``
-    in ``descent_body``, ``descent_ladder``, and ``descent_geton``."""
+def draw_aftermath(r, t_ms, mode="chest", second=True):
+    """Vasile and the deck as the kill left them, for the films after it.
+    ``second`` False: Biribel lowered the gun, and his face is still his."""
     from . import kill_cine as CINE
 
     mode = mode if mode in ("chest", "headshot", "nutshot", "bodi") else "chest"
-    head_blown = mode in ("chest", "headshot", "nutshot")
-    vdx = -0.24 if mode == "nutshot" else 0.0
-    dz = 0.06 if mode == "bodi" else -0.03
-    flags = ["cig_dropped"]
-    if head_blown:
-        flags.append("head_wound")
-    elif mode == "nutshot":
-        flags.append("groin_wound")
-
-    pose = CINE._full(CINE._GROUND)
+    head_blown = mode == "headshot" or (mode in ("chest", "nutshot") and second)
+    vdx = CINE.vasile_dx(mode, 99.0)
+    flags = ["cig_dropped"] + (["head_wound"] if head_blown else ["groin_wound"] if mode == "nutshot" else [])
     draw_vasile(
-        r, pose, (VX + vdx, CY, VZ + dz), 90.0, int(t_ms),
-        mode=mode, age=8.0, hits=3 if mode == "bodi" else 2,
-        expression="neutral", mouth=0.0, wound=3, flags=tuple(flags),
+        r, CINE._full(CINE._GROUND), (VX + vdx, CY, VZ + (0.06 if mode == "bodi" else -0.03)), 90.0, int(t_ms),
+        mode=mode, age=12.0, hits=3 if mode == "bodi" else 2,
+        expression="closed", mouth=0.0, wound=3, flags=tuple(flags),
         head_blown=head_blown, cough_done=True, bodi_hits=3, amp=0.0,
     )
-
-    # Settled deck splatter, north rail/post streaks, sign drips, pools & resting debris
-    _w.add(r, _build_env_splatter(mode, has_finisher=head_blown))
-    drips_m = _build_rail_drips(4.0, mode)
-    if drips_m is not None:
-        _w.add(r, drips_m)
-    if vdx < -0.02:
-        dm = _build_drag_trail(vdx)
-        if dm is not None:
-            _w.add(r, dm)
-
-    px1 = VX + vdx - 0.08
-    px2 = VX + vdx - (0.78 if head_blown else 0.44)
-    _w.add(r, _pool_mesh(px1, VZ - 0.03, 0.54, COL_CLOT, CY + 0.007, 1.1))
-    _w.add(r, _pool_mesh(px1, VZ - 0.03, 0.36, COL_ART, CY + 0.009, 2.3))
-    _w.add(r, _pool_mesh(px2, VZ - 0.03, 0.78, COL_CLOT, CY + 0.007, 3.7))
-    _w.add(r, _pool_mesh(px2, VZ - 0.03, 0.52, COL_ART, CY + 0.009, 4.9))
-    _w.add(r, _asphalt_pool_mesh(VX + vdx - 0.42, VZ - 0.22, 0.88, COL_CLOT, 0.015, 7.1))
-    _w.add(r, _asphalt_pool_mesh(VX + vdx - 0.42, VZ - 0.22, 0.54, COL_DARK, 0.017, 8.3))
+    _draw_splatter(r, mode, head_blown)
+    for m in (_build_rail_drips(4.0, mode), _build_drag_trail(vdx)):
+        if m is not None:
+            _w.add(r, m)
+    _draw_pool(r, VX + vdx - 0.05, VZ - 0.02, 0.50, CY + 0.007, 1)
+    _draw_pool(r, VX + vdx - (1.02 if head_blown else 0.60), VZ - 0.02, 0.62, CY + 0.009, 3)
+    _draw_pool(r, VX + vdx - 0.42, VZ - 0.22, 0.88, 0.016, 7, False)
 
     # Resting tissue/bone fragments + spent red 12-gauge shell(s) on the steel deck
     rng = random.Random(1401 + len(mode) * 19)

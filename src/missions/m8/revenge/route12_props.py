@@ -814,27 +814,54 @@ def scrim_hood():
 
 
 def cup(text="", full=1.0):
-    """White enamel mug with a blue rim, one chip, ``text`` round its south side.
+    """White enamel mug with a blue rim, chipped at the foot, ``text`` round its south side.
     ``full`` 0..1 is how high the coffee stands."""
-    w, blue, inside = (206, 204, 194), (36, 58, 104), (150, 148, 140)
-    m = lathe([(0.036, 0.0), (0.041, 0.006), (0.041, 0.078), (0.043, 0.080), (0.043, 0.086)], 12, [w, w, blue, blue], top=False)
+    n = 24
+    w, blue, inside = (206, 204, 194), (36, 58, 104), (168, 166, 156)
+    m = lathe([(0.0365, 0.0), (0.0400, 0.003), (0.0410, 0.009), (0.0410, 0.079), (0.0426, 0.0805), (0.0430, 0.083),
+               (0.0424, 0.0855), (0.0405, 0.0865), (0.0385, 0.0850)], n, [w] * 3 + [blue] * 5, top=False)
     level = 0.012 + 0.066 * max(0.0, min(1.0, full))
-    ring = _ring_pts(0.0370, 12)
-    rim = _ring_pts(0.0430, 12)
-    for (xa, za), (xb, zb), (xc, zc), (xd, zd) in zip(ring, ring[1:] + ring[:1], rim[1:] + rim[:1], rim):
-        m.face(((xa, 0.0860, za), (xb, 0.0860, zb), (xc, 0.0860, zc), (xd, 0.0860, zd)), blue, 0, True)
-        m.face(((xa, 0.0860, za), (xb, 0.0860, zb), (xb, level, zb), (xa, level, za)), inside, 0, True)
-    m.face([(x, level, z) for x, z in ring], (40, 24, 15) if full > 0.0 else inside, 0, True)
-    m.add(bar((0.040, 0.068, 0), (0.066, 0.062, 0), 0.010, 0.013, col=w))
-    m.add(bar((0.066, 0.062, 0), (0.066, 0.028, 0), 0.010, 0.013, col=w))
-    m.add(bar((0.066, 0.028, 0), (0.040, 0.020, 0), 0.010, 0.013, col=w))
-    m.add(box(0.010, 0.007, 0.004, (28, 26, 28), center=(-0.016, 0.076, -0.0385)))
-    if text:
-        lines = text.split("|")
-        for i, tx in enumerate(lines):
-            y = 0.041 + (0.5 * (len(lines) - 1) - i) * 0.018
-            for j, ch in enumerate(tx):                         # letter by letter, so the name follows the curve
-                m.add(letters(ch, 0.0, y, -0.0416, 0.0125, (150, 34, 30)), rot_y((0.5 * (len(tx) - 1) - j) * 15.5))
+    lip, wall = _ring_pts(0.0385, n), _ring_pts(0.0375, n)
+    for i in range(n):                                          # the far wall is seen through the mouth: real depth, both sides
+        (xa, za), (xb, zb), (xc, zc), (xd, zd) = lip[i], lip[(i + 1) % n], wall[(i + 1) % n], wall[i]
+        m.face(((xa, 0.0850, za), (xb, 0.0850, zb), (xc, level, zc), (xd, level, zd)), inside, 2, True)
+    m.face([(x, level, z) for x, z in wall], (40, 24, 15) if full > 0.0 else inside, 2, True)
+    ear = [(0.0395, 0.0690), (0.0520, 0.0705), (0.0620, 0.0665), (0.0675, 0.0570), (0.0670, 0.0450), (0.0610, 0.0335),
+           (0.0510, 0.0255), (0.0395, 0.0220)]
+    for (xa, ya), (xb, yb) in zip(ear[:-1], ear[1:]):
+        dx, dy = (xb - xa) * 0.14, (yb - ya) * 0.14             # overlap, so the bend has no gaps
+        m.add(bar((xa - dx, ya - dy, 0), (xb + dx, yb + dy, 0), 0.0065, 0.0125, col=w))
+    for deg, y, r in ((52, 0.0135, 0.0042), (59, 0.0165, 0.0024)):       # where it was dropped once
+        flake = Mesh()
+        flake.face([(math.cos(i * math.tau / 6) * r * (1.0, 0.7, 1.1)[i % 3], y + math.sin(i * math.tau / 6) * r * (0.8, 1.1, 0.7)[i % 3], -0.04125)
+                    for i in range(6)], (74, 56, 46), 2, True)
+        m.add(flake, rot_y(deg))
+    for j, ch in enumerate(text):                               # letter by letter, so the name follows the curve
+        m.add(letters(ch, 0.0, 0.043, -0.0416, 0.0125, (150, 34, 30)), rot_y((0.5 * (len(text) - 1) - j) * 15.5))
+    return m
+
+
+def handset(live=False):
+    """The Guard's field radio, standing up: stub aerial, slotted speaker, a lamp that lights when somebody calls."""
+    k, dk = (52, 56, 46), (24, 26, 24)
+    m = cbox(0.074, 0.150, 0.040, 0.006, k, center=(0, 0.075, 0))
+    m.add(box(0.078, 0.030, 0.044, dk, center=(0, 0.018, 0)))
+    for i in range(5):
+        m.add(box(0.046, 0.005, 0.003, dk, center=(0, 0.052 + 0.011 * i, -0.0205)))
+    m.add(box(0.030, 0.014, 0.003, (116, 128, 92), center=(-0.012, 0.124, -0.0205)))
+    m.add(box(0.008, 0.008, 0.004, (255, 58, 40) if live else (74, 26, 22), center=(0.024, 0.124, -0.0215), emissive=live))
+    m.add(post(0.022, 0.0, 0.0085, 0.150, 0.168, dk, 8))
+    m.add(post(-0.022, 0.0, 0.0065, 0.150, 0.290, dk, 8))
+    return m
+
+
+def rail_shelf():
+    """A strip of flat steel somebody bolted to the handrail so a cup would stand on it.  Top at y = 0."""
+    s, d = T("steel", (112, 116, 120)), T("steel", STEEL_D)
+    m = cbox(0.62, 0.010, 0.104, 0.002, s, center=(0, -0.005, 0))
+    for x in (-0.27, 0.27):
+        m.add(box(0.030, 0.026, 0.078, d, center=(x, -0.018, 0)))
+        m.add(prism(_ring_pts(0.0075, 6), 0.004, d), rot_x(-90.0), (x, 0.0, 0.0))
     return m
 
 

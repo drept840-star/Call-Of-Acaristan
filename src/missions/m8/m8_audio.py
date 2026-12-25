@@ -12,8 +12,9 @@ named one-shot methods through ``_snd``.  The films use the same beds
 (``film(scene, dt)``) and name their one-shots as timeline cues.
 
 The score streams through m7_audio.music. The new arrangements in assets/music/m8
-follow the estate and road phases. The climb is unscored. Old Friends carries
-the catwalk into the next scene. Both chases retain their original cues.
+follow the estate. Revenge has its own score (``rev_*``, tools/m8_revenge_score.py):
+Old Friends turned violent, from the floodlights to the shot that cuts it off. The
+chase keeps its original cue.
 """
 from functools import lru_cache
 import math
@@ -43,13 +44,12 @@ POOLS = {
     "m8_hurt": 3,          # a round into Biribel
     "m8_rung": 3,          # the gantry ladder
     "m8_hull": 3,          # rounds on the tractor's steel
-    "m8_pickup": 2,        # resupply crate latch and shells
     "m8_elec_arc": 3,      # high-voltage cabinet arc crackles
     "m8_grate_drip": 3,    # blood drops falling through steel grating onto pavement
     "m8_cough_blood": 2,   # wet choked gasp/cough on the catwalk
     "m8_bodi_shot": 3,     # individual OS-12 shots from apron (1:1 synced to burst)
 }
-SINGLES = ("m8_shot_slow", "m8_fall_light", "m8_fall_heavy",
+SINGLES = ("m8_pickup", "m8_shot_slow", "m8_fall_light", "m8_fall_heavy",
            "m8_horn", "m8_bell", "m8_creak", "m8_crash", "m8_rocket",
            "m8_barrel_boom", "m8_spark_pop", "m8_pa_squelch", "m8_smoke",
            "m8_breaker_pop", "m8_pistol_shot", "m8_door_kick",
@@ -88,6 +88,8 @@ BEDS = {
     "f_floods": (("m8_road_wind", 0.24), ("m8_drone", 0.17), ("elec_hum", 0.22)),
     "f_truck": (("m8_drone", 0.08), ("m8_road_wind", 0.12), ("m8_engine", 0.10)),
     "kill_wind": (("m8_road_wind", 0.24),),
+    "kill_after": (("m8_road_wind", 0.46), ("m8_drone", 0.20)),
+    "f_reserve": (("m8_drone", 0.16), ("m8_road_wind", 0.30), ("m8_engine", 0.34)),
     "f_catwalk": (("m8_drone", 0.08), ("m8_road_wind", 0.24)),
     "f_train": (("m8_train", 0.24), ("m8_road_wind", 0.12)),
     "f_tv": (("elec_hum", 0.05), ("room_tone", 0.10)),
@@ -103,11 +105,18 @@ BEDS = {
     "f_dawn_crowd": (("m8_road_wind", 0.10), ("room_tone", 0.06)),
 }
 
+# Revenge fights at close range, against a loud score: its beds lift the recorded
+# one-shots over the house trim, and hold the synthesised ones down under them.
+PUNCH = {"fight": 1.6, "fight_dark": 1.6, "fight_drive": 1.6, "fight_idle": 1.6, "gantry": 1.4, "kill_wind": 2.4, "kill_after": 2.4}
+SYNTH_PUNCH = 0.55
+# film scene -> seconds the score waits: the band comes in on the third floodlight
+SCORE_AT = {"m8_meet_lights": 1.38}
+
 # film scene -> (score cue, bed cue).
 FILM = {
     "m8d_approach_hall": ("procession", "f_night"),
     "m8_epi_boxcar": ("four", "f_train"),
-    "m8_friends_silence": ("friends_low", "f_catwalk"),
+    "m8_friends_silence": (None, "f_catwalk"),        # both guns up: the band stops
     "m8_meet_black": (None, "f_tape"),          # no score until the lights: only wind, a tractor and a radio
     "m8_meet_scope": (None, "f_nest"),
     "m8_meet_coffee": (None, "f_nest"),
@@ -117,18 +126,19 @@ FILM = {
     "m8_meet_barrier": (None, "f_line"),
     "m8_meet_crosshair": (None, "f_hold"),
     "m8_meet_watcher": (None, "f_hold"),
-    "m8_meet_lights": ("twelve", "f_floods"),
-    "m8_friends_catwalk": ("friends", "f_catwalk"),
-    "m8_friends_four": ("friends", "f_catwalk"),
-    "m8_friends_desk": ("friends", "f_catwalk"),
-    "m8_friends_matter": ("friends", "f_catwalk"),
-    "m8_friends_taught": ("friends", "f_catwalk"),
-    "m8_friends_chose": ("friends", "f_catwalk"),
-    "m8_friends_raise": ("friends_low", "f_catwalk"),
-    "m8_descent_body": (None, "kill_wind"),
-    "m8_descent_ladder": (None, "kill_wind"),
-    "m8_descent_geton": (None, "f_truck"),
-    "m8_descent_pullout": ("chase", "chase"),
+    "m8_meet_lights": ("rev_ambush", "f_floods"),
+    "m8_friends_catwalk": ("rev_ladder", "f_catwalk"),
+    "m8_friends_four": ("rev_ladder", "f_catwalk"),
+    "m8_friends_desk": ("rev_ladder", "f_catwalk"),
+    "m8_friends_matter": ("rev_ladder", "f_catwalk"),
+    "m8_friends_taught": ("rev_ladder", "f_catwalk"),
+    "m8_friends_chose": ("rev_ladder", "f_catwalk"),
+    "m8_friends_raise": (None, "f_catwalk"),
+    "m8_descent_radio": ("rev_after", "kill_after"),
+    "m8_descent_body": ("rev_reserve", "f_reserve"),
+    "m8_descent_ladder": ("rev_reserve", "f_reserve"),
+    "m8_descent_geton": ("rev_reserve", "f_reserve"),
+    "m8_descent_pullout": ("rev_reserve", "chase"),
     "m8_epi_radio": (None, "f_train"),
     "m8_epi_president": ("state", "f_tv"),
     "m8_epi_estate": ("state", "f_night"),
@@ -164,8 +174,8 @@ FILM = {
 
 # -- score (assets/music/ost, streamed) ---------------------------------------
 # cue -> (file, volume, fade-in ms), the m7_audio.music spec.  A cue that
-# names the track already playing only moves its level, so Old Friends runs
-# unbroken from the catwalk through the film into the kill.
+# names the track already playing only moves its level, so the ambush runs
+# unbroken from the film into the fight, and the ladder into Old Friends.
 OST_DIR = "assets/music/ost/"
 # Dark cello horror bed from the trailer pack: slow, low and sparse for the standoff.
 DREAD = "assets/music/newtrailer/Dark Cello Horror Trailer Music Free Music For Video Creators.mp3"
@@ -173,18 +183,19 @@ MUSIC = {
     "procession": ("assets/music/m8/procession.ogg", 0.38, 900),
     "glass": ("assets/music/m8/glass.ogg", 0.42, 500),
     "absence": ("assets/music/m8/absence.ogg", 0.29, 1300),
-    "twelve": ("assets/music/m8/twelve.ogg", 0.34, 1200),
-    "afterimage": ("assets/music/m8/afterimage.ogg", 0.39, 650),
+    "rev_ambush": ("assets/music/m8/rev_ambush.ogg", 0.50, 0),
+    "rev_hunted": ("assets/music/m8/rev_hunted.ogg", 0.60, 0),
+    "rev_tractor": ("assets/music/m8/rev_tractor.ogg", 0.52, 0),
+    "rev_stand": ("assets/music/m8/rev_stand.ogg", 0.54, 0),
+    "rev_ladder": ("assets/music/m8/rev_ladder.ogg", 0.50, 900),
+    "rev_trigger": ("assets/music/m8/rev_trigger.ogg", 0.62, 0),
+    "rev_after": ("assets/music/m8/rev_after.ogg", 0.62, 0),
+    "rev_reserve": ("assets/music/m8/rev_reserve.ogg", 0.60, 0),
     "four": ("assets/music/m8/four.ogg", 0.36, 900),
     "oath": ("assets/music/m8/oath.ogg", 0.33, 900),
     "meet": (OST_DIR + "03_quiet_on_route_12.mp3", 0.36, 2500),
     "approach": (OST_DIR + "17_cold_marble.mp3", 0.30, 2500),
-    "trap": (OST_DIR + "13_wet_concrete.mp3", 0.40, 1200),
     "mansion": (OST_DIR + "17_cold_marble.mp3", 0.38, 1200),
-    "gantry": (OST_DIR + "11_old_friends.mp3", 0.24, 3000),
-    "friends": (OST_DIR + "11_old_friends.mp3", 0.34, 2000),
-    "friends_low": (OST_DIR + "11_old_friends.mp3", 0.20, 800),
-    "kill": (OST_DIR + "11_old_friends.mp3", 0.18, 800),
     "standoff": (DREAD, 0.20, 1500),
     "road": (OST_DIR + "08_i_chose_the_many.mp3", 0.28, 2500),
     "chase": (OST_DIR + "18_to_the_crossing.mp3", 0.44, 1200),
@@ -196,10 +207,26 @@ MUSIC = {
 }
 
 
-def music(manager, cue):
+_level = 1.0                # the Revenge score steps back while somebody speaks
+
+
+def music(manager, cue, level=1.0):
     """Drive the score toward ``cue`` (None = silence); call every frame."""
+    global _level
+    from audio import voice
     from missions.m7 import m7_audio as _m7
-    _m7.music(manager, cue, MUSIC)
+    now = str(manager.music_name() or "")
+    rev = str(cue).startswith("rev_")
+    if not rev and "/rev_" not in now:
+        _m7.music(manager, cue, MUSIC)
+        return
+    spec = MUSIC.get(cue)
+    if now and (spec is None or spec[0] != now):
+        manager.fade_out_music(320 if rev else 900)      # its pieces answer each other: no long gap between them
+        return
+    want = level * (0.40 if voice.busy() else 1.0)
+    _level += max(-0.05, min(0.02, want - _level)) if now else want - _level
+    _m7.music(manager, cue, {cue: (spec[0], round(spec[1] * _level, 3), spec[2])} if spec else {})
 
 FAR_M = 26.0               # past this a rifle is the distant layer
 SOUND_MPS = 340.0
@@ -737,7 +764,7 @@ def shot_pcm(name):
         x = tail.copy()
         _place(x, pop, 0.0, 1.0)
         return _fin(x, 0.66, 0.12)
-    base, i, p, seed = _take(name)
+    base, i, p, seed = _take(name if name != "m8_pickup" else "m8_pickup_1")
     if base == "m8_hurt":
         # felt more than heard: the thump through the chest, a dull ear
         n = int(0.45 * RATE)
@@ -951,6 +978,8 @@ class M8Audio(M7Audio):
         self._gate = {}
         self._film = None
         self._film_at = 0.0
+        self._film_scene, self._film_t = None, 0.0
+        self._punch = 1.0
 
     def warm(self):
         super().warm()
@@ -988,7 +1017,7 @@ class M8Audio(M7Audio):
                 self._one(fallback, volume)
             return
         try:
-            ch = self.manager.play(name, volume=volume * self._rng.uniform(0.9, 1.0))
+            ch = self.manager.play(name, volume=volume * self._weight(name) * self._rng.uniform(0.9, 1.0))
         except Exception:
             return
         if ch is None:
@@ -1003,6 +1032,15 @@ class M8Audio(M7Audio):
         if len(self.one_shots) > 24:
             self.one_shots = [(c, s) for c, s in self.one_shots
                               if c.get_busy() and c.get_sound() is s]
+
+    def _weight(self, name):
+        if self._punch == 1.0:
+            return 1.0
+        trim = getattr(self.manager, "_sfx_asset_trim", None)
+        return self._punch if trim is not None and trim(name) < 1.0 else SYNTH_PUNCH
+
+    def _one(self, name, volume, varied=False):
+        super()._one(name, volume * self._weight(name), varied)
 
     def _later(self, delay, pool, volume, pan=None):
         if delay <= 0.0:
@@ -1022,6 +1060,7 @@ class M8Audio(M7Audio):
                 elif name in self.loops:    # the same wind blows on through the cut
                     self.gains[name] = float(keep[name])
             self._bed = cue
+            self._punch = PUNCH.get(cue, 1.0)
         for name, gain in BEDS.get(cue, ()):
             if name not in self.loops:      # also retries a layer the mixer had no channel for
                 self.start_loop(name, gain)
@@ -1077,6 +1116,7 @@ class M8Audio(M7Audio):
     def stop_loops(self):
         super().stop_loops()
         self._bed = None
+        self._punch = 1.0
         self._applied.clear()
         self._duck, self._duck_hold = 1.0, 0.0
 
@@ -1101,7 +1141,10 @@ class M8Audio(M7Audio):
             self._film = spec
         if self._film is None:
             return
-        music(self.manager, self._film[0])
+        self._film_t = self._film_t + dt if scene == self._film_scene else 0.0
+        self._film_scene = scene
+        if self._film_t >= SCORE_AT.get(scene, 0.0):
+            music(self.manager, self._film[0])
         self.bed(self._film[1], 0.0)
         self.update(dt)
 
@@ -1162,6 +1205,22 @@ class M8Audio(M7Audio):
     def metal(self, pan=0.0, volume=0.38):
         self._pool("m8_ric", volume, pan, fallback="m6_tink")
 
+    def whiz(self, pan=0.0):
+        """One that went past his ear."""
+        if self._ready("whiz", 0.07):
+            self._pool(self._rng.choice(("bullet_snap", "m6_whiz")), 0.62, pan)
+
+    def guard_step(self, pan=0.0, dist=8.0):
+        """Somebody else's boots.  In the dark it is all he has to go on."""
+        if self._ready("guard_step", 0.05):
+            self._pool("enemy_footstep_%d" % self._rng.randint(1, 3), 0.95 * max(0.0, 1.0 - dist / 19.0) ** 1.3, pan)
+
+    def collapse(self, pan=0.0):
+        """Steel by the tonne."""
+        self.duck(0.10, 1.2)
+        self._pool("rig_metal_collapse", 1.0, pan)
+        self._pool("rig_low_boom", 0.9, pan)
+
     # plaza hazards & PA ---------------------------------------------------
     def barrel_boom(self, pan=0.0, dist=15.0):
         """A fuel drum going up: the plaza ducks, the echo comes back off the booths."""
@@ -1172,7 +1231,7 @@ class M8Audio(M7Audio):
     def spark_pop(self, pan=0.0):
         """A floodlight fuse letting go: an arc, then glass."""
         self.duck(0.55, 0.18)
-        self._pool("m8_spark_pop", 0.58, pan, fallback="m6_tink")
+        self._pool("m8_spark_pop", 1.35, pan, fallback="m6_tink")
 
     def pa_squelch(self):
         """The plaza loudspeaker keying up."""
@@ -1185,7 +1244,7 @@ class M8Audio(M7Audio):
     def elec_arc(self, pan=0.0):
         """Sustained high-voltage arc crackle."""
         if self._ready("elec_arc", 0.09):
-            self._pool("m8_elec_arc", 0.54, pan, fallback="m8_spark_pop")
+            self._pool("m8_elec_arc", 1.1, pan, fallback="m8_spark_pop")
 
     def breaker_pop(self, pan=0.0):
         """Main security-room breaker blowing out."""

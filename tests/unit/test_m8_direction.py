@@ -98,6 +98,7 @@ class DirectionTests(unittest.TestCase):
             self.assertEqual((shots[0]["text"], shots[0]["speaker"]), ("", ""))
             self.assertIn(name, m8_audio.FILM)
         root = Path(__file__).resolve().parents[2]
-        for cue in ("procession", "glass", "absence", "twelve", "afterimage", "four", "oath"):
+        for cue in ("procession", "glass", "absence", "four", "oath", "rev_ambush", "rev_hunted",
+                    "rev_tractor", "rev_stand", "rev_ladder", "rev_trigger", "rev_after", "rev_reserve"):
             with (root / m8_audio.MUSIC[cue][0]).open("rb") as stream:
                 self.assertEqual(stream.read(4), b"OggS")

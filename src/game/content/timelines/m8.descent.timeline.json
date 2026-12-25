@@ -3,16 +3,92 @@
  "id": "m8.descent",
  "shots": [
   {
+   "scene": "m8_descent_radio",
+   "speaker": "GUARD RADIO",
+   "text": "Commander, the reserve is on Route 12. One minute out. Commander?",
+   "radio": true,
+   "min_ms": 3800,
+   "cues": [
+    [
+     0,
+     "m8_pa_squelch",
+     0.42
+    ],
+    [
+     120,
+     "radio_static",
+     0.22
+    ],
+    [
+     1900,
+     "squelch_tail",
+     0.35
+    ],
+    [
+     2300,
+     "squelch_head",
+     0.35
+    ],
+    [
+     3150,
+     "squelch_tail",
+     0.45
+    ]
+   ]
+  },
+  {
    "scene": "m8_descent_body",
    "speaker": "",
    "text": "",
-   "min_ms": 4200,
+   "min_ms": 6700,
    "auto_advance": true,
    "quiet_ui": true,
    "cues": [
-    [1500, "m8_cloth_1", 0.18],
-    [2900, "footstep_grate_1", 0.14],
-    [3450, "footstep_grate_2", 0.14]
+    [
+     200,
+     "m8_cloth_1",
+     0.3
+    ],
+    [
+     1700,
+     "m8_siren_far",
+     0.3
+    ],
+    [
+     3500,
+     "m8_horn",
+     0.3
+    ],
+    [
+     3650,
+     "m8_siren_far",
+     0.6
+    ],
+    [
+     5430,
+     "footstep_grate_1",
+     0.34
+    ],
+    [
+     5710,
+     "footstep_grate_2",
+     0.34
+    ],
+    [
+     5990,
+     "footstep_grate_1",
+     0.34
+    ],
+    [
+     6270,
+     "footstep_grate_2",
+     0.34
+    ],
+    [
+     6550,
+     "footstep_grate_1",
+     0.34
+    ]
    ]
   },
   {
@@ -23,21 +99,80 @@
    "auto_advance": true,
    "quiet_ui": true,
    "cues": [
-    [700, "m8_creak", 0.14],
-    [1300, "m8_rung_1", 0.22],
-    [1800, "m8_rung_2", 0.22],
-    [2300, "m8_rung_3", 0.22],
-    [2800, "m8_rung_1", 0.22],
-    [3300, "m8_rung_2", 0.22],
-    [3800, "m8_rung_3", 0.22],
-    [4300, "m8_rung_1", 0.22]
+    [
+     0,
+     "m8_siren_far",
+     0.4
+    ],
+    [
+     700,
+     "m8_creak",
+     0.34
+    ],
+    [
+     1300,
+     "m8_rung_1",
+     0.34
+    ],
+    [
+     1800,
+     "m8_rung_2",
+     0.34
+    ],
+    [
+     2300,
+     "m8_rung_3",
+     0.34
+    ],
+    [
+     2800,
+     "m8_rung_1",
+     0.34
+    ],
+    [
+     3300,
+     "m8_rung_2",
+     0.34
+    ],
+    [
+     3800,
+     "m8_rung_3",
+     0.34
+    ],
+    [
+     4300,
+     "m8_rung_1",
+     0.34
+    ],
+    [
+     4600,
+     "m8_siren_far",
+     0.55
+    ]
    ]
   },
   {
    "scene": "m8_descent_geton",
    "speaker": "BODI",
    "text": "Get on.",
-   "min_ms": 3600
+   "min_ms": 3600,
+   "cues": [
+    [
+     1500,
+     "m8_horn",
+     0.36
+    ],
+    [
+     2350,
+     "m8_cloth_2",
+     0.3
+    ],
+    [
+     2700,
+     "m8_siren_far",
+     0.7
+    ]
+   ]
   },
   {
    "scene": "m8_descent_pullout",
@@ -50,7 +185,11 @@
    "auto_advance": true,
    "quiet_ui": true,
    "cues": [
-    [200, "m8_cloth_2", 0.2]
+    [
+     200,
+     "m8_cloth_2",
+     0.2
+    ]
    ]
   }
  ],

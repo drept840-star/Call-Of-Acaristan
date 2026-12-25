@@ -163,13 +163,13 @@ one who cuts the cameras. Kill me, and they walk in blind." Then the warmth:
 "I'm still proud of you. I'm so proud of what you've becom-". Once the price
 has landed the player can click; the shot cuts him off mid-word. If the player
 never fires, **Bodi** shoots him from the foot of the gantry (rifle crack from
-below) and the scene plays on the same way. The score cuts with it: wind and silence only. He slumps on the
+below) and the scene plays on the same way. The score cuts with it; a slow lament comes in under the ringing. He slumps on the
 catwalk and stays there, in frame; no last line, no fall off the edge. A few
 seconds of quiet, then fade into the descent.
 
-**The Descent** (film, `m8.descent`, ~18 s): from beyond the body, Biribel
-stands over Vasile, looks up at convoy headlights on the plain, turns his back
-and walks for the ladder. Wide from the road as he climbs down. At the ladder
+**The Descent** (film, `m8.descent`, ~22 s): Vasile's radio asks for him: the
+reserve is one minute out. Biribel looks up, sees its lights beyond the toll
+and runs for the ladder. Wide from the road as he climbs down. At the ladder
 foot Bodi has the tractor running, rifle away: *"Get on."* On the farm track
 the tractor pulls out, the jeeps' lights come over the rise, and the camera
 swings round behind Biribel onto the chase's own opening frame.
