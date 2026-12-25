@@ -326,7 +326,7 @@ class GameState:
         self.m8_flight_active = False       # Duty: Last Flight door-gunner owns the frame
         self.m8_ridge_active = False        # Duty: sniper ridge finale owns the frame
         self.m8_chase_cp = 0                # chase section checkpoint, 0-3
-        self.m8_trap_cp = 0                 # 0 start, 1-2 road waves cleared, 3 gantry reached
+        self.m8_trap_cp = 0                 # 0 lamps, 1 dark, 2 tractor, 4 last stand, 3 gantry reached
         self.m8_mansion_cp = 0              # mansion section checkpoint, 0-4
         self.m8_flight_cp = 0               # flight section checkpoint, 0-4
         self.m8_ucilev_cp = None            # dict snapshot from breaking a Ucilev subsystem in cp=4

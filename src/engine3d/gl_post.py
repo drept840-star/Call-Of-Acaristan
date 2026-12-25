@@ -688,7 +688,7 @@ uniform float u_char_lift;
 uniform float u_desat;
 uniform vec3 u_lift;
 uniform vec4 u_cam_fx;        // lens_rain, lens_frost, time_s, dof_strength
-uniform float u_dof_focus;    // focal distance in m (0 = auto-focus center)
+uniform float u_dof_focus;    // focal distance in m (0 = auto-focus center, negative = film lens)
 uniform vec4 u_heat[4];       // screen (u, v, rad_uv, z_m); z_m <= 0 = off
 uniform float u_heat_str[4];
 uniform float u_look;          // lamp-light look (look.py): 0 = the old clamped light map
@@ -887,8 +887,31 @@ void main() {
     vec4 base = texture(u_hdr, suv);
     vec3 col = u_aa_on ? edge_aware_fxaa(suv, uv_max, base.rgb) : base.rgb;
 
+    // Film lens (negative focus): true shallow focus over the whole frame, |u_dof_focus| metres away.
+    if (u_cam_fx.w > 0.01 && u_dof_focus < -0.05) {
+        float f = -u_dof_focus;
+        float d0 = texture(u_pdepth, suv).r;
+        float rmax = max(1.0, u_src_size.y * 0.030 * u_cam_fx.w);     // blur circle in source pixels
+        float lens = max(1.0, f * 0.14);                              // far subjects are shot on long lenses
+        float c0 = rmax * min(1.0, lens * abs(d0 - f) / max(d0, 0.05));
+        vec2 rpx = u_uv_scale / max(u_src_size, vec2(1.0));
+        vec3 acc = col;
+        float wsum = 1.0;
+        for (int i = 0; i < 28; i++) {
+            float rr = sqrt((float(i) + 0.5) / 28.0) * rmax;
+            float an = float(i) * 2.3999632;
+            vec2 tuv = clamp(suv + vec2(cos(an), sin(an)) * rr * rpx, vec2(0.0), uv_max);
+            float dt = texture(u_pdepth, tuv).r;
+            float ct = rmax * min(1.0, lens * abs(dt - f) / max(dt, 0.05));
+            if (dt > d0) ct = min(ct, c0);                            // what is behind never smears over what is sharp
+            float w = smoothstep(rr - 1.0, rr + 1.0, ct);
+            acc += texture(u_hdr, tuv).rgb * w;
+            wsum += w;
+        }
+        col = acc / wsum;
+    }
     // Subtle peripheral ADS / cutscene Depth-of-Field (reticle & focus plane always crisp)
-    if (u_cam_fx.w > 0.01) {
+    else if (u_cam_fx.w > 0.01) {
         float rad_m = smoothstep(0.22, 0.76, length(uv - 0.5));
         if (rad_m > 0.01) {
             float d_cur = texture(u_pdepth, suv).r;

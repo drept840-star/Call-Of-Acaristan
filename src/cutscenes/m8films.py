@@ -1,9 +1,9 @@
-"""Mission 8 Revenge films: the meet at Route 12, Old Friends on the catwalk,
-and the epilogue.
+"""Mission 8 Revenge films: Old Friends on the catwalk and the epilogue (the
+opening is ``missions/m8/revenge/intro3d.py``).
 
 Scene renderers take ``(surface, t_ms)`` and are registered lazily from
 ``missions/m8/meta.py`` (``M8_SCENES``); the shots, captions and pacing live
-in the ``m8.*`` timelines.  The meet and Old Friends play on the trap set
+in the ``m8.*`` timelines.  Old Friends plays on the trap set
 (``set3d``), the epilogue on the chase set (``chase_set``) and the two small
 stages ``epilogue3d`` builds off the road.  Every shot moves: eased cranes,
 dollies and push-ins, with the cast walking, turning and gesturing on cue.
@@ -64,11 +64,6 @@ def _handheld(t, amp=0.02, roll_amp=0.45, seed=0):
     dz = (math.sin(s * 8.1 + seed * 1.3) * 0.6 + math.cos(s * 17.5 + seed) * 0.4) * amp * 0.6
     rl = (math.sin(s * 6.4 + seed * 1.4) * 0.65 + math.cos(s * 14.9 + seed * 0.5) * 0.35) * roll_amp
     return (dx, dy, dz), rl
-
-
-def _qbez3(a, b, c, u):
-    inv = 1.0 - u
-    return tuple(inv * inv * a[i] + 2.0 * inv * u * b[i] + u * u * c[i] for i in range(3))
 
 
 # --- shared -------------------------------------------------------------------
@@ -267,21 +262,10 @@ def _biri_gun(pose, mode="ready"):
     return R._held(hum, pose, "shotgun", mode, ("m7player", mode))
 
 
-def _bodi_gun(pose):
-    hum = _w.hum(BODI, flags=("os12",))
-    return R._held(hum, pose, "os12", "ready", ("m8_bodi_os12", "ready"))
-
-
 def _biri(r, pose, pos, yaw, t, gun=True, **kw):
     kw.setdefault("expression", "neutral")
     return director.performance(r, BIRI, pose, pos, yaw, t, seed=93, amp=kw.pop("amp", 0.25),
                     rifle_on=gun, flags=("shotgun",) if gun else (), **kw)
-
-
-def _bodi(r, pose, pos, yaw, t, **kw):
-    kw.setdefault("expression", "neutral")
-    return director.performance(r, BODI, pose, pos, yaw, t, seed=61, amp=kw.pop("amp", 0.3),
-                    rifle_on=True, flags=("os12",), **kw)
 
 
 def _vasile(r, pose, yaw, t, pos=VASILE, **kw):
@@ -296,66 +280,7 @@ def _talk(t, start=250, length=3000):
     return abs(math.sin((t - start) * 0.011)) * 0.8 * (0.6 + 0.4 * abs(math.sin(t * 0.0023)))
 
 
-def _sodium(t):
-    """The two M2 street lamps nearest the truck, cold dawn left on."""
-    out = []
-    for col, row in ((16, 69), (16, 61)):
-        x, z = S3.tile(col, row)
-        out.append({"pos": (x, 3.6, z), "color": (255, 168, 96), "intensity": 0.7, "range": 16.0})
-    return out
-
-
 # --- the meet -------------------------------------------------------------------
-
-B_MEET = (TX + 0.85, 0.0, TZ + 3.5)      # Bodi, off the tractor bonnet
-Q_MEET = (TX + 2.45, 0.0, TZ + 2.7)      # Biribel, beside him
-
-
-def _meet_lights(t):
-    """Route 12 pre-dawn sodium lamps + warm idling tractor headlight bounce + sky rim."""
-    out = list(_sodium(t))
-    out.append({"pos": (TX + 0.5, 1.35, TZ + 2.8), "color": (255, 206, 138), "intensity": 0.42, "range": 13.0})
-    out.append({"pos": (TX + 3.6, 2.6, TZ + 1.2), "color": (132, 162, 224), "intensity": 0.24, "range": 12.0})
-    return out
-
-
-def _tractor_headlights(r, t):
-    """Warm idling headlight glows + subtle exhaust wisp on Bodi's parked tractor."""
-    rad = math.radians(TYAW)
-    sn, cs = math.sin(rad), math.cos(rad)
-    for sx in (-0.52, 0.52):
-        lx = TX + cs * sx + sn * 1.95
-        lz = TZ - sn * sx + cs * 1.95
-        r.add_sprite((lx, 1.16, lz),
-                     _fx.glow((255, 224, 164), 0.72, int(t), flicker=0.04, seed=11 + int(sx * 10),
-                              core=(255, 248, 228), intensity=0.95, max_px=28),
-                     layer=_fx.FX_LAYER)
-    # Faint warm diesel idle haze rising off the exhaust stack
-    s = t * 0.001
-    for i in range(3):
-        eu = (s * 0.55 + i * 0.33) % 1.0
-        px = TX - cs * 0.45 + sn * 0.9 + 0.25 * eu
-        py = 2.05 + 1.35 * eu
-        pz = TZ + sn * 0.45 + cs * 0.9 + 0.20 * eu
-        r.add_sprite((px, py, pz),
-                     _fx.haze((156, 152, 164), 0.24 + 0.48 * eu, int(t),
-                              seed=55 + i, intensity=0.18 * math.sin(eu * math.pi)),
-                     layer=_fx.FX_LAYER)
-
-
-def meet_echo(surface, t):
-    """Match the occupied road to the empty one without moving the horizon."""
-    u = k(t, 0, 4800)
-    x, z = -68.7, -11.2
-    eye = (x+0.3-0.52*u, 1.76-0.18*u, z-6.1+0.36*u)
-    strength = 1-k(t, 2680, 600)
-    key = director.point((x-1, 2.8, z-2), (255, 207, 135), 0.49*strength, 7)
-    r = _plaza(eye, (x, 1.49, z), 47-2*u, t, lights=[key])
-    director.recollection(r, S3.squad(), x, z, t, strength, -12)
-    _finish(surface, r, t, 82, lut3d="amber_dawn", bloom=0.28)
-    if strength:
-        surface.fill((int(strength*22), int(strength*12), 3), special_flags=pygame.BLEND_ADD)
-
 
 def radio_echo(surface, t):
     """Darius turns to the others. The empty frame holds for the last half second."""
@@ -379,284 +304,6 @@ def friends_silence(surface, t):
     _biri(r, _biri_gun(pose, "ready"), BIRI_CAT, _yaw(BIRI_CAT, VASILE), t,
           mouth=0, amp=0.09, expression="sad" if t < 1420 else "stern")
     _finish(surface, r, t, 84)
-
-
-def meet_dawn(surface, t):
-    """High-octane Route 12 convoy arrival & ambush prep (3 hard cuts):
-    0..2100ms: Low skim past smoking burnt tanker as Guard floodlights snap ON;
-    2100..4400ms: Bodi's tractor roars up Route 12 south approach and skids to a halt in dust;
-    4400..6400ms: Tight weapon-prep two-shot — Biribel racks 12-gauge, Bodi slaps OS-12 mag."""
-    if t < 2100:
-        # Cut 1A: Low aggressive flyover past smoking burnt M2 tanker + floodlights snapping ON!
-        u = k(t, 0, 2100)
-        floods_on = t >= 850
-        snap_age = max(0.0, (t - 850) * 0.001)
-        (tkx, tkz), _L, _W = S3.TANKER
-        jit, jroll = _handheld(t, amp=0.030, roll_amp=0.52, seed=1)
-        eye = v_add(mix((-46.0, 2.7, 21.0), (-26.5, 4.4, 33.0), u), jit)
-        tgt = mix((tkx - 2.0, 2.1, tkz - 1.5), (tkx + 6.0, 4.2, tkz + 10.0), u)
-        lights = list(_sodium(t))
-        if floods_on:
-            flash_k = 1.0 + 0.8 * math.exp(-snap_age * 7.0)
-            lights.append({"pos": (-35.0, 5.4, 28.0), "color": (255, 214, 152),
-                           "intensity": 1.35 * flash_k, "range": 22.0})
-            lights.append({"pos": (-12.0, 5.4, 44.0), "color": (255, 206, 140),
-                           "intensity": 1.25 * flash_k, "range": 22.0})
-        r = _plaza(eye, tgt, 48.0 - 4.0 * u, t, lights=lights, roll=-2.4 + 1.4 * u + jroll)
-        # Burnt M2 tanker still smoldering with dark smoke & low ember glow
-        _smoke_plume(r, (tkx, 1.8, tkz), int(t), seed=19, n=6,
-                     life=2.4, size=(0.55, 2.1), rise=1.4, drift=(0.9, 0.4), col=(44, 42, 48))
-        r.add_sprite((tkx + 0.8, 1.3, tkz - 0.6),
-                     _fx.glow((255, 110, 38), 1.1, int(t), flicker=0.18, seed=21,
-                              core=(255, 210, 118), intensity=0.85, max_px=36), layer=_fx.FX_LAYER)
-        if floods_on:
-            _searchlight_beam(r, (-35.0, 5.8, 28.0), (-44.0, 0.2, 14.0), (255, 224, 166), t, steps=5, rad0=0.42, rad1=3.1, intensity=0.32)
-            _searchlight_beam(r, (-12.0, 5.8, 44.0), (-24.0, 0.2, 28.0), (255, 218, 158), t, steps=5, rad0=0.42, rad1=3.1, intensity=0.28)
-        _finish(surface, r, t, 1, lut3d="moon_estate")
-        return
-
-    if t < 4400:
-        # Cut 1B: Bodi's tractor roaring up south approach road and skidding hard into TRUCK_AT!
-        from missions.m8.revenge import chase3d as C
-        u = max(0.0, min(1.0, (t - 2100) / 2300.0))
-        decel = 1.0 - (1.0 - u) ** 2.5
-        cur_z = (TZ - 31.0) + 31.0 * decel
-        if cur_z < TZ - 6.0:
-            cur_x = S3.south_road_x(cur_z)
-        else:
-            sx0 = S3.south_road_x(TZ - 6.0)
-            cur_x = sx0 + (TX - sx0) * ((cur_z - (TZ - 6.0)) / 6.0)
-        cur_yaw = TYAW * _k_val(u, 0.55, 0.95)
-        brake_u = _k_val(u, 0.55, 0.96)
-        pitch = 4.6 * math.sin(math.pi * _k_val(u, 0.52, 0.95))
-        roll_v = -2.4 * math.sin(math.pi * _k_val(u, 0.58, 0.96))
-        odo = 31.0 * decel
-        tpos = (cur_x, 0.0, cur_z)
-
-        jit, jroll = _handheld(t, amp=0.030 + 0.025 * brake_u, roll_amp=0.55, seed=5)
-        eye = v_add(mix((TX - 7.8, 1.58, TZ - 13.5), (TX - 6.4, 1.76, TZ + 3.2), u), jit)
-        tgt = (cur_x + 0.3, 1.52, cur_z + 0.4)
-        lights = list(_sodium(t))
-        lights.append({"pos": (cur_x + 0.4, 1.35, cur_z + 3.4), "color": (255, 224, 162),
-                       "intensity": 1.35, "range": 17.0})
-        r = _plaza(eye, tgt, 50.0 - 4.0 * u, t, lights=lights, roll=-2.8 + 1.4 * u + jroll, draw_truck=False)
-        CS.put_wheeled(r, "tractor", tpos, cur_yaw, pitch, odo, roll_v)
-        seat = CS._xf((0.0, 0.88, -0.75), tpos, cur_yaw, pitch, roll_v)
-        drv_pose = dict(C._SEATED, spine=6.0 + 7.0 * brake_u,
-                        lsh_p=46.0 + 6.0 * brake_u, rsh_p=46.0 + 6.0 * brake_u,
-                        head_p=4.0 * brake_u, body_p=pitch * 0.5, body_r=roll_v * 0.5)
-        director.performance(r, BODI, drv_pose, seat, cur_yaw, int(t), seed=61, amp=0.15,
-                 rifle_on=False, mouth=0.0, expression="stern")
-        # Headlight beams slicing the dawn mist + heavy diesel exhaust & brake-skid dust
-        for sx in (-0.52, 0.52):
-            hl = CS._xf((sx, 1.16, 1.95), tpos, cur_yaw, pitch, roll_v)
-            h_end = CS._xf((sx * 1.4, 0.5, 10.5), tpos, cur_yaw, pitch, roll_v)
-            _searchlight_beam(r, hl, h_end, (255, 230, 174), t, steps=4, rad0=0.28, rad1=1.45, intensity=0.28)
-        ex_p = CS._xf((-0.45, 2.25, 0.85), tpos, cur_yaw, pitch, roll_v)
-        _smoke_plume(r, ex_p, int(t), seed=61, n=4,
-                     life=1.1, size=(0.22, 0.88), rise=1.2, drift=(-0.4, -1.6), col=(56, 58, 66))
-        if u > 0.28:
-            for wx in (-0.85, 0.85):
-                dp = CS._xf((wx, 0.18, -1.35), tpos, cur_yaw, 0.0, 0.0)
-                _smoke_plume(r, dp, int(t), seed=int(70 + wx * 10), n=5,
-                             life=1.4, size=(0.38, 1.48), rise=0.75, drift=(0.5, -1.3), col=(86, 82, 78))
-        _finish(surface, r, t, 2, lut3d="moon_estate")
-        return
-
-    # Cut 1C: Tight heroic weapon-prep two-shot beside the smoking tractor (clean headroom!)
-    u = k(t, 4400, 2000)
-    pump_u = max(0.0, min(1.0, (t - 4850) / 560.0))
-    mag_u = max(0.0, min(1.0, (t - 5350) / 540.0))
-    jit, jroll = _handheld(t, amp=0.016, roll_amp=0.32, seed=8)
-    eye = v_add(mix((TX + 4.85, 1.42, TZ + 6.45), (TX + 4.10, 1.50, TZ + 5.75), u), jit)
-    tgt = mix((TX + 1.45, 1.44, TZ + 3.0), (TX + 1.60, 1.48, TZ + 2.95), u)
-    r = _plaza(eye, tgt, 43.0 - 3.0 * u, t, lights=_meet_lights(t), roll=1.2 * (1.0 - u) + jroll)
-    _tractor_headlights(r, t)
-    _smoke_plume(r, (TX - 0.5, 0.35, TZ + 0.5), int(t), seed=74, n=4,
-                 life=1.5, size=(0.45, 1.4), rise=0.45, drift=(0.6, 0.4), col=(84, 82, 80))
-
-    settle = math.sin(math.pi * mag_u) * 3.0 if 0.0 < mag_u < 1.0 else 0.0
-    b_pose = _bodi_gun(dict(POSES["stand"], spine=5.0 + settle, head_y=-12.0))
-    _bodi(r, b_pose, B_MEET, _yaw(B_MEET, Q_MEET) - 34.0, t, mouth=0.0, expression="stern", amp=0.10)
-
-    _biri_pump(r, dict(POSES["ready"], spine=6.0, head_p=-4.0), Q_MEET, 14.0, t, pump_u,
-               mouth=0.0, expression="angry", amp=0.08)
-    _finish(surface, r, t, 3, lut3d="moon_estate")
-
-
-def _k_val(u, a, b):
-    x = max(0.0, min(1.0, (u - a) / max(1e-5, b - a)))
-    return x * x * (3.0 - 2.0 * x)
-
-
-def meet_drive(surface, t):
-    """Kinetic 2-cut tight exchange ("I'll drive. You think."):
-    0..1800ms: Tight handheld close-up on Bodi slapping his OS-12 bolt in headlight mist;
-    1800..2800ms: Hard reverse close-up on Biribel pumping a shell and locking eyes on the gantry."""
-    if t < 1800:
-        u = k(t, 0, 1800)
-        jit, jroll = _handheld(t, amp=0.012, roll_amp=0.22, seed=2)
-        eye = v_add(mix((TX + 3.10, 1.64, TZ + 5.60), (TX + 2.75, 1.62, TZ + 5.15), u), jit)
-        tgt = (B_MEET[0] + 0.15, 1.56, B_MEET[2] - 0.08)
-        r = _plaza(eye, tgt, 39.0 - 2.5 * u, t, lights=_meet_lights(t), roll=-0.8 + jroll)
-        _tractor_headlights(r, t)
-        nod = math.sin(k(t, 1050, 580) * math.pi) * 8.0
-        bp = _bodi_gun(dict(POSES["talk_turn"], head_p=nod, spine=4.0, head_y=-14.0))
-        _bodi(r, bp, B_MEET, _yaw(B_MEET, Q_MEET) - 24.0, t,
-              mouth=_talk(t, 180, 1500), expression="stern", amp=0.12)
-        _biri(r, _biri_gun(dict(POSES["stand"], head_y=-18.0, spine=3.0)), Q_MEET,
-              _yaw(Q_MEET, B_MEET) + 14.0, t, mouth=0.0, expression="angry", amp=0.08)
-        _finish(surface, r, t, 4, lut3d="moon_estate")
-        return
-
-    # Cut 2B: Reverse tight close-up on Biribel racking the 12-gauge & snapping eyes north!
-    u = k(t, 1800, 1000)
-    pump_u = max(0.0, min(1.0, (t - 2020) / 480.0))
-    jit, jroll = _handheld(t, amp=0.014, roll_amp=0.26, seed=9)
-    eye = v_add(mix((Q_MEET[0] + 1.65, 1.62, Q_MEET[2] + 2.85),
-                    (Q_MEET[0] + 1.30, 1.62, Q_MEET[2] + 2.45), u), jit)
-    tgt = (Q_MEET[0], 1.54, Q_MEET[2])
-    r = _plaza(eye, tgt, 38.0 - 2.0 * u, t, lights=_meet_lights(t), roll=1.1 + jroll)
-    _tractor_headlights(r, t)
-    _biri_pump(r, dict(POSES["ready"], head_y=-18.0 * (1.0 - u), head_p=-6.0 * u, spine=5.0),
-               Q_MEET, 22.0, t, pump_u, mouth=0.0, expression="angry", amp=0.08)
-    _bodi(r, _bodi_gun(dict(POSES["stand"], spine=3.0)), B_MEET, 14.0, t, mouth=0.0, amp=0.08)
-    _finish(surface, r, t, 5, lut3d="moon_estate")
-
-
-def meet_gantry(surface, t):
-    """Aggressive 3-cut thriller montage on Vasile's Route 12 killbox:
-    0..1750ms: Guard ambush snipers behind the sandbag bunkers snapping red laser optics ON;
-    1750..3650ms: Close side-angle on Vasile flicking his lit cigarette ember off the catwalk;
-    3650..5400ms: Hard telephoto punch-in straight up onto Vasile's cold silhouette."""
-    s = t * 0.001
-
-    if t < 1750:
-        # Cut 3A: Guard ambush gunners behind Route 12 sandbag bunkers snapping red lasers ON!
-        u = k(t, 0, 1750)
-        jit, jroll = _handheld(t, amp=0.024, roll_amp=0.45, seed=13)
-        eye = v_add(mix((-18.6, 1.55, 37.8), (-11.2, 1.72, 39.2), u), jit)
-        tgt = mix((-14.5, 1.25, 43.2), (-2.0, 1.35, 46.2), u)
-        lights = [
-            {"pos": (-12.0, 5.5, 44.0), "color": (255, 204, 142), "intensity": 1.15, "range": 20.0},
-            {"pos": (-16.0, 2.2, 40.5), "color": (132, 168, 236), "intensity": 0.36, "range": 12.0},
-        ]
-        r = _plaza(eye, tgt, 40.0 - 3.0 * u, t, lights=lights, roll=-2.2 + 1.0 * u + jroll)
-        g_hum = _w.hum("guard", flags=("os12",))
-        g_aim = R._held(g_hum, dict(POSES["crouch"], spine=10.0), "os12", "aim", ("m8_ambush_aim", "aim"))
-        laser_on = t >= 420
-        for idx, (gx, gz, gyaw) in enumerate(((-14.8, 43.7, 202.0), (-13.2, 43.9, 194.0), (1.4, 47.2, 208.0))):
-            director.performance(r, "guard", g_aim, (gx, 0.0, gz), gyaw, int(t), seed=240 + idx,
-                     amp=0.05, rifle_on=True, flags=("os12",))
-            if laser_on:
-                sw = 3.5 * math.sin(s * 3.1 + idx * 1.7)
-                src = (gx - 0.15, 1.18, gz - 0.45)
-                dst = (-48.0 + sw, 0.85, 2.0 + idx * 6.0)
-                r.add_line3d(src, dst, (255, 42, 36), 2, layer=2)
-                r.add_sprite(src, _fx.glow((255, 48, 38), 0.30, int(t), core=(255, 224, 212),
-                                           intensity=1.35, max_px=22), layer=_fx.FX_LAYER)
-        _finish(surface, r, t, 6, lut3d="moon_estate")
-        return
-
-    if t < 3650:
-        # Cut 3B: Close side-angle on Vasile flicking his lit cigarette off the catwalk rail!
-        u = k(t, 1750, 1900)
-        flick_u = k(t, 2200, 420)
-        fall_age = (t - 2450) * 0.001
-        jit, jroll = _handheld(t, amp=0.014, roll_amp=0.25, seed=15)
-        eye = v_add(mix((VASILE[0] - 2.75, CY + 1.62, VASILE[2] - 3.05),
-                        (VASILE[0] - 2.55, CY + 1.46, VASILE[2] - 2.85), u), jit)
-        tgt = mix((VASILE[0] - 0.1, CY + 1.52, VASILE[2] - 0.1),
-                  (VASILE[0] - 0.2, CY + 1.24, VASILE[2] - 0.65), k(t, 2450, 1100))
-        lights = [
-            {"pos": (VASILE[0], CY - 1.0, VASILE[2] - 2.4), "color": (255, 186, 112), "intensity": 0.52, "range": 12.0},
-            {"pos": (VASILE[0] - 2.6, CY + 2.0, VASILE[2] - 2.8), "color": (146, 174, 232), "intensity": 0.30, "range": 11.0},
-        ]
-        r = _plaza(eye, tgt, 39.0 - 2.0 * u, t, lights=lights, roll=1.0 + jroll)
-        # Right arm lowers from mouth to flick cigarette over the south rail
-        rsh_p = 28.0 + 18.0 * flick_u - 22.0 * k(t, 2650, 500)
-        rel = 62.0 - 44.0 * flick_u
-        v_pose = dict(POSES["stand"], head_p=5.0 + 8.0 * k(t, 2450, 600), spine=3.0, rsh_p=rsh_p, rel=rel)
-        v_joints = _vasile(r, v_pose, 180.0, t, mouth=0.0, amp=0.10)
-        if fall_age < 0.0 and v_joints and "head" in v_joints:
-            hd = v_joints["head"]
-            cpos = (hd[0] - 0.05, hd[1] - 0.06, hd[2] - 0.18)
-            r.add_sprite(cpos, _fx.glow((255, 118, 42), 0.11, int(t), flicker=0.25, seed=71,
-                                        core=(255, 228, 152), intensity=1.25, max_px=10), layer=_fx.FX_LAYER)
-            _smoke_plume(r, cpos, int(t), seed=72, n=3, life=0.9, size=(0.06, 0.24),
-                         rise=0.45, drift=(0.15, -0.1), col=(118, 122, 134))
-        elif fall_age >= 0.0:
-            # Glowing cigarette butt arcing over the catwalk rail & trailing sparks!
-            ex = VASILE[0] - 0.12 - 0.25 * fall_age
-            ey = max(0.08, (CY + 1.32) + 0.55 * fall_age - 4.4 * fall_age * fall_age)
-            ez = VASILE[2] - 0.45 - 1.65 * fall_age
-            ep = (ex, ey, ez)
-            t0 = max(0.0, fall_age - 0.07)
-            ep0 = (VASILE[0] - 0.12 - 0.25 * t0,
-                   max(0.08, (CY + 1.32) + 0.55 * t0 - 4.4 * t0 * t0),
-                   VASILE[2] - 0.45 - 1.65 * t0)
-            r.add_line3d(ep0, ep, (255, 148, 52), 2, layer=2)
-            r.add_sprite(ep, _fx.glow((255, 112, 34), 0.14, int(t), core=(255, 232, 154),
-                                      intensity=1.45, max_px=12), layer=_fx.FX_LAYER)
-        _finish(surface, r, t, 7, lut3d="moon_estate")
-        return
-
-    # Cut 3C: Hard telephoto punch-in straight up onto Vasile's cold stare!
-    u = k(t, 3650, 1750)
-    jit, jroll = _handheld(t, amp=0.015, roll_amp=0.28, seed=18)
-    eye = v_add(mix((-4.8, 5.4, 41.8), (-2.2, 6.75, 45.2), u), jit)
-    tgt = (VASILE[0], CY + 1.32, VASILE[2])
-    lights = [
-        {"pos": (VASILE[0], CY - 1.1, VASILE[2] - 2.2), "color": (255, 186, 112), "intensity": 0.54, "range": 12.0},
-        {"pos": (VASILE[0] - 2.5, CY + 2.2, VASILE[2] - 3.0), "color": (146, 174, 232), "intensity": 0.32, "range": 11.0},
-    ]
-    r = _plaza(eye, tgt, 31.0 - 9.0 * u, t, lights=lights, roll=-1.2 * (1.0 - u) + jroll)
-    _vasile(r, dict(POSES["stand"], head_p=7.0, spine=2.0), 180.0, t, mouth=0.0, amp=0.10, expression="stern")
-    # Dramatic backlighting flood flares flanking the gantry deck
-    _searchlight_beam(r, (VASILE[0] - 5.2, CY + 0.5, VASILE[2] + 0.8),
-                      (VASILE[0] - 11.0, 0.2, 32.0), (255, 214, 152), t, steps=4, rad0=0.32, rad1=2.2, intensity=0.22)
-    _finish(surface, r, t, 8, lut3d="moon_estate")
-
-
-def meet_walk(surface, t):
-    """Explosive tactical sprint-in from Bodi's idling tractor onto TrapScene cp=0 marks
-    through swirling headlight dust as the camera whips around Biribel into the live OTS."""
-    walk_u = k(t, 450, 3250)
-    push_u = k(t, 1450, 2650)
-    b_p0, b_p1 = (TX + 1.2, 0.0, TZ + 1.8), (-73.4, 0.0, -16.6)
-    bd_p0, bd_p1 = (TX - 0.2, 0.0, TZ + 1.5), (-74.8, 0.0, -17.0)
-    b_pos = mix(b_p0, b_p1, walk_u)
-    bd_pos = mix(bd_p0, bd_p1, walk_u)
-
-    jit, jroll = _handheld(t, amp=0.022 * (1.0 - push_u), roll_amp=0.40 * (1.0 - push_u), seed=4)
-    eye_cine = v_add(mix((-70.2, 1.32, -13.8), (-70.4, 1.52, -15.2), k(t, 0, 1500)), jit)
-    eye_mid = (-70.0, 1.76, -18.2)
-    eye_play = (-74.3584, 1.9051, -19.0646)
-    tgt_cine = mix((-74.4, 1.30, -18.2), (-73.6, 1.36, -16.6), k(t, 0, 1500))
-    tgt_play = (-67.9462, 1.2075, -11.4228)
-    eye = _qbez3(eye_cine, eye_mid, eye_play, push_u)
-    tgt = _qbez3(tgt_cine, (b_pos[0] + 0.8, 1.42, b_pos[2] + 0.9), tgt_play, push_u)
-    fov = 46.0 + (62.0 - 46.0) * push_u
-
-    r = _plaza(eye, tgt, fov, t, lights=_meet_lights(t), roll=jroll, size=S3.RES)
-    _tractor_headlights(r, t)
-    # Swirling headlight dust haze as they charge into the killbox
-    _smoke_plume(r, (TX + 0.8, 0.35, TZ + 2.8), int(t), seed=44, n=4,
-                 life=1.5, size=(0.45, 1.5), rise=0.45, drift=(0.8, 0.9), col=(88, 86, 90))
-
-    spd_k = math.sin(math.pi * walk_u) if 0.01 < walk_u < 0.99 else 0.0
-    b_dist = math.hypot(b_p1[0] - b_p0[0], b_p1[2] - b_p0[2]) * walk_u
-    bd_dist = math.hypot(bd_p1[0] - bd_p0[0], bd_p1[2] - bd_p0[2]) * walk_u
-    b_yaw = _yaw(b_p0, b_p1) * (1.0 - walk_u) + 40.0 * walk_u
-    bd_yaw = _yaw(bd_p0, bd_p1) * (1.0 - walk_u) + 38.0 * walk_u
-
-    b_pose = _walk_loco(_biri_gun(dict(POSES["ready"], spine=7.0 + 6.0 * spd_k)),
-                        b_dist, 4.4 * spd_k, phase_off=0.0, sprint=0.95 * spd_k)
-    bd_pose = _walk_loco(_bodi_gun(dict(POSES["ready"], spine=6.0 + 6.0 * spd_k)),
-                         bd_dist, 4.2 * spd_k, phase_off=1.9, sprint=0.95 * spd_k)
-    _bodi(r, bd_pose, bd_pos, bd_yaw, t, mouth=0.0, expression="stern", amp=0.06)
-    _biri(r, b_pose, b_pos, b_yaw, t, mouth=0.0, expression="angry", amp=0.05)
-    _finish_full(surface, r, bar_frac=1.0 - push_u)
 
 
 # --- Old Friends ------------------------------------------------------------------

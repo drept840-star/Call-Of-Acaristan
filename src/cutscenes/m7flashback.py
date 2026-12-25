@@ -176,7 +176,7 @@ _CAPTURE_SPECS = {
 # (module_name, fn_name, sample_t_ms, is_full_frame)
 _DEST_SPECS = {
     "duty": ("cutscenes.m8dutyfilms", "approach_gate", 2000, True),
-    "revenge": ("cutscenes.m8films", "meet_gantry", 2600, False),
+    "revenge": ("missions.m8.revenge.intro3d", "road_ahead", 0, True),
 }
 
 _CHAPTER_META = (

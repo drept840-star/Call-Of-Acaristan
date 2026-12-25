@@ -13,7 +13,7 @@ from entities.player import Player
 
 from .meta import (
     FIGHT_STAGES, FILM_TIMELINES, MISSION8_ID, MISSION8_KEY, MISSION8_TITLE, OPERATIONS,
-    ROUTE_REVENGE, ROUTES, STAGE_CHASE, STAGE_FLIGHT, STAGE_GANTRY, STAGE_KILL, STAGE_MANSION,
+    ROUTE_REVENGE, ROUTES, STAGE_CHASE, STAGE_FLIGHT, STAGE_GANTRY, STAGE_KILL, STAGE_MEET, STAGE_MANSION,
     STAGE_RIDGE, STAGE_TRAP, film_shots, first_stage, stages_for)
 from .duty import flight3d as _flight
 from .duty import mansion3d as _mansion
@@ -21,11 +21,11 @@ from .duty import ridge3d as _ridge
 from .revenge import beats as _beats
 from .revenge import chase3d as _chase
 from .revenge import kill3d as _kill
-from .revenge import trap3d as _trap
+from .revenge import fight3d as _trap
 from . import m8_audio as _m8_audio
 
 # stage -> score cue when no scene owns the stage (the ENTER-stepped beats).
-STAGE_MUSIC = {"meet": "meet", "friends": "friends", "epilogue": "names",
+STAGE_MUSIC = {"friends": "friends", "epilogue": "names",
                "d_approach": "approach", "liftoff": "flight", "crash": "flight",
                "d_epilogue": "names"}
 
@@ -92,6 +92,9 @@ def set_stage(token):
     elif token == STAGE_RIDGE:
         _ridge.begin()
     elif token in FILM_TIMELINES and film_shots(token):
+        if token == STAGE_MEET:
+            from .revenge import intro3d       # lazy: the film's road is built in this load step
+            intro3d.prepare()
         STATE.request_m8_cutscene = token      # app.py plays the film, then on_cutscene_done
     else:
         _beats.begin(token, advance_stage)
@@ -120,14 +123,7 @@ def music_tick():
         return                              # the kill scores its own beats
     if _trap.active():
         phase = getattr(_trap.scene(), "phase", "")
-        if phase in ("clear", "climb", "catwalk"):
-            cue = None
-        elif phase in ("approach", "advance1"):
-            cue = "twelve"
-        elif phase == "advance2":
-            cue = "four"
-        else:
-            cue = "afterimage"
+        cue = {"barrier": "twelve", "tractor": "twelve", "stand": "afterimage"}.get(phase)     # the dark has no music
     elif _chase.active():
         cs = getattr(_chase.scene(), "cutscene", None)
         cue = cs.get("music", "chase") if cs else "chase"

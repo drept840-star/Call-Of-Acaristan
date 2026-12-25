@@ -509,6 +509,15 @@ VOICE_LINES = [
     ('VO_480', 'BODI', 'Static on the band... Wait. Do you hear that?'),
     ('VO_481', 'RETARDOVICI', 'Put the bird on Route 12. Bring in the big guns - nothing crosses Kim Kim.'),
     ('VO_482', 'BIRIBEL', 'Bodi - heads down!'),
+    # M8 Revenge fight on the new Route 12 (2026-12-25), no takes yet
+    ('VO_483', 'VASILE', "You can put the gun down, Biribel. There's coffee."),
+    ('VO_484', 'BODI', 'Lights. He can only shoot what he can see.'),
+    ('VO_485', 'VASILE', 'Torches. Slowly. He knows this road.'),
+    ('VO_486', 'BODI', "I'll get the tractor. Don't let them find you."),
+    ('VO_487', 'BODI', 'Get behind the tractor. Walk when I drive.'),
+    ('VO_488', 'BODI', "That sign's held up by four bolts. I counted."),
+    ('VO_489', 'VASILE', 'That was a road sign, Bodi.'),
+    ('VO_490', 'VASILE', 'Leave the ladder. Let him come up.'),
 ]
 
 
@@ -558,4 +567,6 @@ KNOWN_MISSING_AUDIO = frozenset({
     'VO_308',
     'VO_380',
     'VO_381', 'VO_382', 'VO_383', 'VO_384', 'VO_385',
+    # M8 Revenge fight on the new Route 12.
+    'VO_483', 'VO_484', 'VO_485', 'VO_486', 'VO_487', 'VO_488', 'VO_489', 'VO_490',
 })

@@ -83,7 +83,7 @@ def checkpoint_label(state):
     if key == "MISSION7":
         return _M7_CHECKPOINTS.get(getattr(state, "mission7_stage", ""), "ARRIVAL")
     if key == "MISSION8":
-        if getattr(state, "mission8_stage", "") == "trap" and int(getattr(state, "m8_trap_cp", 0) or 0) >= 3:
+        if getattr(state, "mission8_stage", "") == "trap" and int(getattr(state, "m8_trap_cp", 0) or 0) == 3:
             return "THE GANTRY"
         if getattr(state, "mission8_stage", "") == "mansion":
             cp = int(getattr(state, "m8_mansion_cp", 0) or 0)

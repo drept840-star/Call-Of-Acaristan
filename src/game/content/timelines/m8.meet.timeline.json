@@ -3,180 +3,357 @@
  "id": "m8.meet",
  "shots": [
   {
-   "scene": "m8_meet_dawn",
-   "speaker": "",
-   "text": "Dawn. Route 12. The toll gantry, the burned cars - rebuilt, quiet.",
-   "min_ms": 6400,
+   "scene": "m8_meet_black",
+   "speaker": "VASILE",
+   "text": "Route's clean. I checked it myself.",
+   "min_ms": 4200,
    "self_graded": true,
-   "auto_advance": true,
    "quiet_ui": true,
+   "auto_advance": true,
+   "hard_cut": true,
+   "hold_skip": true,
+   "radio": true,
+   "caption_after_ms": 1300,
+   "full_frame": true,
    "cues": [
     [
-     120,
-     "wind_gust",
-     0.22
-    ],
-    [
-     850,
-     "crt_thunk",
+     300,
+     "squelch_head",
      0.3
     ],
     [
-     900,
-     "braam_downpitch",
-     0.26
+     3500,
+     "squelch_tail",
+     0.3
+    ]
+   ],
+   "hard_cut_in": true
+  },
+  {
+   "scene": "m8_meet_scope",
+   "speaker": "",
+   "text": "",
+   "min_ms": 6300,
+   "self_graded": true,
+   "quiet_ui": true,
+   "auto_advance": true,
+   "hard_cut": true,
+   "hold_skip": true,
+   "full_frame": true,
+   "cues": [
+    [
+     60,
+     "m8_cloth_1",
+     0.4
     ],
     [
-     2150,
-     "m8_horn",
-     0.18
+     3480,
+     "m8_safety_click",
+     0.37
     ],
     [
-     3550,
-     "rig_impact_crack",
+     4300,
+     "m7_bird",
      0.22
-    ],
-    [
-     4850,
-     "shotgun_pump",
-     0.32
-    ],
-    [
-     5380,
-     "m6_rifle_rack",
-     0.28
     ]
    ]
   },
   {
-   "scene": "m8_meet_drive",
+   "scene": "m8_meet_coffee",
+   "speaker": "",
+   "text": "",
+   "min_ms": 6600,
+   "self_graded": true,
+   "quiet_ui": true,
+   "auto_advance": true,
+   "hard_cut": true,
+   "hold_skip": true,
+   "cues": [
+    [
+     280,
+     "m8_cloth_2",
+     0.32
+    ],
+    [
+     980,
+     "m7_water_pour",
+     0.48
+    ],
+    [
+     2180,
+     "m7_water_pour",
+     0.58
+    ],
+    [
+     4150,
+     "m8_cloth_1",
+     0.4
+    ],
+    [
+     4700,
+     "m8_creak",
+     0.22
+    ]
+   ]
+  },
+  {
+   "scene": "m8_meet_goat",
+   "speaker": "",
+   "text": "",
+   "min_ms": 3000,
+   "self_graded": true,
+   "quiet_ui": true,
+   "auto_advance": true,
+   "hard_cut": true,
+   "hold_skip": true,
+   "full_frame": true,
+   "cues": [
+    [
+     40,
+     "m8_cloth_2",
+     0.32
+    ],
+    [
+     1350,
+     "m7_goat",
+     0.22
+    ]
+   ]
+  },
+  {
+   "scene": "m8_meet_ride",
    "speaker": "BODI",
    "text": "I'll drive. You think.",
-   "min_ms": 2800,
+   "min_ms": 3500,
    "self_graded": true,
+   "quiet_ui": true,
+   "auto_advance": true,
+   "hard_cut": true,
+   "hold_skip": true,
+   "caption_after_ms": 450
+  },
+  {
+   "scene": "m8_meet_shells",
+   "speaker": "",
+   "text": "",
+   "min_ms": 3500,
+   "self_graded": true,
+   "quiet_ui": true,
+   "auto_advance": true,
+   "hard_cut": true,
+   "hold_skip": true,
+   "cues": [
+    [
+     1280,
+     "m8_shell_clink",
+     0.34
+    ],
+    [
+     1300,
+     "shell_insert",
+     0.32
+    ]
+   ]
+  },
+  {
+   "scene": "m8_meet_barrier",
+   "speaker": "",
+   "text": "",
+   "min_ms": 6400,
+   "self_graded": true,
+   "quiet_ui": true,
+   "auto_advance": true,
+   "hard_cut": true,
+   "hold_skip": true,
    "cues": [
     [
      220,
-     "rifle_handle",
-     0.24
+     "footstep_1",
+     0.4
     ],
     [
-     1820,
-     "shell_insert",
-     0.26
+     705,
+     "footstep_2",
+     0.4
     ],
     [
-     2020,
-     "shotgun_pump",
+     1190,
+     "footstep_3",
+     0.4
+    ],
+    [
+     1675,
+     "footstep_1",
+     0.4
+    ],
+    [
+     2160,
+     "footstep_2",
+     0.4
+    ],
+    [
+     2645,
+     "footstep_3",
+     0.4
+    ],
+    [
+     3130,
+     "footstep_1",
+     0.4
+    ],
+    [
+     3615,
+     "footstep_2",
+     0.4
+    ],
+    [
+     4100,
+     "footstep_3",
+     0.4
+    ],
+    [
+     4600,
+     "m8_cloth_1",
      0.32
     ]
    ]
   },
   {
-   "scene": "m8_meet_echo",
-   "speaker": "",
-   "text": "",
-   "min_ms": 4800,
+   "scene": "m8_meet_crosshair",
+   "speaker": "VASILE",
+   "text": "Biribel. Stay behind the barrier. Do not look up.",
+   "min_ms": 6700,
+   "self_graded": true,
    "quiet_ui": true,
-   "self_graded": true,
-   "auto_advance": true
-  },
-  {
-   "scene": "m8_meet_gantry",
-   "speaker": "",
-   "text": "Vasile picked the place. The catwalk where the sniper lay.",
-   "min_ms": 5400,
-   "self_graded": true,
    "auto_advance": true,
-   "quiet_ui": true,
+   "hard_cut": true,
+   "hold_skip": true,
+   "radio": true,
+   "caption_after_ms": 900,
+   "full_frame": true,
+   "scene_time_offset_ms": 0,
    "cues": [
     [
-     420,
-     "m5_laser_switch",
-     0.3
-    ],
-    [
-     1780,
-     "m8_creak",
-     0.24
-    ],
-    [
-     2450,
-     "m8_cloth_1",
-     0.18
-    ],
-    [
-     3680,
-     "braam_downpitch",
+     40,
+     "m8_cloth_2",
      0.28
+    ],
+    [
+     520,
+     "squelch_head",
+     0.22
+    ],
+    [
+     6500,
+     "squelch_tail",
+     0.22
     ]
    ]
   },
   {
-   "scene": "m8_meet_walk",
+   "scene": "m8_meet_crosshair",
    "speaker": "",
    "text": "",
-   "min_ms": 4200,
-   "full_frame": true,
+   "min_ms": 2300,
    "self_graded": true,
-   "cut_to_play": true,
-   "auto_advance": true,
    "quiet_ui": true,
+   "auto_advance": true,
+   "hard_cut": true,
+   "hold_skip": true,
+   "full_frame": true,
+   "scene_time_offset_ms": 6700,
    "cues": [
     [
-     180,
-     "m5_laser_switch",
-     0.24
+     300,
+     "m8_cloth_1",
+     0.36
     ],
     [
-     550,
-     "footstep",
-     0.18
+     1000,
+     "m8_heartbeat",
+     0.3
     ],
     [
-     870,
-     "footstep",
-     0.18
+     1750,
+     "m8_heartbeat",
+     0.36
+    ]
+   ]
+  },
+  {
+   "scene": "m8_meet_watcher",
+   "speaker": "",
+   "text": "",
+   "min_ms": 4900,
+   "self_graded": true,
+   "quiet_ui": true,
+   "auto_advance": true,
+   "hard_cut": true,
+   "hold_skip": true,
+   "cues": [
+    [
+     520,
+     "m8_cloth_1",
+     0.44
     ],
     [
-     1190,
-     "footstep",
-     0.18
+     3000,
+     "m8_creak",
+     0.26
     ],
     [
-     1510,
-     "footstep",
-     0.18
+     4150,
+     "m8_cloth_2",
+     0.68
+    ]
+   ]
+  },
+  {
+   "scene": "m8_meet_lights",
+   "speaker": "",
+   "text": "",
+   "min_ms": 7400,
+   "self_graded": true,
+   "quiet_ui": true,
+   "auto_advance": true,
+   "hard_cut": true,
+   "hold_skip": true,
+   "full_frame": true,
+   "cues": [
+    [
+     420,
+     "m8_breaker_pop",
+     0.55
     ],
     [
-     1830,
-     "footstep",
-     0.18
+     900,
+     "m8_breaker_pop",
+     0.6
     ],
     [
-     2150,
-     "footstep",
-     0.18
+     1380,
+     "m8_breaker_pop",
+     0.7
     ],
     [
-     2470,
-     "footstep",
-     0.18
+     1760,
+     "m6_rifle_rack",
+     0.4
     ],
     [
-     2790,
-     "footstep",
-     0.18
+     2050,
+     "m6_rifle_rack",
+     0.52
     ],
     [
-     3110,
-     "footstep",
-     0.18
+     2350,
+     "m6_rifle_rack",
+     0.44
     ],
     [
-     3430,
-     "footstep",
-     0.18
+     3320,
+     "shotgun_pump",
+     0.59
     ]
    ]
   }
@@ -184,6 +361,6 @@
  "tracks": {},
  "params": {},
  "metadata": {
-  "source": "m8 Revenge, the meet at Route 12"
+  "source": "m8 Revenge, the bridge over Route 12 (intro3d)"
  }
 }

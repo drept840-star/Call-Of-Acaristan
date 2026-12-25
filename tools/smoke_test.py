@@ -11305,7 +11305,7 @@ def check_mission8_vertical_slice():
     """
     from missions import m8
     from missions.m8 import meta as _m8_meta
-    from missions.m8.revenge import trap3d as _m8_trap
+    from missions.m8.revenge import fight3d as _m8_trap
     from missions.m8.revenge import set3d as _m8_set
     from core.state import STATE
 
@@ -11363,18 +11363,27 @@ def check_mission8_vertical_slice():
     assert sc.t == t0, "pause did not freeze the trap"
     sc.set_paused(False)
 
-    # Waves: kill every hostile; each wave checkpoints, the clear saves the gantry.
-    for i in range(60 * 120):
+    # Shoot out the lamps, sit out the dark, walk behind the tractor, watch the
+    # sign fall, break the last stand; the clear saves the gantry.
+    seen = []
+    for i in range(60 * 180):
+        if not seen or seen[-1] != sc.phase:
+            seen.append(sc.phase)
+            m8.game_draw(config.screen, 0, 0)
         if sc.phase == "clear":
             break
+        STATE.player.hp = sc.hp_max()
+        if sc.phase == "barrier" and i % 30 == 0:
+            for lamp in range(3):
+                sc._kill_power(lamp)
+        elif sc.phase == "tractor":
+            sc.px, _y, sc.pz = sc.on_tractor((0.0, 0.0, -2.8))
         if i % 20 == 0:
             for e in sc.brain.enemies:
                 if e["alive"]:
                     sc.brain.hurt_enemy(e, 999)
-            for tr in sc.brain.trucks:
-                sc.brain.damage_truck(tr, 999)
         m8.game_update(EmptyKeys())
-    assert sc.phase == "clear", sc.phase
+    assert seen == ["barrier", "dark", "tractor", "sign", "stand", "clear"], seen
     assert STATE.m8_trap_cp == 3 and STATE.mission8_stage == "gantry"
     assert _save_system.get_slot(0)["checkpoint"] == "gantry"
 

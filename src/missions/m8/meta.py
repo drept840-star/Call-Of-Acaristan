@@ -65,9 +65,9 @@ OPERATIONS = {ROUTE_DUTY: "HEAD OF STATE", ROUTE_REVENGE: "OLD FRIENDS"}
 # audio/voice_manifest.py (caption-only until takes exist).
 BEATS = {
     STAGE_MEET: (
-        ("", "Dawn. Route 12. The toll gantry, the burned cars - rebuilt, quiet."),
+        ("VASILE", "Route's clean. I checked it myself."),
         ("BODI", "I'll drive. You think."),
-        ("", "Vasile picked the place. The catwalk where the sniper lay."),
+        ("VASILE", "Biribel. Stay behind the barrier. Do not look up."),
     ),
     STAGE_FRIENDS: (
         ("VASILE", "You picked the four over the three hundred."),
@@ -143,12 +143,17 @@ FILM_TIMELINES = {
 M8_SCENES = {
     "m8d_approach_hall": ("m8dutyfilms", "approach_hall"),
     "m8_epi_boxcar": ("m8films", "epi_boxcar"),
-    "m8_meet_echo": ("m8films", "meet_echo"),
     "m8_friends_silence": ("m8films", "friends_silence"),
-    "m8_meet_dawn": ("m8films", "meet_dawn"),
-    "m8_meet_drive": ("m8films", "meet_drive"),
-    "m8_meet_gantry": ("m8films", "meet_gantry"),
-    "m8_meet_walk": ("m8films", "meet_walk"),
+    "m8_meet_black": ("missions.m8.revenge.intro3d", "black"),
+    "m8_meet_scope": ("missions.m8.revenge.intro3d", "scope_road"),
+    "m8_meet_coffee": ("missions.m8.revenge.intro3d", "coffee"),
+    "m8_meet_goat": ("missions.m8.revenge.intro3d", "scope_again"),
+    "m8_meet_ride": ("missions.m8.revenge.intro3d", "ride"),
+    "m8_meet_shells": ("missions.m8.revenge.intro3d", "shells"),
+    "m8_meet_barrier": ("missions.m8.revenge.intro3d", "barrier"),
+    "m8_meet_crosshair": ("missions.m8.revenge.intro3d", "crosshair"),
+    "m8_meet_watcher": ("missions.m8.revenge.intro3d", "watcher"),
+    "m8_meet_lights": ("missions.m8.revenge.intro3d", "lights"),
     "m8_friends_catwalk": ("m8films", "friends_catwalk"),
     "m8_friends_four": ("m8films", "friends_four"),
     "m8_friends_desk": ("m8films", "friends_desk"),
@@ -197,7 +202,7 @@ M8_SCENES = {
 def _lazy_scene(module, name):
     def draw(surface, t_ms):
         import importlib
-        mod = importlib.import_module("cutscenes." + module)
+        mod = importlib.import_module(module if "." in module else "cutscenes." + module)
         return getattr(mod, name)(surface, t_ms)
     return draw
 

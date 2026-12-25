@@ -787,6 +787,9 @@ KO_CUT_CUES = {
 }
 
 
+HOLD_SKIP_MS = 900          # films marked hold_skip
+
+
 class CutscenePlayer:
     """Encapsulates all cutscene playback state.
 
@@ -810,6 +813,8 @@ class CutscenePlayer:
         self.skip_confirm = False
         self.completed = False
         self.skip_to_end = False  # dev skip (console skip_cutscene / F7): finish now
+        self.seen_ms = self.start_time  # clock at the last update
+        self.skip_held_at = None  # SPACE held since (now_ms), for films marked hold_skip
         self.finale_audio = None  # optional scene-owned stems / foley channels
         self.vo = None  # (shot_idx, clip ms, radio) of the voiced caption
 
@@ -2208,13 +2213,13 @@ def _apply_dev_args(argv=None):
             for _a in args:
                 if _a.startswith("--m8-cp="):
                     try:
-                        _cp8 = max(0, min(3, int(_a.split("=", 1)[1])))
+                        _cp8 = max(0, min(4, int(_a.split("=", 1)[1])))
                     except ValueError:
                         pass
             gc.start_mission8_stage("trap", "revenge")
             STATE.m8_trap_cp = _cp8
             if _cp8:
-                from missions.m8.revenge import trap3d as _m8_trap  # lazy: M8-only
+                from missions.m8.revenge import fight3d as _m8_trap  # lazy: M8-only
                 _m8_trap.begin()  # rebuilds the fight at STATE.m8_trap_cp
         elif "--dev-mission8-gantry" in args:
             gc.start_mission8_stage("gantry", "revenge")
@@ -3720,12 +3725,30 @@ class _CutsceneState(GameState):
         shot = cp.current_shot
         if shot is None:
             return
+        now = _now_ms()
+        if (shot.get("hard_cut_in") and cp.shot_idx == 0 and cp.seen_ms - cp.start_time < 100
+                and now - cp.seen_ms > 250):
+            cp.start_time = now                  # a load stall on frame one must not eat the opening
+        cp.seen_ms = now
         if shot.get("needs_3d"):
             from game import topdown3d as _td  # lazy: 3D films only
             if _td.active_cam() is None:   # renderer lost mid-film
                 self._handle_end()
                 return
         elapsed = cp.elapsed_ms
+        if shot.get("hold_skip"):                # a long film: hold SPACE, as in the Route 12 ambush
+            from game import input_adapter as _ia
+            keys = _ia.apply(pygame.key.get_pressed())
+            if not (keys[pygame.K_SPACE] or keys[pygame.K_RETURN]):
+                cp.skip_held_at = None
+            elif cp.skip_held_at is None:
+                cp.skip_held_at = _now_ms()
+            elif _now_ms() - cp.skip_held_at > HOLD_SKIP_MS:
+                from audio import voice
+                voice.cut()
+                cp.skip_held_at = float("inf")   # once: the fade out still updates the film
+                self._handle_end()
+                return
         if cp.finale_audio:
             cp.finale_audio.update(elapsed)
         cues = shot.get("cues", KO_CUT_CUES.get(shot["scene"], ()))
@@ -3934,6 +3957,12 @@ class _CutsceneState(GameState):
                 _g = _advance_grain()
                 if _g is not None:
                     surface.blit(_g, (0, 0))
+            if shot.get("hold_skip"):
+                held = 0 if cp.skip_held_at is None else max(0, _now_ms() - cp.skip_held_at)
+                if held > 120 or (cp.shot_idx == 1 and t_ms < 3200):
+                    tag = font_prompt.render(_T("sniper3d.skipping" if held > 120 else "sniper3d.hold_space_to_skip"), True, (110, 110, 104))
+                    surface.blit(tag, (WIDTH - tag.get_width() - 24, 26))
+                    pygame.draw.rect(surface, (200, 200, 190), (WIDTH - 124, 50, int(100 * min(1.0, held / HOLD_SKIP_MS)), 3))
             if shot.get("cinematic_controls"):
                 from cutscenes.m5shadow3d import draw_controls
                 draw_controls(surface, cp.paused, cp.skip_confirm, t_ms)

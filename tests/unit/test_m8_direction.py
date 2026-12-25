@@ -91,7 +91,7 @@ class DirectionTests(unittest.TestCase):
         self.assertGreaterEqual(s.t-s.sunrise_at, 4)
 
     def test_silent_shots_and_assets(self):
-        for stage, name in (("meet", "m8_meet_echo"), ("friends", "m8_friends_silence"),
+        for stage, name in (("meet", "m8_meet_watcher"), ("friends", "m8_friends_silence"),
                             ("d_approach", "m8d_approach_hall"), ("epilogue", "m8_epi_boxcar")):
             shots = [x for x in meta.film_shots(stage) if x["scene"] == name]
             self.assertEqual(len(shots), 1)

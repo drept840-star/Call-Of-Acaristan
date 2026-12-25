@@ -404,6 +404,7 @@ def _crashed_truck_mesh(src):
 class TrapScene(_melee3d.StoryMelee):
     MAG = MAG
     RELOAD_S = RELOAD_S
+    BOUNDS = W.BOUNDS
 
     _grab = R.RaidScene._grab
     set_paused = R.RaidScene.set_paused
@@ -556,15 +557,8 @@ class TrapScene(_melee3d.StoryMelee):
         REV.reset(self)
         self._melee_reset()
         p = STATE.player
-        self.world = W.World()
         st = self.cp_state if cp and self.cp_state else None
-        if cp == 0:
-            self.px, self.pz, self.yaw = -73.4, -16.6, 40.0
-        else:
-            x, z, yaw = CP_STATE[cp]
-            if self.world.blocked(x, z):
-                x, z = W._clear_point(x, z, W.BODY_R + 0.15)
-            self.px, self.pz, self.yaw = (st["px"], st["pz"], st["yaw"]) if st else (x, z, yaw)
+        self._place(cp, st)
         self.weapon = "shotgun"
         self.wpns = {k: [sp["mag"], sp["reserve0"]] for k, sp in WPN_SPECS.items()}
         # the checkpoint's ammo for both guns, never below the starting reserve
@@ -648,9 +642,30 @@ class TrapScene(_melee3d.StoryMelee):
         self.turn = None                     # the raid's borrowed methods read it
         self.sniper_locked = False
         self.detail = director.quality()
+        self.memory_elapsed = None
+        self.vasile_yaw = 180.0
+        self._pa_beat = cp
+        self._phase_at = self.t
+        self._stage(cp, st)
+        if p is not None:
+            from mobile import scale_campaign_hp as _scale_hp
+            p.hp = getattr(p, "max_hp", _scale_hp(115)) or _scale_hp(115)
+
+    def _place(self, cp, st):
+        """The world, and where Biribel stands in it at checkpoint ``cp``."""
+        self.world = W.World()
+        if cp == 0:
+            self.px, self.pz, self.yaw = -73.4, -16.6, 40.0
+        else:
+            x, z, yaw = CP_STATE[cp]
+            if self.world.blocked(x, z):
+                x, z = W._clear_point(x, z, W.BODY_R + 0.15)
+            self.px, self.pz, self.yaw = (st["px"], st["pz"], st["yaw"]) if st else (x, z, yaw)
+
+    def _stage(self, cp, st):
+        """Props, cast and phase of the fight at checkpoint ``cp``."""
         self.lane_at = self.t - 6 if cp >= 2 else None
         self.sunrise_at = self.t - 5
-        self.memory_elapsed = None
         self.floods_on = 0 < cp < 3
         self.flood_poles = [True for _ in W.FLOOD_POLES]
         self.fuse_alive = True
@@ -661,9 +676,6 @@ class TrapScene(_melee3d.StoryMelee):
             self.floods_on = st["light"] and cp < 3
             self.fuse_alive = st["fuse"]
         self.vasile_out = cp >= 3
-        self.vasile_yaw = 180.0
-        self._pa_beat = cp
-        self._phase_at = self.t
         self._init_props(cp)
 
         post = B.BODI_FOOT if cp == 3 else (B.BODI_POSTS.get(cp) if cp else (-74.8, -17.0))
@@ -676,9 +688,6 @@ class TrapScene(_melee3d.StoryMelee):
             self.phase = "advance1"
         else:
             self.phase = "approach"
-        if p is not None:
-            from mobile import scale_campaign_hp as _scale_hp
-            p.hp = getattr(p, "max_hp", _scale_hp(115)) or _scale_hp(115)
         if cp == 0:
             self.say("BODI", "Quiet. Too quiet for a man who picked the place.", 3.2)
 
@@ -799,10 +808,9 @@ class TrapScene(_melee3d.StoryMelee):
         dx, dz = dst2[0] - src3[0], dst2[1] - src3[2]
         d = max(1.0, math.hypot(dx, dz))
         ux, uz = dx / d, dz / d
-        tx = clamp(dst2[0] + random.uniform(-0.85, 0.85) - ux * 0.65,
-                   W.BOUNDS[0] + 1.0, W.BOUNDS[1] - 1.0)
-        tz = clamp(dst2[1] + random.uniform(-0.85, 0.85) - uz * 0.65,
-                   W.BOUNDS[2] + 1.0, W.BOUNDS[3] - 1.0)
+        x0, x1, z0, z1 = self.BOUNDS
+        tx = clamp(dst2[0] + random.uniform(-0.85, 0.85) - ux * 0.65, x0 + 1.0, x1 - 1.0)
+        tz = clamp(dst2[1] + random.uniform(-0.85, 0.85) - uz * 0.65, z0 + 1.0, z1 - 1.0)
         # Stop short of tall walls/booths so grenades never sail through concrete.
         td = math.hypot(tx - src3[0], tz - src3[2]) or 1.0
         hit = self.world.ray_hit_static((src3[0], 1.35, src3[2]),
@@ -812,8 +820,8 @@ class TrapScene(_melee3d.StoryMelee):
             tx = src3[0] + (tx - src3[0]) * scale
             tz = src3[2] + (tz - src3[2]) * scale
         flight = clamp(math.hypot(tx - src3[0], tz - src3[2]) / 20.0, 0.65, 1.05)
-        rx = clamp(tx + ux * 0.85, W.BOUNDS[0] + 0.6, W.BOUNDS[1] - 0.6)
-        rz = clamp(tz + uz * 0.85, W.BOUNDS[2] + 0.6, W.BOUNDS[3] - 0.6)
+        rx = clamp(tx + ux * 0.85, x0 + 0.6, x1 - 0.6)
+        rz = clamp(tz + uz * 0.85, z0 + 0.6, z1 - 0.6)
         if self.world.blocked(rx, rz, 0.15):
             rx, rz = tx, tz
         self.grenades.append(dict(
@@ -1009,6 +1017,11 @@ class TrapScene(_melee3d.StoryMelee):
                 return True
         return False
 
+    def _lamp_targets(self):
+        """Lamps a round can put out: (index for ``_kill_power``, centre, radius)."""
+        return [(i, (x, W.FLOOD_H, z), 0.55)
+                for i, (on, (x, z)) in enumerate(zip(self.flood_poles, W.FLOOD_POLES)) if on]
+
     def _kill_power(self, idx=None):
         if idx is None:
             if not self.fuse_alive:
@@ -1173,7 +1186,7 @@ class TrapScene(_melee3d.StoryMelee):
                 self._end_memory()
             return
         self.t += dt
-        self._snd("bed", "gantry" if self.phase in ("clear", "climb", "catwalk") else "trap")
+        self._bed()
         self._snd("update", dt)
         if self.dying:
             self.death_t += dt
@@ -1242,8 +1255,7 @@ class TrapScene(_melee3d.StoryMelee):
         step = int(self.stride / STEP_M)
         if step != self._step_i:
             self._step_i = step
-            from core.surfaces import m8_trap_material
-            mat = m8_trap_material(self.px, self.pz, self.phase == "catwalk")
+            mat = self._ground_material()
             self._snd("step", step, self.phase == "catwalk", mat,
                       0.28 if self.sprint else 0.20)
         if self.reloading:
@@ -1348,6 +1360,13 @@ class TrapScene(_melee3d.StoryMelee):
         self.flashes = [x for x in self.flashes if now - x[0] < 0.2]
         self.blasts = [b for b in self.blasts if now - b["t0"] < (12.0 if b["kind"] == "truck" else 9.0)]
         self.dmg_marks = [m for m in self.dmg_marks if now - m[0] < 0.9]
+
+    def _bed(self):
+        self._snd("bed", "gantry" if self.phase in ("clear", "climb", "catwalk") else "trap")
+
+    def _ground_material(self):
+        from core.surfaces import m8_trap_material
+        return m8_trap_material(self.px, self.pz, self.phase == "catwalk")
 
     def _loot(self):
         """Shells and OS-12 rounds off the bodies, for whichever gun is in hand."""
@@ -1698,10 +1717,8 @@ class TrapScene(_melee3d.StoryMelee):
                 if h is not None and h < best:
                     best, hit_kind, hit_obj, head = h, "fuse", None, False
 
-            for idx, (on, (lx, lz)) in enumerate(zip(self.flood_poles, W.FLOOD_POLES)):
-                if not on:
-                    continue
-                h = B._ray_sphere(o, dd, (lx, W.FLOOD_H, lz), 0.55)
+            for idx, at, rad in self._lamp_targets():
+                h = B._ray_sphere(o, dd, at, rad)
                 if h is not None and h < best:
                     best, hit_kind, hit_obj, head = h, "lamp", idx, False
 
@@ -2104,6 +2121,7 @@ class TrapScene(_melee3d.StoryMelee):
         over-the-shoulder cameras."""
         now = self.t
         m = Mesh()
+        cam = getattr(r, "cam", (0.0, 0.0, 0.0))
         for t0, a, b, col in self.tracers:
             k = (now - t0) / 0.06
             head, tail = min(1.0, k), max(0.0, k - 0.35)
@@ -2119,12 +2137,13 @@ class TrapScene(_melee3d.StoryMelee):
             ref = (0.0, 1.0, 0.0) if abs(u[1]) < 0.9 else (1.0, 0.0, 0.0)
             s = C._f_unit(C._f_cross(u, ref))
             up = C._f_unit(C._f_cross(s, u))
-            w = 0.011
+            # a round passing the lens stays a streak, not a plank
+            w, w1 = (min(0.011, 0.0022 * math.dist(cam, p)) for p in (pa, pb))
             for ax in (s, up):
                 p0 = (pa[0] - ax[0] * w, pa[1] - ax[1] * w, pa[2] - ax[2] * w)
                 p1 = (pa[0] + ax[0] * w, pa[1] + ax[1] * w, pa[2] + ax[2] * w)
-                p2 = (pb[0] + ax[0] * w, pb[1] + ax[1] * w, pb[2] + ax[2] * w)
-                p3 = (pb[0] - ax[0] * w, pb[1] - ax[1] * w, pb[2] - ax[2] * w)
+                p2 = (pb[0] + ax[0] * w1, pb[1] + ax[1] * w1, pb[2] + ax[2] * w1)
+                p3 = (pb[0] - ax[0] * w1, pb[1] - ax[1] * w1, pb[2] - ax[2] * w1)
                 m.face([p0, p1, p2, p3], col, 2, True, True)
         if m.faces:
             _w.add(r, m)
@@ -2174,6 +2193,10 @@ class TrapScene(_melee3d.StoryMelee):
                W.KIOSK_AT[0], 0.0, W.KIOSK_AT[1], 0.0)
         RW.put(r, self._meshes["barrier_arm_open" if self.gate_open else "barrier_arm"],
                -32.2, 0.0, 15.8, 0.0)          # toll-lane barrier post
+        self._draw_loose(r, tm)
+
+    def _draw_loose(self, r, tm):
+        """Whatever the fight itself left lying or flying: burns, frags, debris, dust, mags."""
         if self.scorches:
             key = tuple(self.scorches)
             if self._scorch_n != key or self._scorch_mesh is None:

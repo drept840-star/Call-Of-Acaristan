@@ -68,6 +68,10 @@ BEDS = {
     "mansion": (("m8_drone", 0.15), ("wind", 0.14)),
     "helipad": (("m8_drone", 0.12), ("wind", 0.16), ("m8_heli", 0.30)),
     "gantry": (("m8_drone", 0.10), ("m8_road_wind", 0.24)),
+    "fight": (("m8_road_wind", 0.24), ("m8_drone", 0.17), ("elec_hum", 0.22)),     # as the intro's last shot leaves it
+    "fight_dark": (("m8_road_wind", 0.42), ("m8_drone", 0.13)),
+    "fight_drive": (("m8_road_wind", 0.20), ("m8_drone", 0.14), ("m7_trac_move", 0.42)),
+    "fight_idle": (("m8_road_wind", 0.24), ("m8_drone", 0.16), ("m7_trac_idle", 0.16)),
     "chase": (("m8_drone", 0.13), ("m8_road_wind", 0.20), ("m8_engine", 0.20)),
     "chase_x": (("m8_drone", 0.12), ("m8_road_wind", 0.16), ("m8_engine", 0.20),
                 ("m8_train", 0.10)),
@@ -76,6 +80,12 @@ BEDS = {
     "chase_end": (("m8_road_wind", 0.14), ("m8_engine", 0.12), ("m8_train", 0.28)),
     # films
     "f_dawn": (("m8_drone", 0.09), ("m8_road_wind", 0.15)),
+    "f_tape": (("m8_radio_hiss", 0.60),),
+    "f_nest": (("m8_road_wind", 0.62), ("m7_trac_idle", 0.16)),
+    "f_ride": (("m8_road_wind", 0.30), ("m7_trac_move", 0.55)),
+    "f_line": (("m8_road_wind", 0.60), ("m7_trac_idle", 0.30)),
+    "f_hold": (("m8_road_wind", 0.42), ("m8_drone", 0.17)),
+    "f_floods": (("m8_road_wind", 0.24), ("m8_drone", 0.17), ("elec_hum", 0.22)),
     "f_truck": (("m8_drone", 0.08), ("m8_road_wind", 0.12), ("m8_engine", 0.10)),
     "kill_wind": (("m8_road_wind", 0.24),),
     "f_catwalk": (("m8_drone", 0.08), ("m8_road_wind", 0.24)),
@@ -97,12 +107,17 @@ BEDS = {
 FILM = {
     "m8d_approach_hall": ("procession", "f_night"),
     "m8_epi_boxcar": ("four", "f_train"),
-    "m8_meet_echo": ("twelve", "f_dawn"),
     "m8_friends_silence": ("friends_low", "f_catwalk"),
-    "m8_meet_dawn": ("twelve", "f_truck"),
-    "m8_meet_drive": ("twelve", "f_truck"),
-    "m8_meet_gantry": ("twelve", "f_dawn"),
-    "m8_meet_walk": ("twelve", "f_dawn"),
+    "m8_meet_black": (None, "f_tape"),          # no score until the lights: only wind, a tractor and a radio
+    "m8_meet_scope": (None, "f_nest"),
+    "m8_meet_coffee": (None, "f_nest"),
+    "m8_meet_goat": (None, "f_nest"),
+    "m8_meet_ride": (None, "f_ride"),
+    "m8_meet_shells": (None, "f_ride"),
+    "m8_meet_barrier": (None, "f_line"),
+    "m8_meet_crosshair": (None, "f_hold"),
+    "m8_meet_watcher": (None, "f_hold"),
+    "m8_meet_lights": ("twelve", "f_floods"),
     "m8_friends_catwalk": ("friends", "f_catwalk"),
     "m8_friends_four": ("friends", "f_catwalk"),
     "m8_friends_desk": ("friends", "f_catwalk"),
@@ -1000,8 +1015,12 @@ class M8Audio(M7Audio):
         """Drive the ambience bed toward ``cue`` (None = off); call every frame.
         ``drive`` (0..1) is how hard the engine layer is working."""
         if cue != self._bed:
+            keep = dict(BEDS.get(cue, ()))
             for name, _gain in BEDS.get(self._bed, ()):
-                self.stop_loop(name)
+                if name not in keep:
+                    self.stop_loop(name)
+                elif name in self.loops:    # the same wind blows on through the cut
+                    self.gains[name] = float(keep[name])
             self._bed = cue
         for name, gain in BEDS.get(cue, ()):
             if name not in self.loops:      # also retries a layer the mixer had no channel for

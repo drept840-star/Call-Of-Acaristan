@@ -123,9 +123,12 @@ def _tactical_status(surface, s, cx):
         H._text(surface, font_terminal_small, "GUARD TRUCK", (226, 214, 198), (cx, y - 4), "midbottom")
     if getattr(s, "sniper_locked", False):
         pulse = 0.65 + 0.35 * math.sin(s.t * 14.0)
-        msg = "OVERWATCH LASER  -  TAKE COVER"
+        msg = getattr(s, "LOCK_TEXT", "OVERWATCH LASER  -  TAKE COVER")
         if s.in_floodlight(s.px, s.pz):
             msg = "EXPOSED IN FLOODLIGHT  -  OVERWATCH LOCK"
+        if hasattr(s, "LOCK_TEXT"):             # this sky is as red as the warning
+            w = font_terminal_small.size(msg)[0] + 20
+            surface.fill((16, 8, 10), (cx + 56 - w // 2, 99, w, 22))
         H._text(surface, font_terminal_small, msg, (255, 86, 74),
                 (cx + 56, 103), "midtop", int(255 * pulse))
 
@@ -179,7 +182,7 @@ def draw(surface, s):
         U.hostiles(surface, s.brain.alive_count() + s.pending_count())
     head, dist = s.objective_text()
     U.objective(surface, head if dist is None else "%s (%d m)." % (head, int(round(dist))))
-    minimap(surface, s)
+    getattr(s, "draw_minimap", lambda out: minimap(out, s))(surface)
     _tactical_status(surface, s, cx)
     if s.marker_screen is not None and dist is not None:
         H.marker(surface, s.marker_screen, dist, None, col=U.OBJECTIVE_COL)

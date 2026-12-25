@@ -104,7 +104,7 @@ def _nav():
                     near[i][j] = True
     spots = [(x0 + (i + 0.5) * NAV_CELL, z0 + (j + 0.5) * NAV_CELL)
              for i in range(nx) for j in range(nz) if free[i][j] and near[i][j]]
-    _NAV.update(nx=nx, nz=nz, free=free, spots=spots)
+    _NAV.update(nx=nx, nz=nz, free=free, spots=spots, org=(x0, z0))
     return _NAV
 
 
@@ -114,6 +114,8 @@ _clamp = RB._clamp
 
 
 class Brain:
+    CAMP_PHASES = ("w1", "w2", "w3")            # when a camper is answered with grenades
+
     def __init__(self, scene, post=None):
         self.s = scene
         self.rng = random.Random(812)
@@ -373,7 +375,7 @@ class Brain:
         k = b.get("walk_k", 0.0)
         b["walk_k"] = min(1.0, k + dt * 5.0) if b["moving"] else max(0.0, k - dt * 4.0)
         # The Guard flushes entrenched/camping players with live frag grenades.
-        if self.s.phase in ("w1", "w2", "w3") and not self.s.dying and self.s.py < 1.0:
+        if self.s.phase in self.CAMP_PHASES and not self.s.dying and self.s.py < 1.0:
             if math.hypot(self.s.px - self._camp_pos[0], self.s.pz - self._camp_pos[1]) < 2.4:
                 self._camp_t += dt
             else:
@@ -726,7 +728,7 @@ class Brain:
                          key=lambda e: math.hypot(e["x"] - b["x"], e["z"] - b["z"]))[:4]
         here, here_cov = self._spot_score(b["x"], b["z"], threats)
         here += 0.8
-        near = [p for p in _nav()["spots"]
+        near = [p for p in self._nav()["spots"]
                 if math.hypot(p[0] - s.px, p[1] - s.pz) < 13.0 + (6.0 if now - b["shot_t"] > 4.0 else 0.0)
                 and not self._in_dyn(p[0], p[1])]
         if len(near) > PLAN_SAMPLES:
@@ -774,6 +776,9 @@ class Brain:
 
     # --- Bodi's legs -------------------------------------------------------------
 
+    def _nav(self):
+        return _nav()
+
     def _in_dyn(self, x, z):
         pad = NAV_PAD + 0.3
         for bx in self._dyn_boxes:
@@ -782,24 +787,24 @@ class Brain:
         return False
 
     def _cell(self, x, z):
-        n = _nav()
-        x0, _x1, z0, _z1 = W.BOUNDS
+        n = self._nav()
+        x0, z0 = n["org"]
         return (min(n["nx"] - 1, max(0, int((x - x0) / NAV_CELL))),
                 min(n["nz"] - 1, max(0, int((z - z0) / NAV_CELL))))
 
     def _free(self, i, j):
-        n = _nav()
+        n = self._nav()
         if not (0 <= i < n["nx"] and 0 <= j < n["nz"]) or not n["free"][i][j]:
             return False
         if self._dyn_boxes:
-            x0, _x1, z0, _z1 = W.BOUNDS
+            x0, z0 = n["org"]
             return not self._in_dyn(x0 + (i + 0.5) * NAV_CELL, z0 + (j + 0.5) * NAV_CELL)
         return True
 
     def _path(self, ax, az, bx, bz):
-        n = _nav()
+        n = self._nav()
         nx, nz = n["nx"], n["nz"]
-        x0, _x1, z0, _z1 = W.BOUNDS
+        x0, z0 = n["org"]
         dyn = bool(self._dyn_boxes)
         grid = n["free"]
 

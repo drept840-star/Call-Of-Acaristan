@@ -8,7 +8,7 @@ from .duty import ridge3d as _ridge
 from .revenge import beats as _beats
 from .revenge import chase3d as _chase
 from .revenge import kill3d as _kill
-from .revenge import trap3d as _trap
+from .revenge import fight3d as _trap
 
 
 def _scene_for(stage):

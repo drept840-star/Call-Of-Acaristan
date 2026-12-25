@@ -109,7 +109,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 
 **`src/`**
 
-- `app.py` 5781 - Public: `handle_settings_event`, `trigger_transition`, `CutscenePlayer`, `start_cutscene`, `apply_display_mode`, `draw_slot_select_screen`, `start_briefing`, `finish_briefing`
+- `app.py` 5810 - Public: `handle_settings_event`, `trigger_transition`, `CutscenePlayer`, `start_cutscene`, `apply_display_mode`, `draw_slot_select_screen`, `start_briefing`, `finish_briefing`
 
 **`src/art/`**
 
@@ -126,7 +126,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `audio.py` 3715 - Public: `AudioManager`
 - `mixlock.py` 13 - Pause/resume for the mixer without the alt-tab deadlock.
 - `voice.py` 1056 - Voice-over playback for Call of Acaristan.
-- `voice_manifest.py` 561 - Generated from voice_lines.xlsx - (VO ID, speaker, line) for every voiced line.
+- `voice_manifest.py` 572 - Generated from voice_lines.xlsx - (VO ID, speaker, line) for every voiced line.
 
 **`src/core/`**
 
@@ -221,7 +221,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `m8duty_crowd.py` 550 - m8duty_crowd.py - 42 unique Acaristan citizens for the M8 Duty epilogue. (auto)
 - `m8duty_sets.py` 917 - Mission 8 Duty 3D sets: Capital Square Courthouse and Forest Crash Clearings. (auto)
 - `m8dutyfilms.py` 2011 - Mission 8 Duty 3D films: Approach (aerial over the estate, the gate) and Liftoff (Biribel out on the terrace under Retardovici'...
-- `m8films.py` 1984 - Mission 8 Revenge films: the meet at Route 12, Old Friends on the catwalk, and the epilogue.
+- `m8films.py` 1631 - Mission 8 Revenge films: the meet at Route 12, Old Friends on the catwalk, and the epilogue.
 - `m8stage.py` 98 - Shared M8 film and live performance. (auto)
 - `m8viaduct3d.py` 514 - Mission 8 Revenge finale set: the Kim Kim 5-arch stone viaduct, river gorge, eastern mountain tunnel portal, and Carpathian hil... (auto)
 - `oil_rig_3d.py` 179 - True-3D Oil Rig Bombing cutscene (engine3d; rig fires via `fire3d.emit_fire`).
@@ -404,7 +404,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `__init__.py` 19 - engine3d - tiny flat-shaded low-poly software renderer for pygame.
 - `core.py` 1483 - Core of the low-poly renderer: math, meshes, camera, painter renderer (backend-parity `set_sky` stub).
 - `gl.py` 3612 - engine3d.gl - GPU backend (ModernGL): RGBA16F MRT FBO + `gl_sprites`/`gl_post` integration; `flush_to`/`present_to` single-readback path (`add_blob_shadow` queues GPU `_gl_spec`).
-- `gl_post.py` 2336 - GPU HDR bloom, 2.5D lightmap, LUT grade, dither and crisp upscale (Phase 1).
+- `gl_post.py` 2359 - GPU HDR bloom, 2.5D lightmap, LUT grade, dither and crisp upscale (Phase 1).
 - `gl_sprites.py` 1376 - GPU sky pass and sprite/line batching for GLRenderer (Phase 1).
 - `gles.py` 348 - OpenGL ES 3.0 (#version 300 es) shader compatibility layer for engine3d. (auto)
 - `hold.py` 370 - Weapon holds and arm-vs-body safety for the box rig (engine3d.rig.Humanoid).
@@ -501,7 +501,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 
 **`src/game/art/m5/`**
 
-- `__init__.py` 79 - Mission 5 sprite pack (owner module; ``art.m5`` is the compatibility shim).
+- `__init__.py` 82 - Mission 5 sprite pack (owner module; ``art.m5`` is the compatibility shim).
 - `_kit.py` 128 - Shared pixel-art kit for the Mission 5 sprites.
 - `armband.py` 21 - The black Guard armband pinned to the depot notice board (25 x 8 px, 0.5 x 0.16 m): black cloth with a red stripe, fo...
 - `bale.py` 52 - Strapped newspaper bundles seen from above (Print Works stacks/pallets).
@@ -717,9 +717,9 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `arcade.py` 80 - Architectural additions baked with the original M8 sets. (auto)
 - `director.py` 243 - M8-only staging. (auto)
 - `draw.py` 28 - Mission 8 - frame: a 3D scene, or the stage's 3D beat.
-- `flow.py` 293 - Mission 8 - stage ladder, checkpoints and the outro handoff.
-- `m8_audio.py` 1374 - Mission 8 sound design: Route 12, the catwalk, the chase.
-- `meta.py` 264 - Mission 8 metadata: identity, the two stage ladders and the beat scripts.
+- `flow.py` 289 - Mission 8 - stage ladder, checkpoints and the outro handoff.
+- `m8_audio.py` 1393 - Mission 8 sound design: Route 12, the catwalk, the chase.
+- `meta.py` 269 - Mission 8 metadata: identity, the two stage ladders and the beat scripts.
 - `systems.py` 45 - Mission 8 - per-frame update, dispatched by stage: a 3D scene, or a beat.
 
 **`src/missions/m8/duty/`**
@@ -739,19 +739,28 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 
 **`src/missions/m8/revenge/`**
 
-- `__init__.py` 3 - Mission 8 Revenge route: the Route 12 set (``set3d``), the trap and gantry fight (``trap3d`` over ``trap_world`` / ``...
+- `__init__.py` 4 - Mission 8 Revenge route: the Route 12 set (``set3d``), the trap and gantry fight (``trap3d`` over ``trap_world`` / ``...
 - `beats.py` 196 - Mission 8 - 3D beats: the stage's lines as caption plates over the Route 12 set.
 - `chase3d.py` 6116 - Mission 8 Revenge - phase 6: the tractor chase to the Kim Kim crossing.
 - `chase_set.py` 2608 - Mission 8 Revenge - the tractor chase set: the back roads from Route 12 to the Kim Kim rail crossing, baked once (dawn sky via `night_sky(gpu=False)` + `stratus`).
 - `epilogue3d.py` 642 - Mission 8 Revenge - phase 7: the epilogue, one 3D shot per line.
+- `fight3d.py` 1181 - Mission 8 Revenge - the fight for the bridge over Route 12, one walkable scene. (auto)
+- `fight_brain.py` 363 - Mission 8 Revenge - who fights Biribel on Route 12, and how. (auto)
+- `fight_world.py` 146 - Mission 8 Revenge - Route 12 as the fight walks, sees and shoots it. (auto)
+- `intro3d.py` 508 - Mission 8 Revenge intro: Route 12, day 12, before the light. (auto)
 - `kill3d.py` 1096 - Mission 8: Vasile's last moment on the Route 12 gantry.
 - `kill_cine.py` 626 - Mission 8 Revenge — GTA IV-style trigger-hijack assassination choreography. (auto)
 - `kill_gore.py` 1148 - Mission 8 Revenge — visceral 3D blocky gore, shattered cranium, bone-locked wounds, through-grate blood rain, ejected shells, a... (auto)
+- `route12.py` 960 - Mission 8 Revenge - the rebuilt Route 12: toll plaza, road and sign gantry. (auto)
+- `route12_props.py` 977 - Mission 8 Revenge - modelled props of the Route 12 toll plaza (``route12``). (auto)
 - `set3d.py` 943 - Mission 8 Revenge - Route 12 in 3D, shared by the trap fight, the kill and the meet.
-- `trap3d.py` 2741 - Mission 8 Revenge - phases 2 and 3: the Trap and the Gantry, one third-person scene.
-- `trap_brain.py` 913 - Mission 8 Revenge - trap AI: Guard riflemen, breachers, elevated overwatch snipers, the interactive Guard truck and B...
-- `trap_hud.py` 222 - Mission 8 Revenge - trap HUD: the raid's panels, tactical radar markers and callouts on a north-up Route 12 minimap d...
+- `trap3d.py` 2764 - Mission 8 Revenge - phases 2 and 3: the Trap and the Gantry, one third-person scene.
+- `trap_brain.py` 918 - Mission 8 Revenge - trap AI: Guard riflemen, breachers, elevated overwatch snipers, the interactive Guard truck and B...
+- `trap_hud.py` 225 - Mission 8 Revenge - trap HUD: the raid's panels, tactical radar markers and callouts on a north-up Route 12 minimap d...
 - `trap_world.py` 309 - Mission 8 Revenge - blocking solids, 3D sight lines and interactive hazards of the Route 12 set for the trap fight.
+- `fight3d.py` - Mission 8 Revenge - the fight for the bridge over Route 12, one walkable scene.
+- `fight_brain.py` - Mission 8 Revenge - Guards, the bridge sniper and Bodi in that fight.
+- `fight_world.py` - Mission 8 Revenge - `route12.World` behind the `trap_world` interface.
 
 **`src/mobile/`**
 
@@ -772,7 +781,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `protocol.py` 2054 - Wire protocol for the Acaristan multiplayer master server.
 - `roomcode.py` 326 - Short, game-branded room codes for direct arena matches.
 - `rudp.py` 335 - Lightweight Reliable-UDP channel multiplexed onto the live match UDP socket. (auto)
-- `tcp_tunnel.py` 493 - Public raw-TCP tunnels for arena matches.
+- `tcp_tunnel.py` 373 - Public raw-TCP tunnels for arena matches.
 - `telemetry.py` 161 - Lightweight client-side telemetry for arena matches.
 - `udp_punch.py` 366 - Non-blocking STUN discovery and ICE-lite UDP hole-punching (stdlib only). (auto)
 - `udp_relay.py` 396 - Client-side protocol and helpers for the UDP rendezvous + relay server. (auto)
@@ -805,7 +814,7 @@ Format: `file` lines - first docstring sentence (or public names). Content data 
 - `hud.py` 1525 - HUD overlays: minimap, safe keypad, notebook inspection, desk notes.
 - `kit.py` 277 - KRAPNET terminal style kit shared by the main menu and its sub-screens.
 - `main.py` 1234 - Split part. Public: `draw_menu_background`, `draw_menu`, `draw_menu_cursor`, `slot_panel_clicked`, `handle_menu_keydown`, `consume_keyboard_trigger`, `reset_keyboard_selection`
-- `match_screen.py` 7384 - The in-game arena match: entry panel plus the live match runtime.
+- `match_screen.py` 7381 - The in-game arena match: entry panel plus the live match runtime.
 - `menu3d.py` 1736 - Live 3D KRAPNET Relay 7 safehouse backdrop for the Main Menu & Slot Select. (auto)
 - `menu_egg.py` 811 - Main Menu clickable safehouse props and diegetic rotary phone lore calls. (auto)
 - `mission_complete.py` 606 - Physical KRAP Intelligence case dossier: manila folder, taped field photo, transcript slip, FORM KR-47.
@@ -919,7 +928,6 @@ Scratch probes (`tools/_*.py`, about 23 `_m8_*` files) are skipped: they are thr
 - `convert_voice_ogg.py` 62 - Convert assets/voice/**/*.wav to OGG Vorbis in place (RPE6 housekeeping, 2026-10-14).
 - `debug_stem.py` 32 - Standalone timing run of mp_trailer_assemble.render_foley_stem.
 - `dev_panel.py` 1439 - clickable dev control panel for jumping into missions.
-- `download_bore.py` 25 - Fetch the pinned official Windows x64 bore release for PyInstaller builds.
 - `download_playit.py` 25 - Fetch the pinned official playit.gg agent (playitd) for PyInstaller builds.
 - `egg666_shots.py` 85 - Headless shots of the 3D "666" scare.
 - `engine3d_check.py` 118 - GPU vs software renderer check on the real M2 ambush film.
@@ -991,6 +999,7 @@ Scratch probes (`tools/_*.py`, about 23 `_m8_*` files) are skipped: they are thr
 - `m7_route_probe.py` 28 - Collision and safe-dismount regression for the Mission 7 tractor.
 - `m8_chase_diff.py` 25 - Compare consecutive chase frames: how much does the background actually change?
 - `m8_chase_shots.py` 61 - Render the M8 tractor chase at points along the route, for eyeballing the set.
+- `m8_walk.py` 171 - Walk the rebuilt M8 Route 12 as Biribel, or `--shots` for PNGs of its fixed views.
 - `m8_descent_shots.py` 92 - Render the M8 descent film frames and the first chase frame, and check the handoff.
 - `make_art_pack.py` 1249 - author assets/art/*.png (phases 1, 2, 4 art).
 - `make_short_branded.py` 217 - branded 9:16 vertical Short from the final master.
@@ -1174,6 +1183,8 @@ Run `python -m unittest discover -s tests/unit -t .` (or `pytest tests/unit`). B
 - `test_m8_chase_scenery.py` 62 - The trailer's rearward view must change as the tractor crosses four regions.
 - `test_m8_chase_traffic.py` 230 - The tractor chase traffic must be solid, enter from off-camera, and swerve around wrecks only when the steering limit...
 - `test_m8_trap_mechanics.py` 129 - M8 trap scene: the plaza fight's new mechanics.
+- `test_m8_fight.py` - M8 Revenge fight: checkpoints, tractor path, lamps, torches, the sign.
+- `test_m8_route12.py` 143 - M8 rebuilt Route 12: gantry matches the old set, solids, a walkable route; the intro film is wired, voiced and draws.
 - `test_mission_complete_ui.py` 191 - MISSION_COMPLETE physical case-dossier screen (ui/mission_complete.py).
 - `test_mathx_profiling.py` 51 - engine.core.mathx and Profiler.
 - `test_mesh_import.py` 134 - Phase 11 step 11 (ADR-024): the importer converts OBJ/glTF into ae.mesh/1 with palette snapping + triangle budget; th...
